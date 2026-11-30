@@ -45,7 +45,7 @@ const githubRepo = 'azamfahd/account20';
 const envUrl = process.env.VITE_APK_DOWNLOAD_URL;
 const apkDownloadUrl = (envUrl && envUrl.includes('github.com/azamfahd/account20') && envUrl.endsWith('.apk'))
   ? envUrl
-  : `https://github.com/${githubRepo}/releases/download/latest/app-release.apk`;
+  : `https://github.com/${githubRepo}/releases/download/latest-v2/app-release.apk`;
 
 const todayIso = new Date().toISOString().split('T')[0];
 

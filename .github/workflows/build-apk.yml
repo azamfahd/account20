@@ -14,11 +14,11 @@ on:
       release_notes:
         description: 'Release Notes (ملاحظات هذا الإصدار)'
         required: false
-        default: 'تحديث جديد يتضمن تحسينات الأداء، دعم التحديث المباشر، وحفظ البيانات المحلية دون مسح.'
+        default: 'إصدار انتقال موقّع بمفتاح جديد. صدّر نسخة احتياطية من بياناتك قبل التثبيت.'
 
 jobs:
   build-apk:
-    name: Build & Publish Android APK
+    name: Build & Publish Android APK (new signing key)
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -46,10 +46,30 @@ jobs:
         with:
           cache-read-only: false
 
-      - name: 5. Install Dependencies
-        run: npm ci --legacy-peer-deps || npm install --legacy-peer-deps
+      - name: 5. Decode and validate Android signing key
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name:-}" ]; then
+              echo "Required GitHub Actions secret is missing: $name" >&2
+              exit 1
+            fi
+          done
+          KEY_FILE="$RUNNER_TEMP/account20-release.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEY_FILE"
+          chmod 600 "$KEY_FILE"
+          keytool -list -keystore "$KEY_FILE" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" >/dev/null
+          echo "ANDROID_KEYSTORE_PATH=$KEY_FILE" >> "$GITHUB_ENV"
 
-      - name: 6. Generate Version & Update Metadata
+      - name: 6. Install Dependencies
+        run: npm ci --legacy-peer-deps
+
+      - name: 7. Generate Version & Update Metadata
         env:
           GITHUB_RUN_NUMBER: ${{ github.run_number }}
           GITHUB_REPOSITORY: ${{ github.repository }}
@@ -57,81 +77,70 @@ jobs:
         run: |
           node scripts/generate-version.cjs
 
-      - name: 7. Build Standalone Web Assets
+      - name: 8. Build Standalone Web Assets
         run: npm run build
 
-      - name: 8. Sync Capacitor Android Project
+      - name: 9. Sync Capacitor Android Project
         run: |
           npx cap add android || true
           npx cap sync android
 
-      - name: 9. Generate Android Launcher Icons & Splash
+      - name: 10. Generate Android Launcher Icons & Splash
         run: |
           if [ -f scripts/generate-android-assets.js ]; then
             node scripts/generate-android-assets.js
           fi
 
-      - name: 10. Compile Standalone Android APK (High-Speed Gradle)
+      - name: 11. Compile Signed Release APK
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleRelease --build-cache --parallel --no-daemon || ./gradlew assembleDebug --build-cache --parallel --no-daemon
+          ./gradlew assembleRelease --build-cache --parallel --no-daemon
 
-      - name: 11. Locate & Prepare Final APK Package
-        id: apk_locator
+      - name: 12. Verify APK signature and prepare package
         run: |
+          set -euo pipefail
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          test -f "$APK"
+          APKSIGNER=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -type f -name apksigner | sort -V | tail -n 1)
+          test -x "$APKSIGNER"
+          "$APKSIGNER" verify --verbose --print-certs "$APK"
           mkdir -p dist_apk
-          if [ -f android/app/build/outputs/apk/release/app-release.apk ]; then
-            echo "Found signed release APK"
-            cp android/app/build/outputs/apk/release/app-release.apk dist_apk/app-release.apk
-            cp android/app/build/outputs/apk/release/app-release.apk dist_apk/smart_account.apk
-          elif [ -f android/app/build/outputs/apk/release/app-release-unsigned.apk ]; then
-            echo "Found unsigned release APK"
-            cp android/app/build/outputs/apk/release/app-release-unsigned.apk dist_apk/app-release.apk
-            cp android/app/build/outputs/apk/release/app-release-unsigned.apk dist_apk/smart_account.apk
-          elif [ -f android/app/build/outputs/apk/debug/app-debug.apk ]; then
-            echo "Found debug APK fallback"
-            cp android/app/build/outputs/apk/debug/app-debug.apk dist_apk/app-release.apk
-            cp android/app/build/outputs/apk/debug/app-debug.apk dist_apk/smart_account.apk
-          else
-            echo "Searching for any compiled apk file..."
-            FOUND_APK=$(find android/app/build/outputs/apk -name "*.apk" | head -n 1)
-            if [ -n "$FOUND_APK" ]; then
-              cp "$FOUND_APK" dist_apk/app-release.apk
-              cp "$FOUND_APK" dist_apk/smart_account.apk
-            else
-              echo "Error: No APK was generated!"
-              exit 1
-            fi
-          fi
+          cp "$APK" dist_apk/app-release.apk
+          cp "$APK" dist_apk/smart_account.apk
           ls -lh dist_apk/
 
-      - name: 12. Upload Artifact to GitHub Actions
+      - name: 13. Upload Artifact to GitHub Actions
         uses: actions/upload-artifact@v4
         with:
-          name: smart-account-android-apk
+          name: account20-android-apk-v2
           path: dist_apk/app-release.apk
           retention-days: 30
 
-      - name: "13. Publish to GitHub Releases (tag: latest)"
+      - name: "14. Publish Transition Release (tag: latest-v2)"
         uses: softprops/action-gh-release@v2
         if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch'
         with:
-          tag_name: latest
-          name: 'Latest Standalone Android APK'
+          tag_name: latest-v2
+          name: 'Account20 Android — New Signing Key (Migration)'
           body: |
-            ## 🚀 أحدث إصدار لتطبيق الأندرويد المستقل (Smart Accounting System APK)
-            
-            - **رابط التحميل المباشر الدائم:**
-              https://github.com/${{ github.repository }}/releases/download/latest/app-release.apk
-            - **رقم البناء:** ${{ github.run_number }}
-            - **تاريخ البناء:** ${{ github.event.head_commit.timestamp || 'Latest' }}
-            - **ملاحظات التثبيت:** قم بتثبيت ملف الـ APK مباشرة فوق النسخة السابقة، وسيتم الحفاظ على كافة البيانات المحلية والفواتير دون أي مسح.
+            ## إصدار انتقال بمفتاح توقيع جديد
+            هذا APK موقّع بشهادة جديدة ولا يمكن تثبيته فوق نسخة التطبيق الموقّعة بالشهادة القديمة.
+            1. افتح النسخة القديمة وصدّر نسخة احتياطية كاملة من بياناتك.
+            2. احفظ ملف النسخة الاحتياطية خارج التطبيق.
+            3. أزل التطبيق القديم، ثم ثبّت هذا الإصدار واستعد النسخة الاحتياطية.
+            رابط التنزيل: https://github.com/${{ github.repository }}/releases/download/latest-v2/app-release.apk
+            رقم البناء: ${{ github.run_number }}
           files: |
             dist_apk/app-release.apk
             dist_apk/smart_account.apk
             public/version.json
-          prerelease: false
+          prerelease: true
           draft: false
+          overwrite_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

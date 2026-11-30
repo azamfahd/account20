@@ -12,7 +12,7 @@ import { getLatestAppVersion } from './firebase';
 
 export const GITHUB_REPO = 'azamfahd/account20';
 export const GITHUB_RELEASES_PAGE_URL = `https://github.com/${GITHUB_REPO}/releases`;
-export const GITHUB_RELEASES_API_URL = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
+export const GITHUB_RELEASES_API_URL = `https://api.github.com/repos/${GITHUB_REPO}/releases/tags/latest-v2`;
 
 let cachedReleaseApkUrl: string | null = null;
 
@@ -91,21 +91,20 @@ export function getApkDownloadUrl(fallbackUrl?: string): string {
       return envUrl;
     }
   }
-  return `https://github.com/${GITHUB_REPO}/releases/download/latest/app-release.apk`;
+  return `https://github.com/${GITHUB_REPO}/releases/download/latest-v2/app-release.apk`;
 }
 
 /**
- * Directly queries GitHub Releases API for repository: azamfahd/account20
- * Fully parses release metadata, .apk assets, and version.json for build synchronization.
+ * Queries the isolated new-key migration release. Legacy APKs keep using the old /latest channel.
  */
 export async function fetchGitHubLatestRelease(): Promise<GitHubReleaseInfo | null> {
   const repo = GITHUB_REPO;
   try {
     let data: any = null;
 
-    // 1. Try /releases/latest
+    // Query this exact tag so legacy installations are never offered an APK signed by the new key.
     try {
-      const res = await fetch(`https://api.github.com/repos/${repo}/releases/latest?t=${Date.now()}`, {
+      const res = await fetch(`https://api.github.com/repos/${repo}/releases/tags/latest-v2?t=${Date.now()}`, {
         headers: {
           'Accept': 'application/vnd.github.v3+json',
           'Cache-Control': 'no-cache, no-store, must-revalidate',
@@ -116,10 +115,10 @@ export async function fetchGitHubLatestRelease(): Promise<GitHubReleaseInfo | nu
         data = await res.json();
       }
     } catch (e) {
-      console.warn(`[UpdateService] Latest release fetch error for ${repo}:`, e);
+      console.warn(`[UpdateService] Migration release fetch error for ${repo}:`, e);
     }
 
-    // 2. Fallback to /releases list if /latest returned 404 or empty
+    // Fallback only to the exact migration tag; never select a legacy release by date.
     if (!data || !data.tag_name) {
       try {
         const listRes = await fetch(`https://api.github.com/repos/${repo}/releases?t=${Date.now()}`, {
@@ -130,8 +129,8 @@ export async function fetchGitHubLatestRelease(): Promise<GitHubReleaseInfo | nu
         });
         if (listRes.ok) {
           const list = await listRes.json();
-          if (Array.isArray(list) && list.length > 0) {
-            data = list[0];
+          if (Array.isArray(list)) {
+            data = list.find((release: any) => release.tag_name === 'latest-v2') || null;
           }
         }
       } catch (e) {
@@ -313,6 +312,17 @@ export async function checkAppUpdates(): Promise<UpdateCheckResult> {
     bestUpdateUrl = getApkDownloadUrl(remoteInfo.updateUrl);
     bestReleaseNotes = remoteInfo.releaseNotes || 'تحديث جديد يتضمن تحسينات بالاستقرار والأداء.';
     hasDirectApk = remoteInfo.updateUrl.toLowerCase().includes('.apk');
+  }
+
+  // Native APKs must only receive APKs from the new-key channel. Web/PWA OTA
+  // metadata can still come from Firebase, but it must not override this APK URL.
+  if (isNative && githubRelease) {
+    bestVersionStr = githubRelease.versionName;
+    bestSource = 'GITHUB';
+    bestUpdateUrl = githubRelease.apkUrl;
+    bestReleaseNotes = githubRelease.body || githubRelease.name;
+    bestPublishedAt = githubRelease.published_at;
+    hasDirectApk = githubRelease.hasDirectApk;
   }
 
   const hasUpdate = compareSemver(bestVersionStr, currentVersion) > 0 ||
@@ -614,5 +624,3 @@ export async function installDownloadedAPK(apkUrlOrPath?: string): Promise<ApkIn
     };
   }
 }
-
-

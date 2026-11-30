@@ -1,4 +1,8 @@
 apply plugin: 'com.android.application'
+def releaseSigningConfigured = System.getenv('ANDROID_KEYSTORE_PATH') &&
+    System.getenv('ANDROID_KEYSTORE_PASSWORD') &&
+    System.getenv('ANDROID_KEY_ALIAS') &&
+    System.getenv('ANDROID_KEY_PASSWORD')
 
 android {
     namespace = "app.azamfahd.account20.twa"
@@ -16,20 +20,23 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
-    signingConfigs {
-        release {
-            storeFile file('smartaccount.keystore')
-            storePassword 'smartaccount2025'
-            keyAlias 'smartaccount'
-            keyPassword 'smartaccount2025'
+    if (releaseSigningConfigured) {
+        signingConfigs {
+            release {
+                storeFile file(System.getenv('ANDROID_KEYSTORE_PATH'))
+                storePassword System.getenv('ANDROID_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('ANDROID_KEY_ALIAS')
+                keyPassword System.getenv('ANDROID_KEY_PASSWORD')
+            }
         }
     }
     buildTypes {
         debug {
-            signingConfig signingConfigs.release
         }
         release {
-            signingConfig signingConfigs.release
+            if (releaseSigningConfigured) {
+                signingConfig signingConfigs.release
+            }
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }

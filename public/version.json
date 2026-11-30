@@ -4,13 +4,13 @@
   "buildNumber": 5,
   "releaseDate": "2026-11-24",
   "appName": "النظام المحاسبي الذكي",
-  "updateUrl": "https://github.com/azamfahd/account20/releases/download/latest/app-release.apk",
+  "updateUrl": "https://github.com/azamfahd/account20/releases/download/latest-v2/app-release.apk",
   "minSupportedVersion": "1.0.0",
-  "releaseNotes": "تحديث تلقائي جديد للنظام المحاسبي: تحسينات الأداء، دعم التحديثات المزدوجة، والاحتفاظ الكامل بالبيانات.",
+  "releaseNotes": "إصدار انتقال إلى شهادة توقيع جديدة. صدّر نسخة احتياطية قبل إزالة النسخة القديمة وتثبيت هذا الإصدار.",
   "features": [
     "بناء سحابي أوتوماتيكي ومجاني لحزم الـ APK عبر GitHub Actions",
     "نظام تحديث داخلي مزدوج (OTA للواجهات + تحديث مباشر لحزمة APK)",
-    "تثبيت مباشر فوق النسخة القديمة بدون مسح البيانات أو الفواتير",
-    "رابط تحميل مباشر ومستقر من GitHub Releases"
+    "مفتاح توقيع Android جديد محفوظ في أسرار GitHub Actions",
+    "إصدار انتقال منفصل؛ صدّر نسخة احتياطية قبل إعادة التثبيت"
   ]
 }

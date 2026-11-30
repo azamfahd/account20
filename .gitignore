@@ -9,6 +9,8 @@ coverage/
 *.db
 *.apk
 *.aab
+*.jks
+*.keystore
 android/app/build/
 android/.gradle/
 android/.idea/
