@@ -130,7 +130,7 @@ export const CheckUpdatesModal: React.FC<CheckUpdatesModalProps> = ({
                 <div className="space-y-1">
                   <h4 className="font-bold text-sm text-slate-800">جاري فحص الإصدارات والتحديثات...</h4>
                   <p className="text-xs text-slate-500 dir-ltr font-mono">
-                    api.github.com/repos/{GITHUB_REPO}/releases/latest
+                    api.github.com/repos/{GITHUB_REPO}/releases/tags/latest-v2
                   </p>
                 </div>
               </div>

@@ -220,7 +220,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   // App Update Publisher states for Owner / Developer
   const [liveRemoteConfig, setLiveRemoteConfig] = React.useState<AppVersionConfig | null>(null);
   const [devVersionInput, setDevVersionInput] = React.useState('1.0.6');
-  const [devApkUrlInput, setDevApkUrlInput] = React.useState('https://github.com/azamfahd/account20/releases/latest/download/app-release.apk');
+  const [devApkUrlInput, setDevApkUrlInput] = React.useState('https://github.com/azamfahd/account20/releases/download/latest-v2/app-release.apk');
   const [devUpdateMsgInput, setDevUpdateMsgInput] = React.useState('يتوفر تحديث جديد يحتوي على تحسينات واسعة بالسرعة والأداء واستقرار أسرع للتطبيق.');
   const [devIsMandatory, setDevIsMandatory] = React.useState(false);
   const [isPublishingUpdate, setIsPublishingUpdate] = React.useState(false);
@@ -1720,7 +1720,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       <div className="flex justify-between items-center">
                         <button
                           type="button"
-                          onClick={() => setDevApkUrlInput("https://github.com/azamfahd/account20/releases/latest/download/app-release.apk")}
+                          onClick={() => setDevApkUrlInput("https://github.com/azamfahd/account20/releases/download/latest-v2/app-release.apk")}
                           className="text-[10px] font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded-md border border-indigo-200 transition-colors cursor-pointer flex items-center gap-1"
                         >
                           <ExternalLink className="w-3 h-3 text-indigo-600" />

@@ -70,7 +70,7 @@ export const BrowserInstallBanner: React.FC<BrowserInstallBannerProps> = ({
           <div className="space-y-2 pt-1">
             <a
               id="direct-download-apk-banner-link"
-              href="https://github.com/azamfahd/account20/releases/download/latest/app-release.apk"
+              href="https://github.com/azamfahd/account20/releases/download/latest-v2/app-release.apk"
               target="_blank"
               rel="noopener noreferrer"
               className="w-full py-2.5 px-3 bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-500 hover:from-emerald-500 hover:to-teal-500 active:scale-[0.98] text-white font-extrabold text-xs rounded-xl transition-all shadow-lg shadow-emerald-600/30 flex items-center justify-center gap-2 cursor-pointer no-underline text-center"

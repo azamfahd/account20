@@ -70,7 +70,7 @@ export interface UpdateCheckResult {
 const LOCAL_STORAGE_VERSION_KEY = 'app_installed_version_code';
 
 export const UPDATE_SAFETY_NOTICE = 
-  'ملاحظة أمان وموثوقية: يتم تثبيت وتطبيق التحديث مباشرة فوق النسخة الحالية، وكافة فواتيرك وبياناتك المخزنة محلياً في جهازك محفوظة بنسبة 100% دون مسح.';
+  'تحديث APK الموقّع بالمفتاح نفسه يثبت فوق النسخة الحالية ويحافظ على بياناتها. أما الانتقال من APK موقّع بشهادة مختلفة فيتطلب تصدير نسخة احتياطية قبل إزالة التطبيق القديم.';
 
 /**
  * Gets the direct APK download URL, checking:
@@ -337,7 +337,7 @@ export async function checkAppUpdates(): Promise<UpdateCheckResult> {
     currentVersion,
     currentVersionCode: currentCode,
     latestVersion: bestVersionStr,
-    latestVersionCode: currentCode + (hasUpdate ? 1 : 0),
+    latestVersionCode: githubRelease?.versionCode ?? remoteInfo?.versionCode ?? (currentCode + (hasUpdate ? 1 : 0)),
     updateUrl: bestUpdateUrl,
     releaseNotes: bestReleaseNotes || (cloudVersionConfig?.updateMessage) || 'تحديث جديد للنظام المحاسبي.',
     features: githubRelease?.name ? [githubRelease.name] : (remoteInfo?.features || []),

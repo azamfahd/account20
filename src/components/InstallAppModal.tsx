@@ -36,7 +36,7 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({
 
   const handleDownloadAPK = async () => {
     setDownloadStarted(true);
-    let downloadUrl = 'https://github.com/azamfahd/account20/releases/download/latest/app-release.apk';
+    let downloadUrl = 'https://github.com/azamfahd/account20/releases/download/latest-v2/app-release.apk';
     try {
       const release = await fetchGitHubLatestRelease();
       if (release && release.apkUrl) {

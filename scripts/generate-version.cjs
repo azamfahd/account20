@@ -12,33 +12,55 @@ const versionJsonPath = path.join(rootDir, 'public', 'version.json');
 const buildGradlePath = path.join(rootDir, 'android', 'app', 'build.gradle');
 const packageJsonPath = path.join(rootDir, 'package.json');
 
-// Read package.json
-let appVersion = '1.0.5';
+// Read package.json. A placeholder version is replaced by an automatically
+// increasing build version in GitHub Actions.
+let packageVersion = null;
 try {
   if (fs.existsSync(packageJsonPath)) {
     const pkg = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
     if (pkg.version && pkg.version !== '0.0.0') {
-      appVersion = pkg.version;
+      packageVersion = pkg.version;
     }
   }
 } catch (err) {
   console.warn('Could not read package.json version:', err.message);
 }
 
-// Calculate versionCode from GITHUB_RUN_NUMBER or existing file
-const githubRunNumber = process.env.GITHUB_RUN_NUMBER ? parseInt(process.env.GITHUB_RUN_NUMBER, 10) : null;
+// Read the last version metadata for local builds and monotonic version naming.
+const githubRunNumber = Number.parseInt(process.env.GITHUB_RUN_NUMBER || '', 10);
 let currentVersionCode = 4;
-
+let currentVersion = packageVersion || '1.0.5';
 if (fs.existsSync(versionJsonPath)) {
   try {
     const currentData = JSON.parse(fs.readFileSync(versionJsonPath, 'utf8'));
     if (currentData.versionCode) {
       currentVersionCode = currentData.versionCode;
     }
+    if (currentData.version) {
+      currentVersion = currentData.version;
+    }
   } catch (e) {}
 }
+let appVersion;
+let finalVersionCode;
+if (Number.isInteger(githubRunNumber) && githubRunNumber > 0) {
+  const baseVersion = (packageVersion || '1.0.5').match(/^(\d+)\.(\d+)\.(\d+)/);
+  const major = baseVersion ? Number(baseVersion[1]) : 1;
+  const minor = baseVersion ? Number(baseVersion[2]) + 1 : 1;
+  appVersion = `${major}.${minor}.${githubRunNumber}`;
+  // Reserve a high, monotonic range so every workflow run exceeds existing APK versionCodes.
+  finalVersionCode = 100000 + githubRunNumber;
+} else {
+  const baseVersion = (currentVersion || '1.0.5').match(/^(\d+)\.(\d+)\.(\d+)/);
+  appVersion = packageVersion || (baseVersion
+    ? `${baseVersion[1]}.${baseVersion[2]}.${Number(baseVersion[3]) + 1}`
+    : '1.0.6');
+  finalVersionCode = Math.max(1, Number(currentVersionCode) + 1);
+}
 
-const finalVersionCode = githubRunNumber ? Math.max(githubRunNumber, currentVersionCode + 1) : (currentVersionCode || 4);
+if (process.env.GITHUB_OUTPUT) {
+  fs.appendFileSync(process.env.GITHUB_OUTPUT, `version_name=${appVersion}\nversion_code=${finalVersionCode}\n`);
+}
 
 // Determine update URL (prefer VITE_APK_DOWNLOAD_URL -> GitHub repo URL -> fallback)
 const githubRepo = 'azamfahd/account20';
@@ -61,7 +83,7 @@ const versionMetadata = {
   features: [
     'بناء سحابي أوتوماتيكي ومجاني لحزم الـ APK عبر GitHub Actions',
     'نظام تحديث داخلي مزدوج (OTA للواجهات + تحديث مباشر لحزمة APK)',
-    'تثبيت مباشر فوق النسخة القديمة بدون مسح البيانات أو الفواتير',
+    'تحديثات المفتاح نفسه تحافظ على بيانات التطبيق؛ الانتقال من شهادة مختلفة يتطلب نسخة احتياطية',
     'رابط تحميل مباشر ومستقر من GitHub Releases'
   ]
 };

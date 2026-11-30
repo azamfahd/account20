@@ -59,7 +59,7 @@ import { OwnerSecurityVerificationModal } from './components/modals/OwnerSecurit
 import { signOutGoogle } from './services/firebase';
 import { UpdateNotificationBanner } from './components/UpdateNotificationBanner';
 import { BrowserInstallBanner } from './components/BrowserInstallBanner';
-import { checkAppUpdates, applyOTAUpdate, downloadDirectAPK, installDownloadedAPK, getApkDownloadUrl } from './services/updateService';
+import { checkAppUpdates, applyOTAUpdate, downloadDirectAPK, installDownloadedAPK, getApkDownloadUrl, compareSemver } from './services/updateService';
 import { DownloadToast } from './components/DownloadToast';
 import { Scan, QrCode, Smartphone, FileSpreadsheet } from 'lucide-react';
 import { 
@@ -1777,17 +1777,12 @@ export default function App() {
         return;
       }
       if (config) {
-        setRemoteAppConfig(config);
-        // Compare version (works in APK, WebView, and browser/PWA)
-        if (config.latestVersion && currentAppVersion) {
-          if (config.latestVersion !== currentAppVersion) {
-            setHasPendingUpdate(true);
-            setUpdateBannerMessage(config.updateMessage || 'يتوفر تحديث جديد للنظام.');
-            setShowUpdateBanner(true);
-          } else {
-            setHasPendingUpdate(false);
-            setShowUpdateBanner(false);
-          }
+        // Ignore stale/equal Firebase metadata; GitHub Releases is the versioned source of truth.
+        if (config.latestVersion && currentAppVersion && compareSemver(config.latestVersion, currentAppVersion) > 0) {
+          setRemoteAppConfig(config);
+          setHasPendingUpdate(true);
+          setUpdateBannerMessage(config.updateMessage || 'يتوفر تحديث جديد للنظام.');
+          setShowUpdateBanner(true);
         }
       }
     });
@@ -6434,7 +6429,7 @@ export default function App() {
                 onTriggerTestBanner={() => {
                   setRemoteAppConfig(prev => ({
                     latestVersion: prev?.latestVersion || '1.0.6',
-                    apkUrl: prev?.apkUrl || 'https://github.com/azamfahd/account20/releases/latest/download/app-release.apk',
+                    apkUrl: prev?.apkUrl || 'https://github.com/azamfahd/account20/releases/download/latest-v2/app-release.apk',
                     updateMessage: prev?.updateMessage || '🎉 تجربة إشعار التحديث: النظام متصل بنجاح بالسحابة وجاهز لاستقبال التحديثات!',
                     mandatory: false,
                     updatedAt: new Date().toISOString()
