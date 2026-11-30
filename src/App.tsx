@@ -1065,21 +1065,35 @@ export default function App() {
   };
 
   const handleDownloadAPK = async (_force = false) => {
-    if (remoteAppConfig?.latestVersion) {
+    let apkUrl = remoteAppConfig?.apkUrl || getApkDownloadUrl();
+    if (isNativeAndroid) {
+      const update = await checkAppUpdates();
+      apkUrl = update.updateUrl || getApkDownloadUrl();
+    }
+    if (remoteAppConfig?.latestVersion && !isNativeAndroid) {
       if (typeof localStorage !== 'undefined') {
         localStorage.setItem('app_installed_version_str', remoteAppConfig.latestVersion);
       }
       setCurrentAppVersion(remoteAppConfig.latestVersion);
     }
-    const url = remoteAppConfig?.apkUrl || getApkDownloadUrl();
     showNotification('جاري بدء تحميل وتثبيت حزمة الـ APK مباشرة من مستودع GitHub... (تثبيت آمن مع الاحتفاظ بكافة بياناتك)', 'success');
-    const res = await installDownloadedAPK(url);
+    const res = await installDownloadedAPK(apkUrl);
     if (res.message && res.method !== 'DIRECT_BROWSER') {
       showNotification(res.message, 'success');
     }
   };
 
   const handleUpdateAppNow = async () => {
+    if (isNativeAndroid) {
+      const update = await checkAppUpdates();
+      if (!update.hasUpdate) {
+        showNotification('لم يتم العثور على إصدار APK أحدث حالياً.', 'success');
+        return;
+      }
+      const result = await installDownloadedAPK(update.updateUrl);
+      showNotification(result.message, result.success ? 'success' : 'error');
+      return;
+    }
     if (remoteAppConfig?.latestVersion) {
       if (typeof localStorage !== 'undefined') {
         localStorage.setItem('app_installed_version_str', remoteAppConfig.latestVersion);
@@ -1757,6 +1771,11 @@ export default function App() {
 
     // 2. Fallback / Live Firebase version broadcast
     const unsub = subscribeToAppVersion((config) => {
+      // Native APK releases are checked against the isolated latest-v2 GitHub channel.
+      // Do not let a stale Firestore version document hide that APK update banner.
+      if (typeof window !== 'undefined' && (window as any).Capacitor?.isNativePlatform()) {
+        return;
+      }
       if (config) {
         setRemoteAppConfig(config);
         // Compare version (works in APK, WebView, and browser/PWA)

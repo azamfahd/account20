@@ -57,7 +57,9 @@ export const UpdateNotificationBanner: React.FC<UpdateNotificationBannerProps> =
                   </h4>
                 </div>
                 <p className="text-[11px] text-emerald-200/90 font-medium mt-0.5">
-                  {updateMessage || "تم نشر ميزات وتحسينات جديدة. اضغط للتحديث فوراً أو تنزيل حزمة APK المباشرة."}
+                  {updateMessage || (isNativeAndroid
+                    ? "يتوفر APK أحدث. اضغط لتنزيله؛ سيطلب Android تأكيد التثبيت."
+                    : "تم نشر ميزات وتحسينات جديدة. اضغط لتطبيق تحديث الويب.")}
                 </p>
               </div>
               <div className="w-8 h-8 rounded-xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400 shrink-0">
@@ -78,10 +80,10 @@ export const UpdateNotificationBanner: React.FC<UpdateNotificationBannerProps> =
               id="refresh-update-btn"
               onClick={onUpdateNow}
               className="w-full py-2.5 px-4 bg-emerald-500 hover:bg-emerald-400 active:scale-[0.98] text-slate-950 font-black text-xs sm:text-sm rounded-xl transition-all shadow-lg shadow-emerald-500/25 flex items-center justify-center gap-2 cursor-pointer"
-              title="تحديث النظام مباشرة بالتحديث الجديد الصادر من المستودع دون إعادة تحميل البرنامج من الصفر"
+              title={isNativeAndroid ? "تنزيل APK الجديد وفتح مثبت Android" : "تطبيق تحديث الويب وإعادة تحميل الصفحة"}
             >
               <RefreshCw className="w-4 h-4" />
-              <span>تثبيت وتطبيق التحديث الجديد فوراً 🚀</span>
+              <span>{isNativeAndroid ? "تنزيل وتثبيت APK الجديد" : "تطبيق تحديث الويب الآن"}</span>
             </button>
 
             <div className="flex items-center justify-between text-[11px] pt-0.5 px-1">

@@ -257,13 +257,16 @@ export async function checkAppUpdates(): Promise<UpdateCheckResult> {
         console.warn('[UpdateService] Capacitor getInfo error:', e);
       }
     }
-    const savedInstalled = localStorage.getItem('app_installed_version_str');
-    if (savedInstalled) {
-      currentVersion = savedInstalled;
-    }
-    const savedCode = localStorage.getItem(LOCAL_STORAGE_VERSION_KEY);
-    if (savedCode) {
-      currentCode = parseInt(savedCode, 10) || currentCode;
+    const nativeRuntime = Boolean((window as any).Capacitor?.isNativePlatform?.());
+    if (!nativeRuntime) {
+      const savedInstalled = localStorage.getItem('app_installed_version_str');
+      if (savedInstalled) {
+        currentVersion = savedInstalled;
+      }
+      const savedCode = localStorage.getItem(LOCAL_STORAGE_VERSION_KEY);
+      if (savedCode) {
+        currentCode = parseInt(savedCode, 10) || currentCode;
+      }
     }
   }
 
