@@ -224,7 +224,11 @@ export async function exportEncryptedJsonBackup(
     notes: await db.notes.toArray(),
     expenses: db.expenses ? await db.expenses.toArray() : [],
     salesSettlements: db.salesSettlements ? await db.salesSettlements.toArray() : [],
+    saleRefunds: db.saleRefunds ? await db.saleRefunds.toArray() : [],
     cashWithdrawals: db.cashWithdrawals ? await db.cashWithdrawals.toArray() : [],
+    cashBoxes: db.cashBoxes ? await db.cashBoxes.toArray() : [],
+    cashBoxTransfers: db.cashBoxTransfers ? await db.cashBoxTransfers.toArray() : [],
+    appUsers: db.appUsers ? await db.appUsers.toArray() : [],
     aiConversations: db.aiConversations ? await db.aiConversations.toArray() : [],
     aiMessages: db.aiMessages ? await db.aiMessages.toArray() : [],
     knowledgeDocuments: db.knowledgeDocuments ? await db.knowledgeDocuments.toArray() : [],
@@ -287,7 +291,11 @@ export async function exportProtectedWordDocument(
     settings,
     notes,
     salesSettlements,
+    saleRefunds,
     cashWithdrawals,
+    cashBoxes,
+    cashBoxTransfers,
+    appUsers,
     aiConversations,
     aiMessages,
     knowledgeDocuments,
@@ -307,7 +315,11 @@ export async function exportProtectedWordDocument(
     db.settings ? db.settings.toArray() : Promise.resolve([]),
     db.notes ? db.notes.toArray() : Promise.resolve([]),
     db.salesSettlements ? db.salesSettlements.toArray() : Promise.resolve([]),
+    db.saleRefunds ? db.saleRefunds.toArray() : Promise.resolve([]),
     db.cashWithdrawals ? db.cashWithdrawals.toArray() : Promise.resolve([]),
+    db.cashBoxes ? db.cashBoxes.toArray() : Promise.resolve([]),
+    db.cashBoxTransfers ? db.cashBoxTransfers.toArray() : Promise.resolve([]),
+    db.appUsers ? db.appUsers.toArray() : Promise.resolve([]),
     db.aiConversations ? db.aiConversations.toArray() : Promise.resolve([]),
     db.aiMessages ? db.aiMessages.toArray() : Promise.resolve([]),
     db.knowledgeDocuments ? db.knowledgeDocuments.toArray() : Promise.resolve([]),
@@ -317,7 +329,7 @@ export async function exportProtectedWordDocument(
   ]);
 
   const totalSales = sales.reduce((sum, s) => sum + (s.total_amount || 0), 0);
-  const totalDebts = customers.reduce((sum, c) => sum + (c.balance || 0), 0);
+  const totalDebts = customers.reduce((sum, c) => sum + Math.max(0, c.balance || 0), 0);
   const totalSuppliers = suppliers.reduce((sum, s) => sum + (s.balance || 0), 0);
   const totalExpenses = expenses.reduce((sum, e) => sum + (e.amount || 0), 0);
 
@@ -335,7 +347,11 @@ export async function exportProtectedWordDocument(
     settings: settings.filter(s => !isSystemLicensingKey(s.key)),
     notes,
     salesSettlements,
+    saleRefunds,
     cashWithdrawals,
+    cashBoxes,
+    cashBoxTransfers,
+    appUsers,
     aiConversations,
     aiMessages,
     knowledgeDocuments,
@@ -519,7 +535,11 @@ export async function exportProtectedExcelBackup(
     debts, 
     supplierPayments, 
     salesSettlements, 
+    saleRefunds,
     cashWithdrawals, 
+    cashBoxes,
+    cashBoxTransfers,
+    appUsers,
     inventoryLogs, 
     notes,
     settings
@@ -533,7 +553,11 @@ export async function exportProtectedExcelBackup(
     db.debts ? db.debts.toArray() : Promise.resolve([]),
     db.supplierPayments ? db.supplierPayments.toArray() : Promise.resolve([]),
     db.salesSettlements ? db.salesSettlements.toArray() : Promise.resolve([]),
+    db.saleRefunds ? db.saleRefunds.toArray() : Promise.resolve([]),
     db.cashWithdrawals ? db.cashWithdrawals.toArray() : Promise.resolve([]),
+    db.cashBoxes ? db.cashBoxes.toArray() : Promise.resolve([]),
+    db.cashBoxTransfers ? db.cashBoxTransfers.toArray() : Promise.resolve([]),
+    db.appUsers ? db.appUsers.toArray() : Promise.resolve([]),
     db.inventoryLogs ? db.inventoryLogs.toArray() : Promise.resolve([]),
     db.notes ? db.notes.toArray() : Promise.resolve([]),
     db.settings ? db.settings.toArray() : Promise.resolve([])
@@ -661,6 +685,7 @@ export async function exportProtectedExcelBackup(
     'الرصيد السابق': d.previous_balance || 0,
     'الرصيد الجديد': d.new_balance || 0,
     'التاريخ': d.created_at || '',
+    'غير نقدي': d.is_non_cash ? 'نعم' : 'لا',
     'ملاحظات': d.notes || ''
   }));
   addProtectedSheet('حركة_الديون', debtsData);
@@ -682,10 +707,30 @@ export async function exportProtectedExcelBackup(
     'المبلغ المسلم': s.delivered_amount || 0,
     'الفارق': s.difference || 0,
     'المسحوبات': s.cash_withdrawals || 0,
+    'العهدة الافتتاحية': s.opening_float || 0,
     'التاريخ': s.created_at || '',
     'ملاحظات': s.notes || ''
   }));
   addProtectedSheet('تسويات_المبيعات_اليومية', settlementsData);
+
+  // 10b. Sheet: Sale Refunds
+  const refundsData = saleRefunds.map(r => ({
+    'رقم المعرف': r.id || '',
+    'رقم الفاتورة': r.sale_id || '',
+    'رقم العميل': r.customer_id ?? '',
+    'اسم العميل': r.customer_name || '',
+    'الإجمالي': r.total_amount || 0,
+    'نوع الدفع': r.payment_type || '',
+    'الكاش المسترجع': r.refunded_cash_amount || 0,
+    'كاش الفاتورة': r.checkout_cash_amount || 0,
+    'فائض الفاتورة': r.sale_linked_excess_cash || 0,
+    'كاش مرتجع من الدرج': r.extra_cash_reversed || 0,
+    'الآجل الملغى': r.refunded_debt_amount || 0,
+    'تاريخ البيع': r.sale_created_at || '',
+    'تاريخ الإلغاء': r.refunded_at || '',
+    'ملاحظات': r.notes || ''
+  }));
+  addProtectedSheet('مرتجعات_المبيعات', refundsData);
 
   // 11. Sheet: Cash Withdrawals
   const withdrawalsData = cashWithdrawals.map(w => ({
@@ -730,6 +775,47 @@ export async function exportProtectedExcelBackup(
     'القيمة': s.value !== undefined ? s.value : ''
   }));
   addProtectedSheet('إعدادات_النظام', settingsData);
+
+  if (cashBoxes.length > 0) {
+    addProtectedSheet('الصناديق', cashBoxes.map(b => ({
+      'المعرف': b.id || '',
+      'اسم الصندوق': b.name,
+      'الرمز': b.code || '',
+      'النوع': b.box_type === 'main' ? 'رئيسي' : 'فرعي',
+      'الرصيد الافتتاحي': b.opening_balance || 0,
+      'افتراضي': b.is_default ? 'نعم' : 'لا',
+      'نشط': b.is_active ? 'نعم' : 'لا',
+      'ملاحظات': b.notes || '',
+      'التاريخ': b.created_at || ''
+    })));
+  }
+
+  if (cashBoxTransfers.length > 0) {
+    addProtectedSheet('تحويلات_الصناديق', cashBoxTransfers.map(t => ({
+      'المعرف': t.id || '',
+      'من صندوق': t.from_cash_box_id,
+      'إلى صندوق': t.to_cash_box_id,
+      'المبلغ': t.amount,
+      'بواسطة': t.created_by || '',
+      'ملاحظات': t.notes || '',
+      'التاريخ': t.created_at || ''
+    })));
+  }
+
+  if (appUsers.length > 0) {
+    addProtectedSheet('المستخدمون_والصلاحيات', appUsers.map(u => ({
+      'المعرف': u.id || '',
+      'الاسم': u.name,
+      'الدور': u.role === 'admin' ? 'مدير' : 'كاشير',
+      'رمز الدخول': u.pin_hash || '',
+      'الصندوق المخصص': u.assigned_cash_box_id ?? '',
+      'تبديل الصندوق': u.can_switch_cash_box ? 'نعم' : 'لا',
+      'التحويل بين الصناديق': u.can_transfer_between_boxes ? 'نعم' : 'لا',
+      'تسوية الصندوق': u.can_settle_cash_box ? 'نعم' : 'لا',
+      'نشط': u.is_active ? 'نعم' : 'لا',
+      'التاريخ': u.created_at || ''
+    })));
+  }
 
   const fileName = `${store}_مصنف_إكسل_محمي_${new Date().toISOString().split('T')[0]}.xlsx`;
   const success = await downloadWorkbook(wb, fileName);

@@ -42,6 +42,7 @@ import { VoucherModal, type VoucherData } from './components/modals/VoucherModal
 import { ReceiptModal, type SaleReceiptData } from './components/modals/ReceiptModal';
 import { CustomerStatementPrintModal } from './components/modals/CustomerStatementPrintModal';
 import { ExpensesModal } from './components/modals/ExpensesModal';
+import { CashBoxManagerModal } from './components/modals/CashBoxManagerModal';
 import { ExcelSyncCenterModal } from './components/modals/ExcelSyncCenterModal';
 import { BackupOptionsModal } from './components/modals/BackupOptionsModal';
 import { SecureBackupModal } from './components/modals/SecureBackupModal';
@@ -52,6 +53,7 @@ import { checkFileModifiedAndSync } from './services/excelSync';
 import { saveFileToDevice, exportHtmlToPdfFile } from './utils/fileSaver';
 import { importAndRepairDatabaseOffline, convertJsonDatabaseToExcel, convertExcelToDatabaseJson, AuditReport } from './services/dataSanitizer';
 import { executeDirectPrint, printCustomerStatementDoc, printSaleReceiptDoc } from './utils/printUtils';
+import { computeEnterpriseCashBoxSummary, getSaleCheckoutCashPaid, getSaleCheckoutCreditRemaining, roundMoney } from './utils/cashBox';
 import { InstallAppModal } from './components/InstallAppModal';
 import { CheckUpdatesModal } from './components/modals/CheckUpdatesModal';
 import { OwnerDashboardModal } from './components/modals/OwnerDashboardModal';
@@ -61,8 +63,8 @@ import { UpdateNotificationBanner } from './components/UpdateNotificationBanner'
 import { BrowserInstallBanner } from './components/BrowserInstallBanner';
 import { checkAppUpdates, applyOTAUpdate, downloadDirectAPK, installDownloadedAPK, getApkDownloadUrl, compareSemver } from './services/updateService';
 import { DownloadToast } from './components/DownloadToast';
-import { Scan, QrCode, Smartphone, FileSpreadsheet } from 'lucide-react';
 import { 
+  Scan, QrCode, Smartphone, FileSpreadsheet,
   LayoutDashboard, 
   Package, 
   Users, 
@@ -135,7 +137,7 @@ import {
   LabelList
 } from 'recharts';
 import { App as CapApp } from '@capacitor/app';
-import { db, seedDatabase, Product, Customer, Sale, Supplier } from './db';
+import { db, seedDatabase, ensureDefaultMainCashBox, Product, Customer, Sale, Supplier, CashBox, CashBoxTransfer, AppUser } from './db';
 import { calculateSupplierAndCashBasisMetrics } from './utils/accounting';
 import { 
   generateDeviceID, 
@@ -149,17 +151,17 @@ import {
 import { useLiveQuery } from './hooks/useLiveQuery';
 import { 
   submitActivationRequest, 
-  getActivationRequest, 
   subscribeToDeviceActivation, 
   subscribeToAllActivationRequests, 
   approveRequestInCloud, 
   rejectRequestInCloud, 
   deleteRequestFromCloud,
   subscribeToAppVersion,
-  updateLatestAppVersion,
   type AppVersionConfig,
   type ActivationRequest
 } from './services/firebase';
+
+const EMPTY_LIST: never[] = [];
 
 // --- Types ---
 declare global {
@@ -232,57 +234,72 @@ export default function App() {
   const excelNameSetting = useLiveQuery(() => db.settings.where('key').equals('excel_file_name').first());
   const excelSyncLinked = !!excelNameSetting?.value;
   
-  // Local DB Queries using Dexie
-  const products = useLiveQuery(() => db.products.toArray()) || [];
-  const customers = useLiveQuery(() => db.customers.toArray()) || [];
-  const suppliers = useLiveQuery(() => db.suppliers.toArray()) || [];
-  const supplierPayments = useLiveQuery(() => db.supplierPayments.toArray()) || [];
-  const sales = useLiveQuery(() => db.sales.orderBy('created_at').reverse().limit(50).toArray()) || [];
-  
-  // Queries for comprehensive sales details reports (only fetched when needed on dashboard or reports)
-  const allSalesForDetails = useLiveQuery(async () => {
-    const isNeeded = activeTab === 'dashboard' || 
-                     showSalesSummaryModal || 
-                     showProfitSummaryModal || 
-                     showInventoryDetailsModal || 
-                     showMonthlySalesDetailsModal || 
-                     showSupplierSummaryModal;
-    if (!isNeeded) return [];
-    return db.sales.toArray();
-  }, [activeTab, showSalesSummaryModal, showProfitSummaryModal, showInventoryDetailsModal, showMonthlySalesDetailsModal, showSupplierSummaryModal]) || [];
+  // Local DB Queries using Dexie (single subscription per table with referentially stable fallbacks)
+  const productsRaw = useLiveQuery(() => db.products.toArray());
+  const customersRaw = useLiveQuery(() => db.customers.toArray());
+  const suppliersRaw = useLiveQuery(() => db.suppliers.toArray());
+  const supplierPaymentsRaw = useLiveQuery(() => db.supplierPayments.toArray());
+  const allSalesRaw = useLiveQuery(() => db.sales.toArray());
+  const allExpensesRaw = useLiveQuery(() => db.expenses ? db.expenses.toArray() : Promise.resolve([]));
 
-  const allSaleItemsForDetails = useLiveQuery(async () => {
-    const isNeeded = activeTab === 'dashboard' || 
-                     showSalesSummaryModal || 
-                     showProfitSummaryModal || 
-                     showInventoryDetailsModal || 
-                     showMonthlySalesDetailsModal || 
-                     showSupplierSummaryModal;
-    if (!isNeeded) return [];
+  const products = productsRaw ?? EMPTY_LIST;
+  const customers = customersRaw ?? EMPTY_LIST;
+  const suppliers = suppliersRaw ?? EMPTY_LIST;
+  const supplierPayments = supplierPaymentsRaw ?? EMPTY_LIST;
+  const allSalesForCashBox = allSalesRaw ?? EMPTY_LIST;
+  const allExpensesForCashBox = allExpensesRaw ?? EMPTY_LIST;
+  const sales = useLiveQuery(() => db.sales.orderBy('created_at').reverse().limit(50).toArray()) ?? EMPTY_LIST;
+
+  // Reuse the single reactive sales subscription instead of duplicating db.sales.toArray()
+  const allSalesForDetails = allSalesForCashBox;
+
+  const isSummaryOrDetailsNeeded =
+    activeTab === 'dashboard' ||
+    activeTab === 'suppliers' ||
+    showSalesSummaryModal ||
+    showProfitSummaryModal ||
+    showInventoryDetailsModal ||
+    showMonthlySalesDetailsModal ||
+    showSupplierSummaryModal;
+
+  const isDashboardSummaryNeeded =
+    activeTab === 'dashboard' ||
+    showSalesSummaryModal ||
+    showProfitSummaryModal ||
+    showInventoryDetailsModal ||
+    showMonthlySalesDetailsModal ||
+    showSupplierSummaryModal ||
+    showExpensesModal;
+
+  const allSaleItemsRaw = useLiveQuery(async () => {
+    if (!isSummaryOrDetailsNeeded) return [];
     return db.saleItems.toArray();
-  }, [activeTab, showSalesSummaryModal, showProfitSummaryModal, showInventoryDetailsModal, showMonthlySalesDetailsModal, showSupplierSummaryModal]) || [];
+  }, [isSummaryOrDetailsNeeded]);
+  const allSaleItemsForDetails = allSaleItemsRaw ?? EMPTY_LIST;
 
-  // Live Query for Summary Data
-  const liveSummary = useLiveQuery(async () => {
-    const isNeeded = activeTab === 'dashboard' || 
-                     showSalesSummaryModal || 
-                     showProfitSummaryModal || 
-                     showInventoryDetailsModal || 
-                     showMonthlySalesDetailsModal || 
-                     showSupplierSummaryModal;
-    if (!isNeeded) return null;
+  // Memoized Summary Data derived from single live table subscriptions (zero duplicate IndexedDB reads)
+  const liveSummary = useMemo(() => {
+    if (!isDashboardSummaryNeeded) return null;
+    if (
+      productsRaw === undefined ||
+      customersRaw === undefined ||
+      suppliersRaw === undefined ||
+      supplierPaymentsRaw === undefined ||
+      allSalesRaw === undefined ||
+      allExpensesRaw === undefined ||
+      allSaleItemsRaw === undefined
+    ) {
+      return null;
+    }
 
-    const allSales = await db.sales.toArray();
-    const allCustomers = await db.customers.toArray();
-    const lowStockCount = await db.products.where('stock_quantity').below(5).count();
-    
+    const lowStockCount = products.reduce((count, p) => count + ((p.stock_quantity || 0) < 5 ? 1 : 0), 0);
+
     const todayForExpiry = new Date();
     todayForExpiry.setHours(0, 0, 0, 0);
     const thirtyDaysFromNow = new Date(todayForExpiry.getTime() + 30 * 24 * 60 * 60 * 1000);
-    
-    const allProducts = await db.products.toArray();
+
     let expiringStockCount = 0;
-    allProducts.forEach(p => {
+    products.forEach(p => {
       if (p.expiration_date) {
         const expDate = new Date(p.expiration_date);
         if (expDate <= thirtyDaysFromNow) {
@@ -290,17 +307,14 @@ export default function App() {
         }
       }
     });
-    
-    const totalSales = allSales.reduce((sum, s) => sum + s.total_amount, 0);
-    const totalDebts = allCustomers.reduce((sum, c) => sum + c.balance, 0);
 
-    const allSaleItems = await db.saleItems.toArray();
-    const productMap = new Map(allProducts.map(p => [p.id, p]));
-    
+    const totalSales = allSalesForCashBox.reduce((sum, s) => sum + s.total_amount, 0);
+    const totalDebts = customers.reduce((sum, c) => sum + Math.max(0, c.balance || 0), 0);
+
     let totalInventoryCost = 0;
     let totalStockQuantity = 0;
     let totalSaleValueOfRemainingInventory = 0;
-    allProducts.forEach(p => {
+    products.forEach(p => {
       totalInventoryCost += (p.cost_price * p.stock_quantity);
       totalStockQuantity += p.stock_quantity;
       totalSaleValueOfRemainingInventory += (p.sale_price * p.stock_quantity);
@@ -316,23 +330,20 @@ export default function App() {
     let weeklySales = 0;
     let monthlySales = 0;
 
-    allSales.forEach(s => {
+    allSalesForCashBox.forEach(s => {
       const d = new Date(s.created_at);
       if (d >= startOfDay) todaySales += s.total_amount;
       if (d >= startOfWeek) weeklySales += s.total_amount;
       if (d >= startOfMonth) monthlySales += s.total_amount;
     });
 
-    const allSuppliers = await db.suppliers.toArray();
-    const allSupplierPayments = await db.supplierPayments.toArray();
-
     const cashBasisMetrics = calculateSupplierAndCashBasisMetrics(
-      allSuppliers,
-      allProducts,
-      allSales,
-      allSaleItems,
-      allSupplierPayments,
-      allCustomers
+      suppliers,
+      products,
+      allSalesForCashBox,
+      allSaleItemsForDetails,
+      supplierPayments,
+      customers
     );
 
     const totalProfit = cashBasisMetrics.realizedProfit;
@@ -340,7 +351,7 @@ export default function App() {
     const grossProfitAllSales = totalProfit + pendingProfit;
 
     const totalCostOfSoldItems = cashBasisMetrics.allSoldCost;
-    const totalItemsSold = allSaleItems.reduce((sum, item) => sum + item.quantity, 0);
+    const totalItemsSold = allSaleItemsForDetails.reduce((sum, item) => sum + item.quantity, 0);
 
     const totalOriginalInventoryCost = totalInventoryCost + totalCostOfSoldItems;
     const totalOriginalInventorySaleValue = totalSaleValueOfRemainingInventory + totalSales;
@@ -354,8 +365,7 @@ export default function App() {
     const supplierSettledSoldCost = cashBasisMetrics.global.settledSoldCostValue;
     const totalSupplierSoldCost = cashBasisMetrics.global.soldCostValue;
 
-    const allExpenses = await db.expenses.toArray();
-    const totalExpenses = allExpenses.reduce((sum, exp) => sum + (exp.amount || 0), 0);
+    const totalExpenses = allExpensesForCashBox.reduce((sum, exp) => sum + (exp.amount || 0), 0);
     const netProfit = totalProfit - totalExpenses;
 
     return {
@@ -387,22 +397,39 @@ export default function App() {
       totalExpenses,
       netProfit
     };
-  }, [activeTab, showSalesSummaryModal, showProfitSummaryModal, showInventoryDetailsModal, showMonthlySalesDetailsModal, showSupplierSummaryModal, showExpensesModal]);
+  }, [
+    isDashboardSummaryNeeded,
+    productsRaw,
+    customersRaw,
+    suppliersRaw,
+    supplierPaymentsRaw,
+    allSalesRaw,
+    allExpensesRaw,
+    allSaleItemsRaw,
+    products,
+    customers,
+    suppliers,
+    supplierPayments,
+    allSalesForCashBox,
+    allExpensesForCashBox,
+    allSaleItemsForDetails
+  ]);
 
-  // Live Query for charts and trends
-  const liveTrends = useLiveQuery(async () => {
-    const isNeeded = activeTab === 'dashboard' || 
-                     showSalesSummaryModal || 
-                     showProfitSummaryModal || 
-                     showInventoryDetailsModal || 
-                     showMonthlySalesDetailsModal || 
-                     showSupplierSummaryModal;
-    if (!isNeeded) return null;
+  // Memoized charts and trends derived from live tables
+  const liveTrends = useMemo(() => {
+    const isTrendsNeeded =
+      activeTab === 'dashboard' ||
+      showSalesSummaryModal ||
+      showProfitSummaryModal ||
+      showInventoryDetailsModal ||
+      showMonthlySalesDetailsModal ||
+      showSupplierSummaryModal;
+    if (!isTrendsNeeded) return null;
+    if (productsRaw === undefined || allSalesRaw === undefined || allSaleItemsRaw === undefined) {
+      return null;
+    }
 
-    const allSales = await db.sales.toArray();
-    const allSaleItems = await db.saleItems.toArray();
-    const allProducts = await db.products.toArray();
-    const productMap = new Map(allProducts.map(p => [p.id, p]));
+    const productMap = new Map(products.map(p => [p.id, p]));
 
     // --- Daily Sales (Last 7 Days) ---
     const last7Days = Array.from({ length: 7 }, (_, i) => {
@@ -412,7 +439,7 @@ export default function App() {
     }).reverse();
 
     const dailySalesData = last7Days.map(date => {
-      const dayTotal = allSales
+      const dayTotal = allSalesForCashBox
         .filter(s => s.created_at.startsWith(date))
         .reduce((sum, s) => sum + s.total_amount, 0);
       return { date, total: dayTotal };
@@ -426,7 +453,7 @@ export default function App() {
     }).reverse();
 
     const monthlySalesData = last12Months.map(month => {
-      const monthTotal = allSales
+      const monthTotal = allSalesForCashBox
         .filter(s => s.created_at && s.created_at.startsWith(month))
         .reduce((sum, s) => sum + s.total_amount, 0);
       return { date: month, total: monthTotal };
@@ -437,7 +464,7 @@ export default function App() {
     const currentYearStr = new Date().getFullYear().toString();
     yearsSet.add(currentYearStr);
 
-    allSales.forEach(s => {
+    allSalesForCashBox.forEach(s => {
       if (s.created_at) {
         const yr = s.created_at.substring(0, 4);
         if (yr && yr.length === 4) {
@@ -448,7 +475,7 @@ export default function App() {
 
     const sortedYears = Array.from(yearsSet).sort();
     const yearlySalesData = sortedYears.map(year => {
-      const yearTotal = allSales
+      const yearTotal = allSalesForCashBox
         .filter(s => s.created_at && s.created_at.startsWith(year))
         .reduce((sum, s) => sum + s.total_amount, 0);
       return { date: year, total: yearTotal };
@@ -456,7 +483,7 @@ export default function App() {
 
     // --- Top Products ---
     const productSalesCount: Record<number, { count: number, revenue: number }> = {};
-    allSaleItems.forEach(item => {
+    allSaleItemsForDetails.forEach(item => {
       if (!productSalesCount[item.product_id]) {
         productSalesCount[item.product_id] = { count: 0, revenue: 0 };
       }
@@ -480,7 +507,20 @@ export default function App() {
       yearlySalesTrend: yearlySalesData,
       topProducts: topProductsData
     };
-  }, [activeTab, showSalesSummaryModal, showProfitSummaryModal, showInventoryDetailsModal, showMonthlySalesDetailsModal, showSupplierSummaryModal]);
+  }, [
+    activeTab,
+    showSalesSummaryModal,
+    showProfitSummaryModal,
+    showInventoryDetailsModal,
+    showMonthlySalesDetailsModal,
+    showSupplierSummaryModal,
+    productsRaw,
+    allSalesRaw,
+    allSaleItemsRaw,
+    products,
+    allSalesForCashBox,
+    allSaleItemsForDetails
+  ]);
   
   const salesDetailsStats = React.useMemo(() => {
     if (!showMonthlySalesDetailsModal && !showSalesSummaryModal && !showProfitSummaryModal && !showInventoryDetailsModal && activeTab !== 'dashboard') {
@@ -538,29 +578,32 @@ export default function App() {
       const items = saleId !== undefined ? (itemsBySaleId.get(saleId) || []) : [];
       const itemsCount = items.reduce((sum, it) => sum + (it.quantity || 0), 0);
 
+      const saleCashPaid = getSaleCheckoutCashPaid(sale);
+      const saleCreditLeft = getSaleCheckoutCreditRemaining(sale);
+
       // Group Day
       if (!dayGroups[dayKey]) dayGroups[dayKey] = { total: 0, count: 0, itemsCount: 0, cash: 0, debt: 0 };
       dayGroups[dayKey].total += sale.total_amount || 0;
       dayGroups[dayKey].count += 1;
       dayGroups[dayKey].itemsCount += itemsCount;
-      if (sale.payment_type === 'cash') dayGroups[dayKey].cash += sale.total_amount || 0;
-      else dayGroups[dayKey].debt += sale.total_amount || 0;
+      dayGroups[dayKey].cash += saleCashPaid;
+      dayGroups[dayKey].debt += saleCreditLeft;
 
       // Group Week
       if (!weekGroups[weekKey]) weekGroups[weekKey] = { total: 0, count: 0, itemsCount: 0, cash: 0, debt: 0 };
       weekGroups[weekKey].total += sale.total_amount || 0;
       weekGroups[weekKey].count += 1;
       weekGroups[weekKey].itemsCount += itemsCount;
-      if (sale.payment_type === 'cash') weekGroups[weekKey].cash += sale.total_amount || 0;
-      else weekGroups[weekKey].debt += sale.total_amount || 0;
+      weekGroups[weekKey].cash += saleCashPaid;
+      weekGroups[weekKey].debt += saleCreditLeft;
 
       // Group Month
       if (!monthGroups[monthKey]) monthGroups[monthKey] = { total: 0, count: 0, itemsCount: 0, cash: 0, debt: 0 };
       monthGroups[monthKey].total += sale.total_amount || 0;
       monthGroups[monthKey].count += 1;
       monthGroups[monthKey].itemsCount += itemsCount;
-      if (sale.payment_type === 'cash') monthGroups[monthKey].cash += sale.total_amount || 0;
-      else monthGroups[monthKey].debt += sale.total_amount || 0;
+      monthGroups[monthKey].cash += saleCashPaid;
+      monthGroups[monthKey].debt += saleCreditLeft;
 
       // Product sales breakdown
       items.forEach(item => {
@@ -1122,14 +1165,22 @@ export default function App() {
     action?: { label: string; onClick: () => void };
   } | null>(null);
   const notificationTimeoutRef = useRef<any>(null);
-  const [confirmAction, setConfirmAction] = useState<{ title: string, message: string, onConfirm: () => void, onCancel?: () => void } | null>(null);
+  const [confirmAction, setConfirmAction] = useState<{
+    title: string;
+    message: string;
+    onConfirm: () => void;
+    onCancel?: () => void;
+    confirmLabel?: string;
+    secondaryLabel?: string;
+    onSecondaryConfirm?: () => void;
+  } | null>(null);
   const [rejectingDevice, setRejectingDevice] = useState<{ deviceId: string; storeName: string } | null>(null);
   const [rejectReasonText, setRejectReasonText] = useState('');
 
   const appSettingsRaw = useLiveQuery(() => db.settings.toArray());
-  const appSettings = appSettingsRaw || [];
-  const notes = useLiveQuery(() => db.notes.orderBy('created_at').reverse().toArray()) || [];
-  const salesSettlements = useLiveQuery(() => db.salesSettlements ? db.salesSettlements.orderBy('created_at').reverse().toArray() : Promise.resolve([])) || [];
+  const appSettings = appSettingsRaw ?? EMPTY_LIST;
+  const notes = useLiveQuery(() => db.notes.orderBy('created_at').reverse().toArray()) ?? EMPTY_LIST;
+  const salesSettlements = useLiveQuery(() => db.salesSettlements ? db.salesSettlements.orderBy('created_at').reverse().toArray() : Promise.resolve([])) ?? EMPTY_LIST;
 
   const [showAddNote, setShowAddNote] = useState(false);
     const [editingNoteId, setEditingNoteId] = useState<number | null>(null);
@@ -1218,131 +1269,140 @@ export default function App() {
   });
 
   const [showPermissionsConfigModal, setShowPermissionsConfigModal] = useState(false);
+  const [showCashBoxManagerModal, setShowCashBoxManagerModal] = useState(false);
+  const [cashBoxManagerTab, setCashBoxManagerTab] = useState<'boxes' | 'transfer'>('boxes');
+  const [selectedCashBoxId, setSelectedCashBoxId] = useState<number | null>(null);
+  const [activeUserId, setActiveUserId] = useState<number | null>(() => {
+    if (typeof window !== 'undefined') {
+      const raw = sessionStorage.getItem('active_pos_user_id') ?? localStorage.getItem('active_pos_user_id');
+      if (raw && !Number.isNaN(Number(raw))) return Number(raw);
+    }
+    return null;
+  });
+
+  const setSessionActiveUser = (user: AppUser | null) => {
+    const nextId = user?.id ?? null;
+    setActiveUserId(nextId);
+    if (typeof window !== 'undefined') {
+      if (nextId != null) {
+        sessionStorage.setItem('active_pos_user_id', String(nextId));
+        localStorage.setItem('active_pos_user_id', String(nextId));
+      } else {
+        sessionStorage.removeItem('active_pos_user_id');
+        localStorage.removeItem('active_pos_user_id');
+      }
+    }
+  };
 
   const allCashWithdrawals = useLiveQuery(() => {
-    const isNeeded = activeTab === 'notes' || showSettleModal;
-    if (!isNeeded) return Promise.resolve([]);
     return db.cashWithdrawals ? db.cashWithdrawals.orderBy('created_at').reverse().toArray() : Promise.resolve([]);
-  }, [activeTab, showSettleModal]) || [];
+  }) ?? EMPTY_LIST;
 
-  const lastSettleDate = salesSettlements[0]?.created_at || null;
+  const allDebtsForCashBox = useLiveQuery(() => db.debts ? db.debts.toArray() : Promise.resolve([])) ?? EMPTY_LIST;
+  const allSaleRefunds = useLiveQuery(() => db.saleRefunds ? db.saleRefunds.orderBy('refunded_at').reverse().toArray() : Promise.resolve([])) ?? EMPTY_LIST;
+  const allCashBoxes = useLiveQuery(() => db.cashBoxes ? db.cashBoxes.toArray() : Promise.resolve([])) ?? EMPTY_LIST;
+  const allCashBoxTransfers = useLiveQuery(() => db.cashBoxTransfers ? db.cashBoxTransfers.orderBy('created_at').reverse().toArray() : Promise.resolve([])) ?? EMPTY_LIST;
+  const allAppUsers = useLiveQuery(() => db.appUsers ? db.appUsers.toArray() : Promise.resolve([])) ?? EMPTY_LIST;
 
-  const currentCycleSales = useLiveQuery(async () => {
-    const isNeeded = activeTab === 'notes' || showSettleModal;
-    if (!isNeeded) return [];
-    const allSales = await db.sales.toArray();
-    if (lastSettleDate) {
-      return allSales.filter(s => s.created_at > lastSettleDate);
+  const activeUser = React.useMemo<AppUser | null>(() => {
+    if (activeUserId == null) return null;
+    return allAppUsers.find(u => u.id === activeUserId && u.is_active) ?? null;
+  }, [activeUserId, allAppUsers]);
+
+  const defaultMainBoxId = React.useMemo(() => {
+    return (
+      allCashBoxes.find(b => b.is_default || b.box_type === 'main')?.id ??
+      allCashBoxes[0]?.id ??
+      1
+    );
+  }, [allCashBoxes]);
+
+  const lockedCashBoxId = React.useMemo<number | null>(() => {
+    if (!activeUser || activeUser.role === 'admin' || activeUser.can_switch_cash_box) {
+      return null;
     }
-    return allSales;
-  }, [lastSettleDate, activeTab, showSettleModal]) || [];
+    return activeUser.assigned_cash_box_id ?? defaultMainBoxId;
+  }, [activeUser, defaultMainBoxId]);
 
-  const currentCycleWithdrawals = React.useMemo(() => {
-    if (!lastSettleDate) return allCashWithdrawals;
-    return allCashWithdrawals.filter(w => w.created_at > lastSettleDate);
-  }, [allCashWithdrawals, lastSettleDate]);
+  const viewedCashBoxId = lockedCashBoxId ?? selectedCashBoxId;
+  const effectiveOperationBoxId = lockedCashBoxId ?? selectedCashBoxId ?? defaultMainBoxId;
+  const settlementTargetBoxId = lockedCashBoxId ?? selectedCashBoxId ?? defaultMainBoxId;
 
-  const currentCycleWithdrawalsTotal = React.useMemo(() => {
-    return currentCycleWithdrawals.reduce((sum, w) => sum + w.amount, 0);
-  }, [currentCycleWithdrawals]);
+  const enterpriseCashSummary = React.useMemo(() => {
+    return computeEnterpriseCashBoxSummary({
+      sales: allSalesForCashBox,
+      debts: allDebtsForCashBox,
+      supplierPayments,
+      salesSettlements,
+      cashWithdrawals: allCashWithdrawals,
+      saleRefunds: allSaleRefunds,
+      customers,
+      suppliers,
+      expenses: allExpensesForCashBox,
+      cashBoxes: allCashBoxes,
+      cashBoxTransfers: allCashBoxTransfers,
+    });
+  }, [
+    allSalesForCashBox,
+    allDebtsForCashBox,
+    supplierPayments,
+    salesSettlements,
+    allCashWithdrawals,
+    allSaleRefunds,
+    customers,
+    suppliers,
+    allExpensesForCashBox,
+    allCashBoxes,
+    allCashBoxTransfers,
+  ]);
 
-  const currentCycleUnpaidWithdrawalsTotal = React.useMemo(() => {
-    return currentCycleWithdrawals.filter(w => !w.is_repaid).reduce((sum, w) => sum + w.amount, 0);
-  }, [currentCycleWithdrawals]);
+  const { perBoxStates, consolidatedState: consolidatedCashBoxState } = enterpriseCashSummary;
 
-  const allUnpaidWithdrawalsTotal = React.useMemo(() => {
-    return allCashWithdrawals.filter(w => !w.is_repaid).reduce((sum, w) => sum + w.amount, 0);
-  }, [allCashWithdrawals]);
-
-  // 1. Current cycle cash sales (direct cash sales + partial checkout down-payments on debt sales)
-  const currentCycleCashSales = React.useMemo(() => {
-    return currentCycleSales.reduce((sum, s) => {
-      if (s.payment_type === 'cash') return sum + s.total_amount;
-      return sum + Math.min(s.total_amount, Math.max(0, Number(s.paid_amount || 0)));
-    }, 0);
-  }, [currentCycleSales]);
-
-  // 2. All-time cash sales (direct cash sales + partial checkout down-payments on debt sales)
-  const allTimeCashSalesTotal = useLiveQuery(async () => {
-    const isNeeded = activeTab === 'notes' || showSettleModal;
-    if (!isNeeded) return 0;
-    const allSales = await db.sales.toArray();
-    return allSales.reduce((sum, s) => {
-      if (s.payment_type === 'cash') return sum + s.total_amount;
-      return sum + Math.min(s.total_amount, Math.max(0, Number(s.paid_amount || 0)));
-    }, 0);
-  }, [activeTab, showSettleModal]) || 0;
-
-  // 3. Customer debt payments (تسديدات الديون)
-  const allTimeDebtPaymentsTotal = useLiveQuery(async () => {
-    const isNeeded = activeTab === 'notes' || showSettleModal;
-    if (!isNeeded) return 0;
-    const allDebts = await db.debts.toArray();
-    return allDebts.filter(d => d.type === 'payment').reduce((sum, d) => sum + d.amount, 0);
-  }, [activeTab, showSettleModal]) || 0;
-
-  // 4. Current cycle customer debt payments
-  const currentCycleDebtPayments = useLiveQuery(async () => {
-    const isNeeded = activeTab === 'notes' || showSettleModal;
-    if (!isNeeded) return [];
-    const allDebts = await db.debts.toArray();
-    const payments = allDebts.filter(d => d.type === 'payment');
-    if (lastSettleDate) {
-      return payments.filter(d => d.created_at > lastSettleDate);
+  const cashBoxState = React.useMemo(() => {
+    if (viewedCashBoxId != null) {
+      return perBoxStates[viewedCashBoxId] ?? consolidatedCashBoxState;
     }
-    return payments;
-  }, [lastSettleDate, activeTab, showSettleModal]) || [];
+    return consolidatedCashBoxState;
+  }, [viewedCashBoxId, perBoxStates, consolidatedCashBoxState]);
 
-  const currentCycleDebtPaymentsTotal = React.useMemo(() => {
-    return currentCycleDebtPayments.reduce((sum, d) => sum + d.amount, 0);
-  }, [currentCycleDebtPayments]);
+  const settlementTargetState = React.useMemo(() => {
+    return perBoxStates[settlementTargetBoxId] ?? cashBoxState;
+  }, [perBoxStates, settlementTargetBoxId, cashBoxState]);
 
-  const currentCycleSupplierPayments = useLiveQuery(async () => {
-    const isNeeded = activeTab === 'notes' || showSettleModal;
-    if (!isNeeded) return [];
-    const allSPayments = await db.supplierPayments.toArray();
-    if (lastSettleDate) {
-      return allSPayments.filter(p => !p.payment_date || p.payment_date > lastSettleDate);
-    }
-    return allSPayments;
-  }, [lastSettleDate, activeTab, showSettleModal]) || [];
+  const filteredSettlementsForView = React.useMemo(() => {
+    if (viewedCashBoxId == null) return salesSettlements;
+    return salesSettlements.filter(s => (s.cash_box_id ?? defaultMainBoxId) === viewedCashBoxId);
+  }, [salesSettlements, viewedCashBoxId, defaultMainBoxId]);
 
-  const currentCycleSupplierPaymentsTotal = React.useMemo(() => {
-    return currentCycleSupplierPayments.reduce((sum, p) => sum + p.amount, 0);
-  }, [currentCycleSupplierPayments]);
-
-  // 5. Total cash actually received both from direct cash sales and customer debt payments
-  const allTimeReceivedCash = React.useMemo(() => {
-    return allTimeCashSalesTotal + allTimeDebtPaymentsTotal;
-  }, [allTimeCashSalesTotal, allTimeDebtPaymentsTotal]);
-
-  const currentCycleCashTotal = React.useMemo(() => {
-    return currentCycleCashSales + currentCycleDebtPaymentsTotal;
-  }, [currentCycleCashSales, currentCycleDebtPaymentsTotal]);
-
-  const currentCycleDebtTotal = React.useMemo(() => {
-    return currentCycleSales.filter(s => s.payment_type === 'debt').reduce((sum, s) => sum + s.total_amount, 0);
-  }, [currentCycleSales]);
-
-  const currentCycleGrandTotal = React.useMemo(() => {
-    return currentCycleSales.reduce((sum, s) => sum + s.total_amount, 0);
-  }, [currentCycleSales]);
-
-  const allTimeDeliveredTotal = React.useMemo(() => {
-    return salesSettlements.reduce((sum, s) => sum + s.delivered_amount, 0);
-  }, [salesSettlements]);
-
-  const allTimeSupplierPaymentsTotal = React.useMemo(() => {
-    return supplierPayments.reduce((sum, p) => sum + p.amount, 0);
-  }, [supplierPayments]);
-
-  const activeOutstandingCash = React.useMemo(() => {
-    return allTimeReceivedCash - allTimeDeliveredTotal - allTimeSupplierPaymentsTotal;
-  }, [allTimeReceivedCash, allTimeDeliveredTotal, allTimeSupplierPaymentsTotal]);
-
-  const carriedForwardDeficit = React.useMemo(() => {
-    return Math.max(0, activeOutstandingCash - currentCycleCashTotal);
-  }, [activeOutstandingCash, currentCycleCashTotal]);
+  const {
+    lastSettleDate,
+    currentCycleWithdrawals,
+    currentCycleWithdrawalsTotal,
+    currentCycleUnpaidWithdrawalsTotal,
+    currentCycleCashExpensesTotal,
+    currentCycleDrawerExpensesTotal,
+    currentCycleIncomingTransfersTotal,
+    currentCycleOutgoingTransfersTotal,
+    boxOpeningBalance,
+    currentCycleCashSales,
+    currentCycleDebtPaymentsTotal,
+    currentCycleSupplierPaymentsTotal,
+    currentCycleCashTotal,
+    currentCycleGrossDebtAdded,
+    currentCycleNetDebt: currentCycleDebtTotal,
+    currentCycleDebtDelta,
+    totalAllCustomersDebt,
+    currentCycleCancelledCashTotal,
+    currentCycleCancelledDebtTotal,
+    allTimeDeliveredTotal,
+    priorCyclesUnsettledBalance,
+    grossCashBoxBeforeCycleSuppliers,
+    priorCyclesUnpaidWithdrawalsTotal,
+    activeOutstandingCash,
+    expectedCashInDrawerNow,
+    carriedForwardDeficit,
+    currentCycleMovements,
+  } = cashBoxState;
 
   const [lastBackupDate, setLastBackupDate] = useState<string | null>(null);
   const [firstLaunchDate, setFirstLaunchDate] = useState<string | null>(null);
@@ -1396,6 +1456,7 @@ export default function App() {
   const [isBackupSyncing, setIsBackupSyncing] = useState(false);
 
   const fetchBackupStatus = async () => {
+    if (typeof window !== 'undefined' && (window as any).Capacitor?.isNativePlatform?.()) return;
     try {
       const res = await fetch('/api/backup/status');
       if (res.ok) {
@@ -1414,24 +1475,30 @@ export default function App() {
   // Debounced auto backup to disk on operations
   useEffect(() => {
     if (!isAutoBackupEnabled) return;
-    if (products.length === 0 && customers.length === 0 && sales.length === 0) return;
+    if (typeof window !== 'undefined' && (window as any).Capacitor?.isNativePlatform?.()) return;
+    if (products.length === 0 && customers.length === 0 && allSalesForCashBox.length === 0) return;
 
     const backupTimer = setTimeout(async () => {
       try {
         setIsBackupSyncing(true);
+        const safeSettings = appSettings.filter(s => !isSystemLicensingKey(s.key));
         const data = {
           products,
           customers,
           suppliers,
           supplierPayments: db.supplierPayments ? await db.supplierPayments.toArray() : [],
-          sales,
+          sales: allSalesForCashBox,
           saleItems: db.saleItems ? await db.saleItems.toArray() : [],
           debts: db.debts ? await db.debts.toArray() : [],
           expenses: db.expenses ? await db.expenses.toArray() : [],
           salesSettlements: db.salesSettlements ? await db.salesSettlements.toArray() : [],
           cashWithdrawals: db.cashWithdrawals ? await db.cashWithdrawals.toArray() : [],
+          saleRefunds: db.saleRefunds ? await db.saleRefunds.toArray() : [],
+          cashBoxes: db.cashBoxes ? await db.cashBoxes.toArray() : [],
+          cashBoxTransfers: db.cashBoxTransfers ? await db.cashBoxTransfers.toArray() : [],
+          appUsers: db.appUsers ? await db.appUsers.toArray() : [],
           inventoryLogs: db.inventoryLogs ? await db.inventoryLogs.toArray() : [],
-          settings: appSettings,
+          settings: safeSettings,
           notes,
           aiConversations: db.aiConversations ? await db.aiConversations.toArray() : [],
           aiMessages: db.aiMessages ? await db.aiMessages.toArray() : [],
@@ -1459,7 +1526,7 @@ export default function App() {
     }, 8000); // 8 seconds debounce of idle time prevents freezes during active typing/selling
 
     return () => clearTimeout(backupTimer);
-  }, [products, customers, suppliers, sales, appSettings, notes, isAutoBackupEnabled]);
+  }, [products, customers, suppliers, allSalesForCashBox, appSettings, notes, isAutoBackupEnabled]);
 
   useEffect(() => {
     const checkReminders = () => {
@@ -1711,34 +1778,43 @@ export default function App() {
     };
   }, []);
 
-  // Listen for Service Worker and APK updates
+  // Listen for Service Worker updates (production only, with proper listener cleanup)
   useEffect(() => {
-    if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+    if (!import.meta.env.PROD || typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+
+    let isMounted = true;
+    let refreshing = false;
+
+    const handleControllerChange = () => {
+      if (!refreshing && isMounted) {
+        refreshing = true;
+        setShowUpdateBanner(true);
+      }
+    };
 
     try {
       navigator.serviceWorker.ready.then(registration => {
+        if (!isMounted) return;
         registration.addEventListener('updatefound', () => {
           const newWorker = registration.installing;
           if (newWorker) {
             newWorker.addEventListener('statechange', () => {
-              if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+              if (isMounted && newWorker.state === 'installed' && navigator.serviceWorker.controller) {
                 setShowUpdateBanner(true);
               }
             });
           }
         });
-      });
+      }).catch(() => {});
     } catch {
       // SW not supported or failed
     }
 
-    let refreshing = false;
-    navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (!refreshing) {
-        refreshing = true;
-        setShowUpdateBanner(true);
-      }
-    });
+    navigator.serviceWorker.addEventListener('controllerchange', handleControllerChange);
+    return () => {
+      isMounted = false;
+      navigator.serviceWorker.removeEventListener('controllerchange', handleControllerChange);
+    };
   }, []);
 
   // Fetch native app version
@@ -2739,14 +2815,11 @@ export default function App() {
       .reduce((sum, d) => sum + (Number(d.amount) || 0), 0);
     const totalPurchased = salesTotal + manualDebtIncreases;
 
-    // Total payments: standalone debt payments + sale payments
+    // Total payments: standalone debt payments + capped sale payments (excess > total_amount is already counted in directPayments/debts)
     const directPayments = customerHistory.debts
-      .filter(d => !d.sale_id && d.type === 'payment')
+      .filter(d => (!d.sale_id && d.type === 'payment') || (d.sale_id && d.type === 'payment'))
       .reduce((sum, d) => sum + (Number(d.amount) || 0), 0);
-    const salesPaid = customerHistory.sales.reduce((sum, s) => {
-      if (s.paid_amount !== undefined) return sum + (Number(s.paid_amount) || 0);
-      return sum + (s.payment_type === 'cash' ? (Number(s.total_amount) || 0) : 0);
-    }, 0);
+    const salesPaid = customerHistory.sales.reduce((sum, s) => sum + getSaleCheckoutCashPaid(s), 0);
     const totalPaid = directPayments + salesPaid;
 
     return { totalPurchased, totalPaid };
@@ -2763,6 +2836,7 @@ export default function App() {
   useEffect(() => {
     const init = async () => {
       await seedDatabase();
+      await ensureDefaultMainCashBox();
     };
     init();
   }, []); // Empty dependency array ensures this runs only once on mount
@@ -2796,28 +2870,6 @@ export default function App() {
     counts['الكل'] = products.length;
     return counts;
   }, [products]);
-
-  const handleDeleteSupplier = async (id: number) => {
-    setConfirmAction({
-      title: 'حذف مورد',
-      message: 'هل أنت متأكد من حذف هذا المورد؟ سيتم مسح بيانات المورد وسجل مدفوعاته، ولكن المنتجات المرتبطة به ستبقى في النظام بدون مورد.',
-      onConfirm: async () => {
-        try {
-          await db.transaction('rw', [db.suppliers, db.supplierPayments, db.products], async () => {
-            await db.supplierPayments.where('supplier_id').equals(id).delete();
-            await db.suppliers.delete(id);
-            // Optional: Unlink products from this supplier
-            await db.products.where('supplier_id').equals(id).modify({ supplier_id: undefined });
-          });
-          setShowSupplierDetails(null);
-          showNotification('تم حذف المورد بنجاح');
-        } catch (err) {
-          console.error("Failed to delete supplier:", err);
-          showNotification('خطأ في حذف المورد', 'error');
-        }
-      }
-    });
-  };
 
   const fetchProductHistory = async (product: Product) => {
     const history = await db.inventoryLogs
@@ -3025,7 +3077,10 @@ export default function App() {
           created_at: new Date().toISOString(),
           previous_balance: prevBal,
           new_balance: newBal,
-          notes: fullPaymentNotes
+          notes: fullPaymentNotes,
+          cash_box_id: effectiveOperationBoxId,
+          user_id: activeUser?.id,
+          user_name: activeUser?.name || 'المدير العام',
         });
       });
       
@@ -3125,7 +3180,10 @@ export default function App() {
           created_at: new Date().toISOString(),
           previous_balance: prevBal,
           new_balance: newBal,
-          notes: fullAdjNotes
+          notes: fullAdjNotes,
+          cash_box_id: effectiveOperationBoxId,
+          user_id: activeUser?.id,
+          user_name: activeUser?.name || 'المدير العام',
         });
       });
       
@@ -3141,12 +3199,14 @@ export default function App() {
       showNotification('خطأ في حفظ التعديل', 'error');
     }
 
+    if (resetForm) resetForm();
     setShowCustomerAdjustmentModal(null);
   };
 
   const handleSaveSettlement = async (data: any, resetForm: () => void) => {
-    const { deliveredSettleAmount, settleNotes } = data;
+    const { deliveredSettleAmount, settleNotes, openingFloat } = data;
     const delivered = Number(deliveredSettleAmount);
+    const openingFloatVal = Math.max(0, Number(openingFloat) || 0);
     if (isNaN(delivered) || delivered < 0) {
       showNotification('الرجاء إدخال مبلغ مسلم صحيح لتسوية المبيعات', 'error');
       return;
@@ -3157,19 +3217,25 @@ export default function App() {
         showNotification('قاعدة البيانات غير مهيأة بعد للتسويات', 'error');
         return;
       }
-      const targetToSettle = activeOutstandingCash;
-      const expectedPhysicalValue = Math.max(0, targetToSettle - currentCycleUnpaidWithdrawalsTotal);
+      const targetToSettle = settlementTargetState.activeOutstandingCash;
+      const targetUnpaidWithdrawals = settlementTargetState.currentCycleUnpaidWithdrawalsTotal;
+      const expectedPhysicalValue = Math.max(0, targetToSettle + openingFloatVal - targetUnpaidWithdrawals);
       await db.salesSettlements.add({
         total_sales: targetToSettle,
         delivered_amount: delivered,
-        difference: delivered - expectedPhysicalValue, // الفارق الفعلي للجرد بالصندوق
+        difference: roundMoney(delivered - expectedPhysicalValue), // الفارق الفعلي للجرد بالصندوق بعد احتساب العهدة الافتتاحية
         created_at: new Date().toISOString(),
         notes: settleNotes.trim() || undefined,
-        cash_withdrawals: currentCycleUnpaidWithdrawalsTotal // تدوين سحبيات العجز/السحبيات الشخصية في الدورة
+        cash_withdrawals: targetUnpaidWithdrawals,
+        opening_float: openingFloatVal,
+        cash_box_id: settlementTargetBoxId,
+        user_id: activeUser?.id,
+        user_name: activeUser?.name || 'المدير العام',
       });
+      if (resetForm) resetForm();
       showNotification('تم حفظ تصفية المبيعات ومطابقة الصندوق بنجاح!');
       setShowSettleModal(false);
-                } catch (err) {
+    } catch (err) {
       console.error('Failed to save settlement:', err);
       showNotification('خطأ في حفظ تصفية المبيعات', 'error');
     }
@@ -3212,17 +3278,278 @@ export default function App() {
       }
       await db.cashWithdrawals.add({
         amount,
-        by_whom: withdrawByWhom.trim() || 'أمين الصندوق',
+        by_whom: withdrawByWhom.trim() || activeUser?.name || 'أمين الصندوق',
         reason: withdrawReason.trim(),
         created_at: new Date().toISOString(),
         is_repaid: false,
+        cash_box_id: effectiveOperationBoxId,
+        user_id: activeUser?.id,
+        user_name: activeUser?.name || 'المدير العام',
       });
+      if (resetForm) resetForm();
       showNotification('تم تسجيل مسحوبات الصندوق (السلفة/المنصرف الكاش) بنجاح!');
       setShowWithdrawModal(false);
                   setWithdrawByWhom('أمين الصندوق');
     } catch (err) {
       console.error('Failed to save withdrawal:', err);
       showNotification('فشل في تسجيل عملية السحب', 'error');
+    }
+  };
+
+  // --- Multi-Cashbox & Enterprise User Management Handlers ---
+  const handleCreateCashBox = async (payload: {
+    name: string;
+    code?: string;
+    opening_balance: number;
+    notes?: string;
+  }): Promise<boolean> => {
+    const trimmed = payload.name.trim();
+    if (!trimmed) {
+      showNotification('يرجى إدخال اسم الصندوق', 'error');
+      return false;
+    }
+    const duplicate = allCashBoxes.some((b) => b.name.trim().toLowerCase() === trimmed.toLowerCase());
+    if (duplicate) {
+      showNotification('يوجد صندوق مسجل بهذا الاسم مسبقاً', 'error');
+      return false;
+    }
+    try {
+      await ensureDefaultMainCashBox();
+      await db.cashBoxes.add({
+        name: trimmed,
+        code: payload.code?.trim() || undefined,
+        box_type: 'sub',
+        opening_balance: Math.max(0, Number(payload.opening_balance) || 0),
+        is_default: false,
+        is_active: true,
+        notes: payload.notes?.trim() || undefined,
+        created_at: new Date().toISOString(),
+      });
+      showNotification(`تم إنشاء الصندوق الفرعي "${trimmed}" بنجاح`, 'success');
+      return true;
+    } catch (err) {
+      console.error('Failed to create cash box:', err);
+      showNotification('تعذر إنشاء الصندوق الجديد', 'error');
+      return false;
+    }
+  };
+
+  const handleUpdateCashBox = async (
+    id: number,
+    updates: Partial<Pick<CashBox, 'name' | 'code' | 'opening_balance' | 'is_active' | 'notes'>>
+  ): Promise<boolean> => {
+    try {
+      const existing = await db.cashBoxes.get(id);
+      if (!existing) return false;
+      if (existing.is_default && updates.is_active === false) {
+        showNotification('لا يمكن تعطيل الصندوق الرئيسي الافتراضي للنظام', 'error');
+        return false;
+      }
+      await db.cashBoxes.update(id, updates);
+      showNotification('تم تحديث بيانات الصندوق بنجاح', 'success');
+      return true;
+    } catch (err) {
+      console.error('Failed to update cash box:', err);
+      showNotification('فشل في تحديث بيانات الصندوق', 'error');
+      return false;
+    }
+  };
+
+  const handleDeleteCashBox = async (id: number): Promise<boolean> => {
+    try {
+      const box = await db.cashBoxes.get(id);
+      if (!box) return false;
+      if (box.is_default || box.box_type === 'main') {
+        showNotification('لا يمكن حذف الصندوق الرئيسي الافتراضي', 'error');
+        return false;
+      }
+      const hasUsage =
+        allSalesForCashBox.some((s) => s.cash_box_id === id) ||
+        allDebtsForCashBox.some((d) => d.cash_box_id === id) ||
+        supplierPayments.some((p) => p.cash_box_id === id) ||
+        salesSettlements.some((s) => s.cash_box_id === id) ||
+        allCashWithdrawals.some((w) => w.cash_box_id === id) ||
+        allSaleRefunds.some((r) => r.cash_box_id === id) ||
+        allExpensesForCashBox.some((e) => e.cash_box_id === id) ||
+        allCashBoxTransfers.some((t) => t.from_cash_box_id === id || t.to_cash_box_id === id) ||
+        allAppUsers.some((u) => u.assigned_cash_box_id === id);
+
+      if (hasUsage) {
+        showNotification('لا يمكن حذف صندوق مرتبط بعمليات أو مستخدمين؛ يمكنك تعطيله بدلاً من الحذف', 'error');
+        return false;
+      }
+      await db.cashBoxes.delete(id);
+      if (selectedCashBoxId === id) setSelectedCashBoxId(null);
+      showNotification('تم حذف الصندوق الفرعي بنجاح', 'success');
+      return true;
+    } catch (err) {
+      console.error('Failed to delete cash box:', err);
+      showNotification('فشل حذف الصندوق', 'error');
+      return false;
+    }
+  };
+
+  const handleTransferBetweenBoxes = async (payload: {
+    from_cash_box_id: number;
+    to_cash_box_id: number;
+    amount: number;
+    notes?: string;
+  }): Promise<boolean> => {
+    if (payload.from_cash_box_id === payload.to_cash_box_id) {
+      showNotification('يجب اختيار صندوق وجهة مختلف عن صندوق المصدر', 'error');
+      return false;
+    }
+    const amt = roundMoney(Number(payload.amount) || 0);
+    if (amt <= 0) {
+      showNotification('يجب إدخال مبلغ تحويل أكبر من صفر', 'error');
+      return false;
+    }
+    if (activeUser && activeUser.role !== 'admin' && activeUser.can_transfer_between_boxes === false) {
+      showNotification('ليس لديك صلاحية تنفيذ تحويلات نقدية بين الصناديق', 'error');
+      return false;
+    }
+    if (lockedCashBoxId != null && payload.from_cash_box_id !== lockedCashBoxId) {
+      showNotification('يمكنك التحويل من صندوقك المخصص فقط', 'error');
+      return false;
+    }
+    try {
+      await db.cashBoxTransfers.add({
+        from_cash_box_id: payload.from_cash_box_id,
+        to_cash_box_id: payload.to_cash_box_id,
+        amount: amt,
+        notes: payload.notes?.trim() || undefined,
+        created_by: activeUser?.name || 'المدير العام',
+        user_id: activeUser?.id,
+        created_at: new Date().toISOString(),
+      });
+      const fromName = allCashBoxes.find((b) => b.id === payload.from_cash_box_id)?.name || '';
+      const toName = allCashBoxes.find((b) => b.id === payload.to_cash_box_id)?.name || '';
+      showNotification(`تم تحويل ${formatPrice(amt)} من (${fromName}) إلى (${toName}) بنجاح`, 'success');
+      return true;
+    } catch (err) {
+      console.error('Failed to transfer between cash boxes:', err);
+      showNotification('فشل تسجيل التحويل النقدي بين الصناديق', 'error');
+      return false;
+    }
+  };
+
+  const isPinUniqueAcrossAccounts = async (plainPin: string, excludeUserId?: number): Promise<boolean> => {
+    if (adminPin && (await verifyPinMatches(plainPin, adminPin))) {
+      return false;
+    }
+    for (const u of allAppUsers) {
+      if (excludeUserId != null && u.id === excludeUserId) continue;
+      if (u.pin_hash && (await verifyPinMatches(plainPin, u.pin_hash))) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const handleAddUser = async (payload: {
+    name: string;
+    role: 'admin' | 'cashier';
+    pin: string;
+    assigned_cash_box_id: number | null;
+    can_switch_cash_box: boolean;
+    can_transfer_between_boxes: boolean;
+    can_settle_cash_box: boolean;
+  }): Promise<boolean> => {
+    const trimmedName = payload.name.trim();
+    const trimmedPin = payload.pin.trim();
+    if (!trimmedName || trimmedPin.length < 4) {
+      showNotification('يرجى إدخال اسم المستخدم ورمز مرور من 4 خانات على الأقل', 'error');
+      return false;
+    }
+    const unique = await isPinUniqueAcrossAccounts(trimmedPin);
+    if (!unique) {
+      showNotification('رمز الدخول مستخدم مسبقاً في حساب آخر أو للمدير، اختر رمزاً فريداً', 'error');
+      return false;
+    }
+    try {
+      const pinHash = await hashPIN(trimmedPin);
+      await db.appUsers.add({
+        name: trimmedName,
+        role: payload.role,
+        pin_hash: pinHash,
+        assigned_cash_box_id: payload.assigned_cash_box_id,
+        can_switch_cash_box: payload.role === 'admin' ? true : payload.can_switch_cash_box,
+        can_transfer_between_boxes: payload.role === 'admin' ? true : payload.can_transfer_between_boxes,
+        can_settle_cash_box: payload.role === 'admin' ? true : payload.can_settle_cash_box,
+        is_active: true,
+        created_at: new Date().toISOString(),
+      });
+      showNotification(`تم إضافة المستخدم "${trimmedName}" بنجاح`, 'success');
+      return true;
+    } catch (err) {
+      console.error('Failed to add user:', err);
+      showNotification('تعذر إضافة المستخدم الجديد', 'error');
+      return false;
+    }
+  };
+
+  const handleUpdateUser = async (
+    id: number,
+    updates: Partial<AppUser> & { newPin?: string }
+  ): Promise<boolean> => {
+    try {
+      const existing = await db.appUsers.get(id);
+      if (!existing) return false;
+      const patch: Partial<AppUser> = { ...updates };
+      delete (patch as any).newPin;
+
+      if (updates.newPin && updates.newPin.trim().length > 0) {
+        const trimmedPin = updates.newPin.trim();
+        if (trimmedPin.length < 4) {
+          showNotification('رمز الدخول يجب أن يكون 4 خانات على الأقل', 'error');
+          return false;
+        }
+        const unique = await isPinUniqueAcrossAccounts(trimmedPin, id);
+        if (!unique) {
+          showNotification('رمز الدخول مستخدم مسبقاً في حساب آخر، اختر رمزاً مختلفاً', 'error');
+          return false;
+        }
+        patch.pin_hash = await hashPIN(trimmedPin);
+      }
+
+      await db.appUsers.update(id, patch);
+      if (activeUserId === id && patch.is_active === false) {
+        setSessionActiveUser(null);
+      }
+      showNotification('تم تحديث بيانات المستخدم بنجاح', 'success');
+      return true;
+    } catch (err) {
+      console.error('Failed to update user:', err);
+      showNotification('فشل تحديث بيانات المستخدم', 'error');
+      return false;
+    }
+  };
+
+  const handleDeleteUser = async (id: number): Promise<boolean> => {
+    try {
+      await db.appUsers.delete(id);
+      if (activeUserId === id) {
+        setSessionActiveUser(null);
+      }
+      showNotification('تم حذف المستخدم بنجاح', 'success');
+      return true;
+    } catch (err) {
+      console.error('Failed to delete user:', err);
+      showNotification('فشل حذف المستخدم', 'error');
+      return false;
+    }
+  };
+
+  const handleSwitchActiveUser = (user: AppUser | null) => {
+    if (user) {
+      setSessionActiveUser(user);
+      if (user.assigned_cash_box_id != null) {
+        setSelectedCashBoxId(user.assigned_cash_box_id);
+      }
+      showNotification(`تم التبديل إلى المستخدم: ${user.name}`, 'success');
+    } else {
+      setSessionActiveUser(null);
+      showNotification('تم التبديل إلى حساب المدير العام', 'success');
     }
   };
 
@@ -3371,11 +3698,6 @@ export default function App() {
       console.error("Failed to copy note content: ", err);
       showNotification('فشل في نسخ النص', 'error');
     }
-  };
-
-  const formatCalculatedValue = (val: number): string => {
-    if (isNaN(val) || !isFinite(val)) return '';
-    return Number(val.toFixed(2)).toString();
   };
 
   
@@ -3666,76 +3988,164 @@ export default function App() {
     });
   };
 
-  const handleRefundSale = async (id: number) => {
-    setConfirmAction({
-      title: 'إلغاء عملية بيع',
-      message: 'هل أنت متأكد من إلغاء هذه العملية؟ سيتم استعادة المخزون وعكس الديون.',
-      onConfirm: async () => {
-        try {
-          // Update local DB
-          await db.transaction('rw', [db.sales, db.saleItems, db.products, db.inventoryLogs, db.customers, db.debts, db.suppliers], async () => {
-            const sale = await db.sales.get(id);
-            if (!sale) return;
+  const executeRefundSale = async (id: number, refundLaterCollectedCash: boolean) => {
+    try {
+      await db.transaction(
+        'rw',
+        [db.sales, db.saleItems, db.products, db.inventoryLogs, db.customers, db.debts, db.suppliers, db.saleRefunds],
+        async () => {
+          const sale = await db.sales.get(id);
+          if (!sale) return;
 
-            // Determine the fraction of supplier cost that was actually released to supplier.balance for this sale
-            const releasedRatio = sale.cash_basis_tracking
-              ? (sale.total_amount > 0 ? Math.min(1, Math.max(0, (sale.collected_amount ?? 0) / sale.total_amount)) : (sale.payment_type === 'cash' ? 1 : 0))
-              : (sale.payment_type === 'cash' ? 1 : (sale.collected_amount && sale.total_amount > 0 ? Math.min(1, sale.collected_amount / sale.total_amount) : 0));
+          const checkoutCash = getSaleCheckoutCashPaid(sale);
+          const saleDebts = await db.debts.where('sale_id').equals(id).toArray();
+          const saleLinkedExcessCash = roundMoney(
+            saleDebts
+              .filter(d => d.type === 'payment' && !d.is_non_cash)
+              .reduce((sum, d) => sum + Math.max(0, Number(d.amount || 0)), 0)
+          );
+          const laterCollected = Math.max(
+            0,
+            roundMoney((sale.collected_amount !== undefined ? Number(sale.collected_amount) : checkoutCash) - checkoutCash)
+          );
+          const extraCashReversed = refundLaterCollectedCash ? laterCollected : 0;
+          const totalCashRefunded = roundMoney(checkoutCash + saleLinkedExcessCash + extraCashReversed);
 
-            const items = await db.saleItems.where('sale_id').equals(id).toArray();
-            for (const item of items) {
-              const product = await db.products.get(item.product_id);
-              if (product) {
-                await db.products.update(item.product_id, {
-                  stock_quantity: product.stock_quantity + item.quantity
-                });
-                await db.inventoryLogs.add({
-                  product_id: item.product_id,
-                  change_amount: item.quantity,
-                  reason: 'refund',
-                  created_at: new Date().toISOString()
-                });
+          // Determine the fraction of supplier cost that was actually released to supplier.balance for this sale
+          const releasedRatio = sale.cash_basis_tracking
+            ? (sale.total_amount > 0 ? Math.min(1, Math.max(0, (sale.collected_amount ?? 0) / sale.total_amount)) : (sale.payment_type === 'cash' ? 1 : 0))
+            : (sale.payment_type === 'cash' ? 1 : (sale.collected_amount && sale.total_amount > 0 ? Math.min(1, sale.collected_amount / sale.total_amount) : 0));
 
-                // Reverse only the supplier balance portion that was previously credited
-                if (product.supplier_id && releasedRatio > 0) {
-                  const supplier = await db.suppliers.get(product.supplier_id);
-                  if (supplier) {
-                    const reverseAmount = product.cost_price * item.quantity * releasedRatio;
-                    await db.suppliers.update(product.supplier_id, {
-                      balance: Number((supplier.balance - reverseAmount).toFixed(2))
-                    });
-                  }
-                }
-              }
-            }
+          const items = await db.saleItems.where('sale_id').equals(id).toArray();
+          for (const item of items) {
+            const product = await db.products.get(item.product_id);
+            if (product) {
+              await db.products.update(item.product_id, {
+                stock_quantity: product.stock_quantity + item.quantity
+              });
+              await db.inventoryLogs.add({
+                product_id: item.product_id,
+                change_amount: item.quantity,
+                reason: 'refund',
+                notes: `إرجاع وإلغاء الفاتورة #${id}`,
+                created_at: new Date().toISOString()
+              });
 
-            const saleDebts = await db.debts.where('sale_id').equals(id).toArray();
-            if (sale.customer_id) {
-              const customer = await db.customers.get(sale.customer_id);
-              if (customer) {
-                const debtDelta = saleDebts.length > 0
-                  ? saleDebts.reduce((sum, d) => sum + (d.type === 'purchase' ? d.amount : -d.amount), 0)
-                  : (sale.payment_type === 'debt' ? (sale.remaining_amount ?? sale.total_amount) : 0);
-                if (debtDelta !== 0) {
-                  await db.customers.update(sale.customer_id, {
-                    balance: Number((customer.balance - debtDelta).toFixed(2))
+              // Reverse only the supplier balance portion that was previously credited
+              if (product.supplier_id && releasedRatio > 0) {
+                const supplier = await db.suppliers.get(product.supplier_id);
+                if (supplier) {
+                  const reverseAmount = product.cost_price * item.quantity * releasedRatio;
+                  await db.suppliers.update(product.supplier_id, {
+                    balance: Number((supplier.balance - reverseAmount).toFixed(2))
                   });
                 }
               }
             }
-            await db.debts.where('sale_id').equals(id).delete();
+          }
 
-            await db.saleItems.where('sale_id').equals(id).delete();
-            await db.sales.delete(id);
-          });
-          
-          showNotification('تم إلغاء العملية واستعادة المخزون');
-        } catch (err) {
-          console.error("Failed to refund sale:", err);
-          showNotification('خطأ في إلغاء العملية', 'error');
+          let customerNameForLog = sale.customer_name || '';
+          let refundedDebtAmount = getSaleCheckoutCreditRemaining(sale);
+
+          if (sale.customer_id) {
+            const customer = await db.customers.get(sale.customer_id);
+            if (customer) {
+              customerNameForLog = customer.name;
+              const rawDebtDelta = saleDebts.length > 0
+                ? saleDebts.reduce((sum, d) => sum + (d.type === 'purchase' ? d.amount : -d.amount), 0)
+                : (sale.payment_type === 'debt' ? (sale.remaining_amount ?? sale.total_amount) : 0);
+
+              refundedDebtAmount = Math.max(0, roundMoney(rawDebtDelta - extraCashReversed));
+              const effectiveBalanceReduction = roundMoney(rawDebtDelta - extraCashReversed);
+
+              if (effectiveBalanceReduction !== 0) {
+                await db.customers.update(sale.customer_id, {
+                  balance: roundMoney(customer.balance - effectiveBalanceReduction)
+                });
+              }
+
+              if (extraCashReversed > 0) {
+                const updatedBal = roundMoney(customer.balance - effectiveBalanceReduction);
+                await db.debts.add({
+                  customer_id: sale.customer_id,
+                  amount: 0,
+                  type: 'payment',
+                  is_non_cash: true,
+                  created_at: new Date().toISOString(),
+                  previous_balance: customer.balance,
+                  new_balance: updatedBal,
+                  notes: `إلغاء الفاتورة #${id} وإرجاع مبلغ (${formatPrice(extraCashReversed)}) نقداً من الصندوق للعميل`
+                });
+              }
+            }
+          }
+
+          await db.debts.where('sale_id').equals(id).delete();
+
+          if (db.saleRefunds) {
+            await db.saleRefunds.add({
+              sale_id: id,
+              customer_id: sale.customer_id ?? null,
+              customer_name: customerNameForLog || (sale.customer_id ? `عميل #${sale.customer_id}` : 'زبون نقدي عام'),
+              total_amount: Number(sale.total_amount || 0),
+              payment_type: sale.payment_type,
+              refunded_cash_amount: totalCashRefunded,
+              checkout_cash_amount: checkoutCash,
+              sale_linked_excess_cash: saleLinkedExcessCash,
+              extra_cash_reversed: extraCashReversed,
+              refunded_debt_amount: refundedDebtAmount,
+              sale_created_at: sale.created_at,
+              refunded_at: new Date().toISOString(),
+              notes: extraCashReversed > 0
+                ? 'إلغاء فاتورة آجلة مسددة مع إرجاع النقدية من الصندوق'
+                : 'إلغاء فاتورة وإرجاع البضاعة للمخزون',
+              cash_box_id: sale.cash_box_id ?? effectiveOperationBoxId,
+              user_id: activeUser?.id,
+              user_name: activeUser?.name || 'المدير العام',
+            });
+          }
+
+          await db.saleItems.where('sale_id').equals(id).delete();
+          await db.sales.delete(id);
         }
-        setConfirmAction(null);
-      }
+      );
+
+      showNotification('تم إلغاء العملية، استعادة المخزون، وتحديث الصندوق والديون بنجاح');
+    } catch (err) {
+      console.error("Failed to refund sale:", err);
+      showNotification('خطأ في إلغاء العملية', 'error');
+    }
+    setConfirmAction(null);
+  };
+
+  const handleRefundSale = async (id: number) => {
+    const sale = await db.sales.get(id);
+    if (!sale) return;
+    const checkoutCash = getSaleCheckoutCashPaid(sale);
+    const laterCollected = Math.max(
+      0,
+      roundMoney((sale.collected_amount !== undefined ? Number(sale.collected_amount) : checkoutCash) - checkoutCash)
+    );
+
+    if (laterCollected > 0 && sale.customer_id) {
+      setConfirmAction({
+        title: 'إلغاء فاتورة مسددة مسبقاً',
+        message: `هذه الفاتورة سبق وأن سدد العميل منها مبلغ ${formatPrice(laterCollected)} عبر سداد الديون. عند الإلغاء، هل تم تسليم المبلغ للعميل نقداً من الصندوق أم إبقائه كرصيد دائن للعميل؟`,
+        confirmLabel: 'إلغاء وإرجاع الكاش من الصندوق',
+        onConfirm: () => executeRefundSale(id, true),
+        secondaryLabel: 'إلغاء وإبقاء الرصيد للعميل',
+        onSecondaryConfirm: () => executeRefundSale(id, false),
+      });
+      return;
+    }
+
+    setConfirmAction({
+      title: 'إلغاء عملية بيع',
+      message: checkoutCash > 0
+        ? `هل أنت متأكد من إلغاء هذه العملية؟ سيتم استعادة المخزون وخصم (${formatPrice(checkoutCash)}) المرتجع نقداً من الصندوق${sale.customer_id ? ' وعكس أي مديونية مرتبطة' : ''}.`
+        : 'هل أنت متأكد من إلغاء هذه العملية؟ سيتم استعادة المخزون وعكس الديون من الصندوق وحساب العميل.',
+      confirmLabel: 'تأكيد الإلغاء والإرجاع',
+      onConfirm: () => executeRefundSale(id, false),
     });
   };
 
@@ -3847,8 +4257,18 @@ export default function App() {
 
   const verifyAdminPermission = (actionType: string, onSuccess: () => void, title = 'التحقق من صلاحية المدير') => {
     const isStrictSecurity = actionType === 'security_settings';
+    const isCashier = activeUser?.role === 'cashier';
 
-    if (!isStrictSecurity && (!permissionsEnabled || !protectedActions[actionType])) {
+    // Allow cashier to settle their assigned box directly if granted can_settle_cash_box
+    if (actionType === 'settlement' && isCashier) {
+      const assignedId = activeUser.assigned_cash_box_id;
+      const settlingOwnBox = assignedId == null || settlementTargetBoxId === assignedId;
+      if (activeUser.can_settle_cash_box && settlingOwnBox) {
+        onSuccess();
+        return;
+      }
+      // If cashier does NOT have settle permission or is trying to settle another box, require Admin PIN
+    } else if (!isStrictSecurity && (!permissionsEnabled || !protectedActions[actionType])) {
       onSuccess();
       return;
     }
@@ -3980,6 +4400,10 @@ export default function App() {
         expenses: db.expenses ? await db.expenses.toArray() : [],
         salesSettlements: db.salesSettlements ? await db.salesSettlements.toArray() : [],
         cashWithdrawals: db.cashWithdrawals ? await db.cashWithdrawals.toArray() : [],
+        saleRefunds: db.saleRefunds ? await db.saleRefunds.toArray() : [],
+        cashBoxes: db.cashBoxes ? await db.cashBoxes.toArray() : [],
+        cashBoxTransfers: db.cashBoxTransfers ? await db.cashBoxTransfers.toArray() : [],
+        appUsers: db.appUsers ? await db.appUsers.toArray() : [],
         aiConversations: db.aiConversations ? await db.aiConversations.toArray() : [],
         aiMessages: db.aiMessages ? await db.aiMessages.toArray() : [],
         knowledgeDocuments: db.knowledgeDocuments ? await db.knowledgeDocuments.toArray() : [],
@@ -4111,12 +4535,16 @@ export default function App() {
         customers,
         suppliers,
         supplierPayments: db.supplierPayments ? await db.supplierPayments.toArray() : [],
-        sales,
+        sales: await db.sales.toArray(),
         saleItems: db.saleItems ? await db.saleItems.toArray() : [],
         debts: db.debts ? await db.debts.toArray() : [],
         expenses: db.expenses ? await db.expenses.toArray() : [],
         salesSettlements: db.salesSettlements ? await db.salesSettlements.toArray() : [],
         cashWithdrawals: db.cashWithdrawals ? await db.cashWithdrawals.toArray() : [],
+        saleRefunds: db.saleRefunds ? await db.saleRefunds.toArray() : [],
+        cashBoxes: db.cashBoxes ? await db.cashBoxes.toArray() : [],
+        cashBoxTransfers: db.cashBoxTransfers ? await db.cashBoxTransfers.toArray() : [],
+        appUsers: db.appUsers ? await db.appUsers.toArray() : [],
         inventoryLogs: db.inventoryLogs ? await db.inventoryLogs.toArray() : [],
         settings: safeSettings,
         notes,
@@ -4163,6 +4591,10 @@ export default function App() {
           db.expenses,
           db.salesSettlements,
           db.cashWithdrawals,
+          db.saleRefunds,
+          db.cashBoxes,
+          db.cashBoxTransfers,
+          db.appUsers,
           db.inventoryLogs, 
           db.settings, 
           db.notes
@@ -4177,6 +4609,10 @@ export default function App() {
           if (db.expenses) await db.expenses.clear();
           if (db.salesSettlements) await db.salesSettlements.clear();
           if (db.cashWithdrawals) await db.cashWithdrawals.clear();
+          if (db.saleRefunds) await db.saleRefunds.clear();
+          if (db.cashBoxes) await db.cashBoxes.clear();
+          if (db.cashBoxTransfers) await db.cashBoxTransfers.clear();
+          if (db.appUsers) await db.appUsers.clear();
           if (db.inventoryLogs) await db.inventoryLogs.clear();
           if (db.notes) await db.notes.clear();
           // Delete business settings only, strictly preserve licensing and core identity settings
@@ -4187,16 +4623,15 @@ export default function App() {
             !isSystemLicensingKey(s.key)
           ).delete();
         });
+        await ensureDefaultMainCashBox();
+        setSessionActiveUser(null);
+        setSelectedCashBoxId(null);
         showNotification('تم تصفير بيانات البرنامج بنجاح مع الحفاظ الكامل على الترخيص وهوية الجهاز 🔒', 'success');
         setTimeout(() => window.location.reload(), 1000);
       }
     });
   }, '⚠️ تصفية وإعادة ضبط البيانات');
 };
-
-  const executePrint = (htmlContent: string, title?: string) => {
-    executeDirectPrint(htmlContent, title || 'طباعة');
-  };
 
   const printReceipt = async (sale: any) => {
     try {
@@ -4484,11 +4919,7 @@ export default function App() {
       combined.forEach(entry => {
         if (entry.entryType === 'sale') {
           totalPurchased += entry.total_amount || 0;
-          if (entry.payment_type === 'cash') {
-            totalPaid += (entry.paid_amount !== undefined ? entry.paid_amount : entry.total_amount) || 0;
-          } else if (entry.paid_amount) {
-            totalPaid += entry.paid_amount || 0;
-          }
+          totalPaid += getSaleCheckoutCashPaid(entry);
         } else {
           if (entry.type === 'purchase') {
             totalPurchased += entry.amount || 0;
@@ -4523,6 +4954,11 @@ export default function App() {
       currentInventoryValue: number;
       currentInventoryStock: number;
       totalPayments: number;
+      pendingDebtDues?: number;
+      settledSoldValue?: number;
+      totalAllDues?: number;
+      netTotalWithInventory?: number;
+      totalGrossWithInventory?: number;
     }
   }>({
     payments: [],
@@ -4535,13 +4971,33 @@ export default function App() {
       totalReceivedValue: 0,
       currentInventoryValue: 0,
       currentInventoryStock: 0,
-      totalPayments: 0
+      totalPayments: 0,
+      pendingDebtDues: 0,
+      settledSoldValue: 0,
+      totalAllDues: 0,
+      netTotalWithInventory: 0,
+      totalGrossWithInventory: 0
     }
   });
 
   const fetchSupplierHistory = async (supplier: any) => {
-    const payments = await db.supplierPayments.where('supplier_id').equals(supplier.id).toArray();
-    const prods = await db.products.where('supplier_id').equals(supplier.id).toArray();
+    const freshSupplier = (supplier?.id !== undefined ? await db.suppliers.get(supplier.id) : null) || supplier;
+    const payments = await db.supplierPayments.where('supplier_id').equals(freshSupplier.id).toArray();
+    const prods = await db.products.where('supplier_id').equals(freshSupplier.id).toArray();
+    const [allSalesData, allSaleItemsData, allCustomersData] = await Promise.all([
+      db.sales.toArray(),
+      db.saleItems.toArray(),
+      db.customers.toArray(),
+    ]);
+    const cashBasis = calculateSupplierAndCashBasisMetrics(
+      [freshSupplier],
+      prods,
+      allSalesData,
+      allSaleItemsData,
+      payments,
+      allCustomersData
+    );
+    const suppMetrics = freshSupplier.id !== undefined ? cashBasis.bySupplierId.get(freshSupplier.id) : undefined;
     
     const productIds = prods.map(p => p.id).filter(Boolean) as number[];
     let logs: any[] = [];
@@ -4590,6 +5046,16 @@ export default function App() {
       return sum + (l.change_amount * cost);
     }, 0);
 
+    const pendingDebtDues = suppMetrics ? suppMetrics.pendingDebtDues : 0;
+    const settledSoldValue = suppMetrics ? suppMetrics.settledSoldCostValue : Math.max(0, totalSoldValue);
+    const totalAllDues = suppMetrics ? suppMetrics.totalAllDues : Number(freshSupplier.balance || 0);
+    const netTotalWithInventory = suppMetrics
+      ? suppMetrics.netTotalWithInventory
+      : (Number(freshSupplier.balance || 0) + pendingDebtDues + currentInventoryValue);
+    const totalGrossWithInventory = suppMetrics
+      ? suppMetrics.totalGrossWithInventory
+      : (netTotalWithInventory + totalPayments);
+
     setSupplierHistory({
       payments,
       products: prods,
@@ -4601,11 +5067,16 @@ export default function App() {
         totalReceivedValue,
         currentInventoryValue,
         currentInventoryStock,
-        totalPayments
+        totalPayments,
+        pendingDebtDues,
+        settledSoldValue,
+        totalAllDues,
+        netTotalWithInventory,
+        totalGrossWithInventory
       }
     });
     
-    setShowSupplierDetails(supplier);
+    setShowSupplierDetails(freshSupplier);
   };
 
   const handleAddSupplier = async (newSupplier: any, resetForm: () => void) => {
@@ -4639,7 +5110,10 @@ export default function App() {
           supplier_id: showSupplierPaymentModal.id!,
           amount,
           payment_date: new Date().toISOString(),
-          notes: supplierPaymentNotes
+          notes: supplierPaymentNotes,
+          cash_box_id: effectiveOperationBoxId,
+          user_id: activeUser?.id,
+          user_name: activeUser?.name || 'المدير العام',
         });
         
         await db.suppliers.update(showSupplierPaymentModal.id!, {
@@ -4655,7 +5129,7 @@ export default function App() {
 
       setShowSupplierPaymentModal(null);
       if (showSupplierDetails && showSupplierDetails.id === showSupplierPaymentModal.id) {
-        fetchSupplierHistory(showSupplierPaymentModal);
+        fetchSupplierHistory({ ...showSupplierPaymentModal, balance: newBal });
       }
 
       // فتح سند الصرف للمورد اختيارياً
@@ -5035,15 +5509,29 @@ export default function App() {
       actualPaid = paymentType === 'cash' ? total : 0;
     }
 
-    const remaining = applyCurrencyRounding(total - actualPaid);
+    let remaining = applyCurrencyRounding(total - actualPaid);
+
+    // Require customer whenever there is an unpaid debt balance
+    if (remaining > 0 && !selectedCustomer) {
+      showNotification('يرجى تحديد عميل لتسجيل المبلغ المتبقي كآجل، أو دفع كامل قيمة الفاتورة نقداً', 'error');
+      return;
+    }
+
+    // For anonymous walk-in cash customers, any amount handed over above total is change, not stored customer credit
+    if (!selectedCustomer && remaining < 0) {
+      actualPaid = total;
+      remaining = 0;
+    }
+
+    const effectivePaymentType: 'cash' | 'debt' = remaining > 0 ? 'debt' : 'cash';
 
     // Determine payment status
     let paymentStatus: 'unpaid' | 'partial' | 'paid' | 'overpaid';
-    if (actualPaid <= 0) {
+    if (actualPaid <= 0 && remaining > 0) {
       paymentStatus = 'unpaid';
-    } else if (actualPaid < total) {
+    } else if (remaining > 0) {
       paymentStatus = 'partial';
-    } else if (actualPaid === total) {
+    } else if (remaining === 0) {
       paymentStatus = 'paid';
     } else {
       paymentStatus = 'overpaid';
@@ -5095,12 +5583,10 @@ export default function App() {
     const fullNotes = saleNotes.trim() ? `${autoExplanation} | ملاحظة: ${saleNotes.trim()}` : autoExplanation;
 
     const effectiveAdvanceCredit = previousBalance < 0 ? Math.min(total, Math.max(0, Math.abs(previousBalance))) : 0;
-    const collectedAtCheckout = paymentType === 'cash'
-      ? total
-      : Math.min(total, Math.max(0, actualPaid + effectiveAdvanceCredit));
+    const collectedAtCheckout = Math.min(total, Math.max(0, actualPaid + effectiveAdvanceCredit));
     const supplierReleaseRatio = total > 0
       ? Math.min(1, Math.max(0, collectedAtCheckout / total))
-      : (paymentType === 'cash' ? 1 : 0);
+      : 1;
 
     try {
       await db.transaction('rw', [db.sales, db.saleItems, db.products, db.inventoryLogs, db.customers, db.debts, db.suppliers], async () => {
@@ -5110,13 +5596,16 @@ export default function App() {
           paid_amount: actualPaid,
           remaining_amount: remaining,
           payment_status: paymentStatus,
-          payment_type: paymentType,
+          payment_type: effectivePaymentType,
           previous_balance: previousBalance,
           new_balance: newCustomerBalance,
           created_at: new Date().toISOString(),
           notes: fullNotes,
           cash_basis_tracking: true,
-          collected_amount: Number(collectedAtCheckout.toFixed(2))
+          collected_amount: Number(collectedAtCheckout.toFixed(2)),
+          cash_box_id: effectiveOperationBoxId,
+          user_id: activeUser?.id,
+          user_name: activeUser?.name || 'المدير العام',
         });
 
         for (const item of cart) {
@@ -5167,7 +5656,10 @@ export default function App() {
               created_at: new Date().toISOString(),
               previous_balance: previousBalance,
               new_balance: newCustomerBalance,
-              notes: fullNotes
+              notes: fullNotes,
+              cash_box_id: effectiveOperationBoxId,
+              user_id: activeUser?.id,
+              user_name: activeUser?.name || 'المدير العام',
             });
           } else if (remaining < 0) {
             await db.debts.add({
@@ -5178,7 +5670,10 @@ export default function App() {
               created_at: new Date().toISOString(),
               previous_balance: previousBalance,
               new_balance: newCustomerBalance,
-              notes: `فائض دفع الفاتورة #${saleId}: تم قيد ${formatPrice(Math.abs(remaining))} كرصيد دائن لصالح العميل | ${fullNotes}`
+              notes: `فائض دفع الفاتورة #${saleId}: تم قيد ${formatPrice(Math.abs(remaining))} كرصيد دائن لصالح العميل | ${fullNotes}`,
+              cash_box_id: effectiveOperationBoxId,
+              user_id: activeUser?.id,
+              user_name: activeUser?.name || 'المدير العام',
             });
           }
         }
@@ -5558,14 +6053,24 @@ export default function App() {
       <AppLockScreen
         key="app-lock-screen-standalone"
         isLocked={true}
-        onUnlock={() => {
+        onUnlock={(matchedUser) => {
           setIsAppLocked(false);
           sessionStorage.setItem('session_app_unlocked', 'true');
-          showNotification('🔓 مرحباً بك! تم فك قفل النظام بنجاح', 'success');
+          if (matchedUser) {
+            setSessionActiveUser(matchedUser);
+            if (matchedUser.assigned_cash_box_id != null) {
+              setSelectedCashBoxId(matchedUser.assigned_cash_box_id);
+            }
+            showNotification(`🔓 مرحباً ${matchedUser.name}! تم الدخول لحسابك بنجاح`, 'success');
+          } else {
+            setSessionActiveUser(null);
+            showNotification('🔓 مرحباً بك (المدير العام)! تم فك قفل النظام بنجاح', 'success');
+          }
         }}
         storeName={storeName}
         adminPin={adminPin}
         appLockPin={appLockPin}
+        appUsers={allAppUsers}
         verifyPinMatches={verifyPinMatches}
       />
     );
@@ -6015,20 +6520,27 @@ export default function App() {
                 <span className="sm:hidden">احتياطية ⚠️</span>
               </motion.button>
             )}
-            {(permissionsEnabled || appLockEnabled) && (
+            {(permissionsEnabled || appLockEnabled || allAppUsers.some(u => u.is_active)) && (
               <button
                 type="button"
                 onClick={() => {
                   sessionStorage.removeItem('session_app_unlocked');
                   localStorage.removeItem('temp_reload_unlock');
                   setIsAppLocked(true);
-                  showNotification('🔒 تم قفل الشاشة لحماية النظام', 'success');
+                  showNotification('🔒 تم قفل الشاشة / جاهز لتبديل المستخدم', 'success');
                 }}
-                className="p-2 bg-slate-100 hover:bg-emerald-50 text-slate-700 hover:text-emerald-700 rounded-xl transition-all border border-slate-200/80 cursor-pointer flex items-center gap-1 text-xs font-bold"
-                title="قفل الشاشة فوراً (تأمين النظام)"
+                className="px-2.5 py-1.5 bg-slate-100 hover:bg-emerald-50 text-slate-700 hover:text-emerald-700 rounded-xl transition-all border border-slate-200/80 cursor-pointer flex items-center gap-1.5 text-[11px] font-black"
+                title="قفل الشاشة أو تبديل المستخدم والصندوق"
               >
-                <Lock className="w-4 h-4 text-emerald-600" />
-                <span className="hidden sm:inline">قفل</span>
+                <Lock className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <span className="truncate max-w-[90px]">
+                  {activeUser ? activeUser.name : 'المدير العام'}
+                </span>
+                {allCashBoxes.length > 1 && (
+                  <span className="hidden sm:inline px-1.5 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200 text-[9px] font-black">
+                    {allCashBoxes.find(b => b.id === effectiveOperationBoxId)?.name || 'الرئيسي'}
+                  </span>
+                )}
               </button>
             )}
             <div className="w-10 h-10 bg-emerald-100 rounded-xl flex items-center justify-center">
@@ -6260,14 +6772,49 @@ export default function App() {
               lastSettleDate={lastSettleDate}
               setShowSettleModal={setShowSettleModal}
               activeOutstandingCash={activeOutstandingCash}
+              expectedCashInDrawerNow={expectedCashInDrawerNow}
+              grossCashBoxBeforeCycleSuppliers={grossCashBoxBeforeCycleSuppliers}
+              priorCyclesUnsettledBalance={priorCyclesUnsettledBalance}
+              priorCyclesUnpaidWithdrawalsTotal={priorCyclesUnpaidWithdrawalsTotal}
+              allTimeDeliveredTotal={allTimeDeliveredTotal}
+              currentCycleCashExpensesTotal={currentCycleCashExpensesTotal}
               currentCycleCashTotal={currentCycleCashTotal}
               currentCycleCashSales={currentCycleCashSales}
               currentCycleDebtPaymentsTotal={currentCycleDebtPaymentsTotal}
               carriedForwardDeficit={carriedForwardDeficit}
               currentCycleSupplierPaymentsTotal={currentCycleSupplierPaymentsTotal}
               currentCycleDebtTotal={currentCycleDebtTotal}
-              salesSettlements={salesSettlements}
+              currentCycleGrossDebtAdded={currentCycleGrossDebtAdded}
+              currentCycleDebtDelta={currentCycleDebtDelta}
+              totalAllCustomersDebt={totalAllCustomersDebt}
+              currentCycleCancelledCashTotal={currentCycleCancelledCashTotal}
+              currentCycleCancelledDebtTotal={currentCycleCancelledDebtTotal}
+              currentCycleMovements={currentCycleMovements}
+              salesSettlements={filteredSettlementsForView}
               handleDeleteSettlement={handleDeleteSettlement}
+              cashBoxes={allCashBoxes}
+              perBoxStates={perBoxStates}
+              selectedCashBoxId={selectedCashBoxId}
+              setSelectedCashBoxId={setSelectedCashBoxId}
+              activeUser={activeUser}
+              appUsers={allAppUsers}
+              lockedCashBoxId={lockedCashBoxId}
+              consolidatedExpectedCash={consolidatedCashBoxState.expectedCashInDrawerNow}
+              onOpenCashBoxManager={(initialTab) => {
+                if (initialTab === 'boxes') {
+                  verifyAdminPermission('security_settings', () => {
+                    setCashBoxManagerTab('boxes');
+                    setShowCashBoxManagerModal(true);
+                  }, '🏦 إدارة الصناديق الفرعية');
+                } else {
+                  setCashBoxManagerTab('transfer');
+                  setShowCashBoxManagerModal(true);
+                }
+              }}
+              boxOpeningBalance={boxOpeningBalance}
+              currentCycleIncomingTransfersTotal={currentCycleIncomingTransfersTotal}
+              currentCycleOutgoingTransfersTotal={currentCycleOutgoingTransfersTotal}
+              currentCycleDrawerExpensesTotal={currentCycleDrawerExpensesTotal}
             />
           )}
 
@@ -6276,6 +6823,11 @@ export default function App() {
               setActiveTab={setActiveTab}
               setShowAddSupplier={setShowAddSupplier}
               suppliers={suppliers}
+              products={products}
+              sales={allSalesForDetails}
+              saleItems={allSaleItemsForDetails}
+              supplierPayments={supplierPayments}
+              customers={customers}
               fetchSupplierHistory={fetchSupplierHistory}
               formatPrice={formatPrice}
             />
@@ -6511,16 +7063,34 @@ export default function App() {
               <motion.div 
                 initial={{ scale: 0.9, opacity: 0 }}
                 animate={{ scale: 1, opacity: 1 }}
-                className="bg-white w-full max-w-sm rounded-3xl p-6 space-y-4 shadow-2xl"
+                className="bg-white w-full max-w-sm rounded-3xl p-6 space-y-4 shadow-2xl text-right"
+                dir="rtl"
               >
                 <h3 className="text-xl font-bold text-slate-800">{confirmAction.title}</h3>
-                <p className="text-slate-500">{confirmAction.message}</p>
-                <div className="flex gap-2 pt-2">
-                  <Button className="flex-1" variant="danger" onClick={confirmAction.onConfirm}>تأكيد</Button>
-                  <Button className="flex-1" variant="secondary" onClick={() => {
-                    if (confirmAction.onCancel) confirmAction.onCancel();
-                    setConfirmAction(null);
-                  }}>إلغاء</Button>
+                <p className="text-slate-500 text-sm leading-relaxed">{confirmAction.message}</p>
+                <div className="flex flex-col gap-2 pt-2">
+                  <div className="flex gap-2">
+                    <Button className="flex-1" variant="danger" onClick={confirmAction.onConfirm}>
+                      {confirmAction.confirmLabel || 'تأكيد'}
+                    </Button>
+                    {!confirmAction.secondaryLabel && (
+                      <Button className="flex-1" variant="secondary" onClick={() => {
+                        if (confirmAction.onCancel) confirmAction.onCancel();
+                        setConfirmAction(null);
+                      }}>إلغاء</Button>
+                    )}
+                  </div>
+                  {confirmAction.secondaryLabel && confirmAction.onSecondaryConfirm && (
+                    <Button className="w-full" variant="outline" onClick={confirmAction.onSecondaryConfirm}>
+                      {confirmAction.secondaryLabel}
+                    </Button>
+                  )}
+                  {confirmAction.secondaryLabel && (
+                    <Button className="w-full" variant="secondary" onClick={() => {
+                      if (confirmAction.onCancel) confirmAction.onCancel();
+                      setConfirmAction(null);
+                    }}>إغلاق بدون إلغاء</Button>
+                  )}
                 </div>
               </motion.div>
             </div>
@@ -6762,7 +7332,6 @@ export default function App() {
                         return true;
                       }).map((log, idx) => {
                         const isWithdrawal = log.reason === 'manual_withdraw' || (log.reason === 'manual_update' && log.change_amount < 0) || (log.change_amount < 0 && log.reason !== 'sale');
-                        const isAddition = log.change_amount > 0 && log.reason !== 'refund';
                         return (
                         <div key={`product-log-${log.id ?? 'no-id'}-${idx}`} className="relative flex items-start gap-4 group">
                           <div className={`w-10 h-10 rounded-2xl flex-shrink-0 flex items-center justify-center z-10 shadow-sm border-[3px] border-slate-50 transition-transform group-hover:scale-110
@@ -7071,6 +7640,10 @@ export default function App() {
               formatPrice={formatPrice}
               currency={currency}
               storeName={storeName}
+              cashBoxes={allCashBoxes}
+              defaultCashBoxId={effectiveOperationBoxId}
+              lockedCashBoxId={lockedCashBoxId}
+              activeUser={activeUser}
               onExpenseChanged={async () => {
                 const allExpenses = await db.expenses.toArray();
                 const totalExpenses = allExpenses.reduce((sum, exp) => sum + (exp.amount || 0), 0);
@@ -7208,14 +7781,40 @@ export default function App() {
               key="modal-settle"
               showSettleModal={showSettleModal}
               setShowSettleModal={setShowSettleModal}
-              currentCycleCashSales={currentCycleCashSales}
-              currentCycleDebtPaymentsTotal={currentCycleDebtPaymentsTotal}
-              currentCycleDebtTotal={currentCycleDebtTotal}
-              carriedForwardDeficit={carriedForwardDeficit}
-              currentCycleUnpaidWithdrawalsTotal={currentCycleUnpaidWithdrawalsTotal}
-              activeOutstandingCash={activeOutstandingCash}
-              currentCycleSupplierPaymentsTotal={currentCycleSupplierPaymentsTotal}
+              currentCycleCashSales={settlementTargetState.currentCycleCashSales}
+              currentCycleDebtPaymentsTotal={settlementTargetState.currentCycleDebtPaymentsTotal}
+              currentCycleDebtTotal={settlementTargetState.currentCycleNetDebt}
+              currentCycleGrossDebtAdded={settlementTargetState.currentCycleGrossDebtAdded}
+              totalAllCustomersDebt={settlementTargetState.totalAllCustomersDebt}
+              currentCycleCancelledCashTotal={settlementTargetState.currentCycleCancelledCashTotal}
+              carriedForwardDeficit={settlementTargetState.carriedForwardDeficit}
+              priorCyclesUnsettledBalance={settlementTargetState.priorCyclesUnsettledBalance}
+              grossCashBoxBeforeCycleSuppliers={settlementTargetState.grossCashBoxBeforeCycleSuppliers}
+              currentCycleUnpaidWithdrawalsTotal={settlementTargetState.currentCycleUnpaidWithdrawalsTotal}
+              activeOutstandingCash={settlementTargetState.activeOutstandingCash}
+              currentCycleSupplierPaymentsTotal={settlementTargetState.currentCycleSupplierPaymentsTotal}
               handleSaveSettlement={handleSaveSettlement}
+              formatPrice={formatPrice}
+              currency={currency}
+              cashBoxName={allCashBoxes.find(b => b.id === settlementTargetBoxId)?.name || 'الصندوق الرئيسي'}
+            />
+          )}
+
+          {showCashBoxManagerModal && (
+            <CashBoxManagerModal
+              key="modal-cashbox-manager"
+              isOpen={showCashBoxManagerModal}
+              initialTab={cashBoxManagerTab}
+              onClose={() => setShowCashBoxManagerModal(false)}
+              cashBoxes={allCashBoxes}
+              perBoxStates={perBoxStates}
+              appUsers={allAppUsers}
+              activeUser={activeUser}
+              lockedCashBoxId={lockedCashBoxId}
+              onCreateCashBox={handleCreateCashBox}
+              onUpdateCashBox={handleUpdateCashBox}
+              onDeleteCashBox={handleDeleteCashBox}
+              onTransferBetweenBoxes={handleTransferBetweenBoxes}
               formatPrice={formatPrice}
               currency={currency}
             />
@@ -7281,6 +7880,13 @@ export default function App() {
               updateAdminPin={updateAdminPin}
               showNotification={showNotification}
               isPreUnlocked={isPermissionsPreUnlocked}
+              appUsers={allAppUsers}
+              cashBoxes={allCashBoxes}
+              activeUser={activeUser}
+              onAddUser={handleAddUser}
+              onUpdateUser={handleUpdateUser}
+              onDeleteUser={handleDeleteUser}
+              onSwitchActiveUser={handleSwitchActiveUser}
             />
           )}
 

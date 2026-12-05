@@ -1,13 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Lock, Unlock, ShieldCheck, KeyRound, AlertCircle, Clock, Store, Eye, EyeOff } from 'lucide-react';
+import { Lock, Unlock, ShieldCheck, KeyRound, AlertCircle, Clock, Store, Eye, EyeOff, Users } from 'lucide-react';
+import type { AppUser } from '../../db';
 
 export interface AppLockScreenProps {
   isLocked: boolean;
-  onUnlock: () => void;
+  onUnlock: (matchedUser?: AppUser | null) => void;
   storeName: string;
   adminPin: string;
   appLockPin: string;
+  appUsers?: AppUser[];
   verifyPinMatches: (inputPin: string, storedPin: string) => Promise<boolean>;
 }
 
@@ -17,6 +19,7 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
   storeName = 'برنامج المبيعات',
   adminPin,
   appLockPin,
+  appUsers = [],
   verifyPinMatches,
 }) => {
   const [inputPin, setInputPin] = useState('');
@@ -25,6 +28,8 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
   const [timeStr, setTimeStr] = useState('');
   const [dateStr, setDateStr] = useState('');
   const [showPinText, setShowPinText] = useState(false);
+  const [selectedLoginUser, setSelectedLoginUser] = useState<'auto' | 'admin' | number>('auto');
+  const activeUsers = appUsers.filter(u => u.is_active);
 
   // Live Digital Clock
   useEffect(() => {
@@ -83,22 +88,55 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
     if (!candidatePin.trim()) return;
     setIsVerifying(true);
     try {
-      // 1. Try checking candidate against appLockPin
-      let isMatch = appLockPin ? await verifyPinMatches(candidatePin, appLockPin) : false;
-      // 2. Fallback checking against adminPin
-      if (!isMatch && adminPin) {
-        isMatch = await verifyPinMatches(candidatePin, adminPin);
-      }
-      // 3. Fallback default emergency PIN "1234" or "0000" if no PIN is set
-      if (!isMatch && !appLockPin && !adminPin && (candidatePin.trim() === '1234' || candidatePin.trim() === '0000')) {
-        isMatch = true;
+      let isMatch = false;
+      let matchedUser: AppUser | null = null;
+
+      if (selectedLoginUser === 'admin') {
+        isMatch = appLockPin ? await verifyPinMatches(candidatePin, appLockPin) : false;
+        if (!isMatch && adminPin) {
+          isMatch = await verifyPinMatches(candidatePin, adminPin);
+        }
+        if (!isMatch && !appLockPin && !adminPin && (candidatePin.trim() === '1234' || candidatePin.trim() === '0000')) {
+          isMatch = true;
+        }
+      } else if (typeof selectedLoginUser === 'number') {
+        const target = activeUsers.find(u => u.id === selectedLoginUser);
+        if (target && (await verifyPinMatches(candidatePin, target.pin_hash))) {
+          isMatch = true;
+          matchedUser = target;
+        }
+      } else {
+        // Auto-detect: try Admin first, then any active user
+        isMatch = appLockPin ? await verifyPinMatches(candidatePin, appLockPin) : false;
+        if (!isMatch && adminPin) {
+          isMatch = await verifyPinMatches(candidatePin, adminPin);
+        }
+        if (!isMatch) {
+          for (const u of activeUsers) {
+            if (await verifyPinMatches(candidatePin, u.pin_hash)) {
+              isMatch = true;
+              matchedUser = u;
+              break;
+            }
+          }
+        }
+        // Fallback emergency PIN "1234" or "0000" ONLY when no admin PIN and no user PINs exist
+        if (
+          !isMatch &&
+          !appLockPin &&
+          !adminPin &&
+          activeUsers.length === 0 &&
+          (candidatePin.trim() === '1234' || candidatePin.trim() === '0000')
+        ) {
+          isMatch = true;
+        }
       }
 
       if (isMatch) {
         setInputPin('');
         setErrorMsg('');
         setIsVerifying(false);
-        onUnlock();
+        onUnlock(matchedUser);
       } else {
         setErrorMsg('❌ كلمة السر / الرمز غير صحيح! يرجى المحاولة مرة أخرى.');
         setIsVerifying(false);
@@ -171,9 +209,53 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
             <div className="space-y-1">
               <h1 className="text-lg sm:text-xl font-black text-slate-100">برنامج المبيعات محمي ومقفل 🔒</h1>
               <p className="text-xs text-slate-400 px-4 leading-relaxed font-bold">
-                الرجاء إدخال رمز أمان المدير للفتح والوصول للنظام
+                {activeUsers.length > 0
+                  ? 'أدخل رمز المدير العام أو رمز المستخدم الخاص بك للدخول بصندوقك وصلاحياتك'
+                  : 'الرجاء إدخال رمز أمان المدير للفتح والوصول للنظام'}
               </p>
             </div>
+
+            {activeUsers.length > 0 && (
+              <div className="flex flex-wrap items-center justify-center gap-1.5 px-2">
+                <button
+                  type="button"
+                  onClick={() => { setSelectedLoginUser('auto'); setErrorMsg(''); }}
+                  className={`px-2.5 py-1 rounded-xl text-[10px] font-black border transition-all cursor-pointer ${
+                    selectedLoginUser === 'auto'
+                      ? 'bg-emerald-500 text-slate-950 border-emerald-400'
+                      : 'bg-slate-900 text-slate-300 border-slate-700 hover:border-slate-500'
+                  }`}
+                >
+                  تلقائي بالرمز
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setSelectedLoginUser('admin'); setErrorMsg(''); }}
+                  className={`px-2.5 py-1 rounded-xl text-[10px] font-black border transition-all cursor-pointer ${
+                    selectedLoginUser === 'admin'
+                      ? 'bg-indigo-500 text-white border-indigo-400'
+                      : 'bg-slate-900 text-slate-300 border-slate-700 hover:border-slate-500'
+                  }`}
+                >
+                  المدير العام
+                </button>
+                {activeUsers.map(u => (
+                  <button
+                    key={`lock-user-${u.id}`}
+                    type="button"
+                    onClick={() => { if (u.id !== undefined) { setSelectedLoginUser(u.id); setErrorMsg(''); } }}
+                    className={`px-2.5 py-1 rounded-xl text-[10px] font-black border transition-all cursor-pointer flex items-center gap-1 ${
+                      selectedLoginUser === u.id
+                        ? 'bg-emerald-500 text-slate-950 border-emerald-400'
+                        : 'bg-slate-900 text-slate-300 border-slate-700 hover:border-slate-500'
+                    }`}
+                  >
+                    <Users className="w-3 h-3" />
+                    {u.name}
+                  </button>
+                ))}
+              </div>
+            )}
 
             {/* Input Display & Typing Field */}
             <div className="space-y-2">
@@ -268,7 +350,7 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
               </button>
             </div>
 
-            {!appLockPin && !adminPin && (
+            {!appLockPin && !adminPin && activeUsers.length === 0 && (
               <p className="text-[10px] text-amber-400/90 font-bold pt-1 bg-amber-950/30 p-2 rounded-xl border border-amber-900/40">
                 💡 الرمز التجريبي الافتراضي لفتح الشاشة هو: <span className="font-mono font-black text-white px-1.5 py-0.5 bg-slate-900 rounded">1234</span>
               </p>

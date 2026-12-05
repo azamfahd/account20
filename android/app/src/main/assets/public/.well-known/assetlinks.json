@@ -3,6 +3,6 @@
   "target": {
     "namespace": "android_app",
     "package_name": "app.azamfahd.account20.twa",
-    "sha256_cert_fingerprints": ["FF:B3:6F:74:C4:87:3B:54:1A:B4:00:74:60:C5:20:D8:D0:F0:7E:A1:90:20:81:A7:08:CB:43:B4:A1:DA:81:A0"]
+    "sha256_cert_fingerprints": ["DC:96:3C:2D:3C:09:DF:D7:99:FF:EA:EB:7A:08:EF:B3:3D:AC:C2:05:C8:CB:BF:BE:09:53:12:E6:42:99:E5:E6"]
   }
 }]

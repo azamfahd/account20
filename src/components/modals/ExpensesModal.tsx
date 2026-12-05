@@ -21,7 +21,7 @@ import {
   Truck,
   HelpCircle
 } from 'lucide-react';
-import { db, Expense } from '../../db';
+import { db, Expense, CashBox, AppUser } from '../../db';
 import { Button } from '../ui/Button';
 import { saveFileToDevice } from '../../utils/fileSaver';
 
@@ -32,6 +32,10 @@ export interface ExpensesModalProps {
   currency: string;
   storeName: string;
   onExpenseChanged?: () => void;
+  cashBoxes?: CashBox[];
+  defaultCashBoxId?: number;
+  lockedCashBoxId?: number | null;
+  activeUser?: AppUser | null;
 }
 
 export const EXPENSE_CATEGORIES = [
@@ -50,7 +54,11 @@ export const ExpensesModal: React.FC<ExpensesModalProps> = ({
   formatPrice,
   currency,
   storeName,
-  onExpenseChanged
+  onExpenseChanged,
+  cashBoxes = [],
+  defaultCashBoxId,
+  lockedCashBoxId = null,
+  activeUser = null,
 }) => {
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [loading, setLoading] = useState(true);
@@ -58,12 +66,17 @@ export const ExpensesModal: React.FC<ExpensesModalProps> = ({
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [showAddForm, setShowAddForm] = useState(false);
 
+  const activeCashBoxes = useMemo(() => cashBoxes.filter(b => b.is_active !== false), [cashBoxes]);
+
   // New Expense Form State
   const [newTitle, setNewTitle] = useState('');
   const [newCategory, setNewCategory] = useState('rent');
   const [newAmount, setNewAmount] = useState('');
   const [newDate, setNewDate] = useState(() => new Date().toISOString().split('T')[0]);
-  const [newPaymentMethod, setNewPaymentMethod] = useState<'cash' | 'bank' | 'other'>('cash');
+  const [newPaymentMethod, setNewPaymentMethod] = useState<'cash' | 'drawer' | 'bank' | 'other'>('cash');
+  const [selectedCashBoxId, setSelectedCashBoxId] = useState<number>(
+    lockedCashBoxId ?? defaultCashBoxId ?? activeCashBoxes[0]?.id ?? 1
+  );
   const [newNotes, setNewNotes] = useState('');
 
   const loadExpenses = async () => {
@@ -81,8 +94,9 @@ export const ExpensesModal: React.FC<ExpensesModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       loadExpenses();
+      setSelectedCashBoxId(lockedCashBoxId ?? defaultCashBoxId ?? activeCashBoxes[0]?.id ?? 1);
     }
-  }, [isOpen]);
+  }, [isOpen, lockedCashBoxId, defaultCashBoxId, activeCashBoxes]);
 
   const currentYearMonth = useMemo(() => {
     const d = new Date();
@@ -127,12 +141,19 @@ export const ExpensesModal: React.FC<ExpensesModalProps> = ({
     }
 
     try {
+      const targetBoxId = newPaymentMethod === 'drawer'
+        ? (lockedCashBoxId ?? selectedCashBoxId ?? defaultCashBoxId ?? activeCashBoxes[0]?.id ?? 1)
+        : undefined;
+
       await db.expenses.add({
         title: newTitle.trim(),
         category: newCategory,
         amount: amountVal,
         date: newDate,
         payment_method: newPaymentMethod,
+        cash_box_id: targetBoxId,
+        user_id: activeUser?.id,
+        user_name: activeUser?.name || 'المدير العام',
         notes: newNotes.trim() || undefined,
         created_at: new Date().toISOString()
       });
@@ -161,13 +182,23 @@ export const ExpensesModal: React.FC<ExpensesModalProps> = ({
     }
   };
 
+  const getMethodLabel = (item: Expense) => {
+    if (item.payment_method === 'drawer') {
+      const boxName = cashBoxes.find(b => b.id === item.cash_box_id)?.name;
+      return boxName ? `درج الصندوق (${boxName})` : 'من درج الصندوق';
+    }
+    if (item.payment_method === 'cash') return 'نقد عام / خزينة خارجية';
+    if (item.payment_method === 'bank') return 'حساب بنكي';
+    return 'أخرى';
+  };
+
   // Export to Excel / CSV
   const handleExportCSV = async () => {
     if (filteredExpenses.length === 0) return;
     const headers = ['المعرف', 'البند', 'التصنيف', 'المبلغ', 'التاريخ', 'طريقة الدفع', 'الملاحظات'];
     const rows = filteredExpenses.map(item => {
       const cat = EXPENSE_CATEGORIES.find(c => c.id === item.category)?.label || item.category;
-      const method = item.payment_method === 'cash' ? 'نقدي' : item.payment_method === 'bank' ? 'حساب بنكي' : 'أخرى';
+      const method = getMethodLabel(item);
       return [
         item.id,
         `"${item.title.replace(/"/g, '""')}"`,
@@ -396,11 +427,31 @@ export const ExpensesModal: React.FC<ExpensesModalProps> = ({
                       onChange={e => setNewPaymentMethod(e.target.value as any)}
                       className="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-700 outline-none"
                     >
-                      <option value="cash">نقداً من الدرج (كاش)</option>
+                      <option value="drawer">💵 صرف مباشر من درج الصندوق (يُخصم من الجرد)</option>
+                      <option value="cash">نقد عام / خزينة خارجية (لا يخصم من الدرج)</option>
                       <option value="bank">تحويل بنكي / بطاقة</option>
                       <option value="other">طريقة أخرى</option>
                     </select>
                   </div>
+
+                  {/* Cash Box Selector (shown when paying directly from drawer) */}
+                  {newPaymentMethod === 'drawer' && activeCashBoxes.length > 0 && (
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-bold text-indigo-700">الصندوق المخصوم منه *</label>
+                      <select
+                        value={lockedCashBoxId ?? selectedCashBoxId}
+                        disabled={lockedCashBoxId !== null && lockedCashBoxId !== undefined}
+                        onChange={e => setSelectedCashBoxId(Number(e.target.value))}
+                        className="w-full p-2.5 bg-indigo-50/50 border border-indigo-200 rounded-xl text-xs font-black text-indigo-800 outline-none disabled:opacity-75"
+                      >
+                        {activeCashBoxes.map(box => (
+                          <option key={`exp-box-${box.id}`} value={box.id}>
+                            {box.name} {box.is_default ? '(الرئيسي)' : '(فرعي)'}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
 
                   {/* Notes */}
                   <div className="space-y-1">
@@ -474,8 +525,14 @@ export const ExpensesModal: React.FC<ExpensesModalProps> = ({
                           <td className="p-3 font-mono text-slate-600 text-[11px]">
                             {exp.date}
                           </td>
-                          <td className="p-3 text-[11px] text-slate-500 font-medium">
-                            {exp.payment_method === 'cash' ? 'نقداً' : exp.payment_method === 'bank' ? 'بنكي' : 'أخرى'}
+                          <td className="p-3 text-[11px] font-medium">
+                            {exp.payment_method === 'drawer' ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-black">
+                                {getMethodLabel(exp)}
+                              </span>
+                            ) : (
+                              <span className="text-slate-500">{getMethodLabel(exp)}</span>
+                            )}
                           </td>
                           <td className="p-3 font-mono font-black text-rose-600 text-sm">
                             {formatPrice(exp.amount)}

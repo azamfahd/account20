@@ -1,7 +1,13 @@
-import React, { useState, useMemo, useRef, useEffect } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { useLiveQuery } from '../hooks/useLiveQuery';
 import { db } from '../db';
-import { processUserQuery } from '../services/ai/aiRouter';
+import {
+  getDebtPaymentCashAmount,
+  getSaleCheckoutCashPaid,
+  getSaleCheckoutCreditRemaining,
+  getSettlementNetSalesDelivered,
+} from '../utils/cashBox';
+import { calculateSupplierAndCashBasisMetrics } from '../utils/accounting';
 import { preloadTrainingData } from '../services/ai/engine/trainingManager';
 import VisualModelsExtension from './VisualModelsExtension';
 import { SmartAdvisorModal } from './modals/SmartAdvisorModal';
@@ -23,74 +29,44 @@ import {
   PieChart as RechartsPieChart, 
   Pie, 
   Cell, 
-  Legend, 
-  LineChart, 
+  Legend,
   Line 
 } from 'recharts';
 import { 
   TrendingUp, 
   Users, 
-  ShoppingBag, 
   Activity, 
-  AlertTriangle, 
-  Clock, 
   Layers, 
-  Award, 
   ArrowLeft, 
   Calendar, 
   Sparkles,
   BarChart3,
-  Percent,
   CheckCircle,
-  HelpCircle,
-  TrendingDown,
   ChevronDown,
-  ChevronUp,
   Download,
   Search,
-  FileText,
   Filter,
   X,
-  Database,
   Wallet,
-  Send,
-  MessageSquare,
-  Globe,
-  WifiOff,
   Brain,
-  ThumbsUp,
-  ThumbsDown,
   RefreshCw,
-  Shield,
-  Lock,
-  Copy,
-  Check,
-  Trash2,
-  Maximize2,
   Package,
-  Briefcase,
   Phone,
   Building2,
   Truck,
   CreditCard,
   ArrowUpRight,
-  Eye,
-  CheckCircle2,
-  AlertCircle,
-  DollarSign,
-  Tag,
   History,
   PackagePlus,
   PackageMinus,
-  ArrowUpDown,
-  PlusCircle,
-  MinusCircle,
   FileSpreadsheet,
   ArrowDownRight,
   Zap
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { downloadWorkbook, formatSheetWithAutoCols } from '../services/excelSync';
+
+const EMPTY_LIST: never[] = [];
 
 // Arabic translation and formatting helper for inventory log reasons
 const getInventoryLogReasonArabic = (reason?: string, changeAmount?: number, notes?: string): string => {
@@ -558,17 +534,18 @@ export default function SmartAnalytics
   const [activeCashflowDataPoint, setActiveCashflowDataPoint] = useState<any | null>(null);
 
   // --- Subscribing to live DB data ---
-  const sales = useLiveQuery(() => db.sales.toArray()) || [];
-  const saleItems = useLiveQuery(() => db.saleItems.toArray()) || [];
-  const products = useLiveQuery(() => db.products.toArray()) || [];
-  const customers = useLiveQuery(() => db.customers.toArray()) || [];
-  const debts = useLiveQuery(() => db.debts.toArray()) || [];
-  const suppliers = useLiveQuery(() => db.suppliers?.toArray() || Promise.resolve([])) || [];
-  const supplierPayments = useLiveQuery(() => db.supplierPayments?.toArray() || Promise.resolve([])) || [];
-  const salesSettlements = useLiveQuery(() => db.salesSettlements?.toArray() || Promise.resolve([])) || [];
-  const cashWithdrawals = useLiveQuery(() => db.cashWithdrawals?.toArray() || Promise.resolve([])) || [];
-  const expenses = useLiveQuery(() => db.expenses?.toArray() || Promise.resolve([])) || [];
-  const inventoryLogs = useLiveQuery(() => db.inventoryLogs?.toArray() || Promise.resolve([])) || [];
+  const sales = useLiveQuery(() => db.sales.toArray()) ?? EMPTY_LIST;
+  const saleItems = useLiveQuery(() => db.saleItems.toArray()) ?? EMPTY_LIST;
+  const products = useLiveQuery(() => db.products.toArray()) ?? EMPTY_LIST;
+  const customers = useLiveQuery(() => db.customers.toArray()) ?? EMPTY_LIST;
+  const debts = useLiveQuery(() => db.debts.toArray()) ?? EMPTY_LIST;
+  const suppliers = useLiveQuery(() => db.suppliers?.toArray() || Promise.resolve([])) ?? EMPTY_LIST;
+  const supplierPayments = useLiveQuery(() => db.supplierPayments?.toArray() || Promise.resolve([])) ?? EMPTY_LIST;
+  const salesSettlements = useLiveQuery(() => db.salesSettlements?.toArray() || Promise.resolve([])) ?? EMPTY_LIST;
+  const cashWithdrawals = useLiveQuery(() => db.cashWithdrawals?.toArray() || Promise.resolve([])) ?? EMPTY_LIST;
+  const saleRefunds = useLiveQuery(() => db.saleRefunds?.toArray() || Promise.resolve([])) ?? EMPTY_LIST;
+  const expenses = useLiveQuery(() => db.expenses?.toArray() || Promise.resolve([])) ?? EMPTY_LIST;
+  const inventoryLogs = useLiveQuery(() => db.inventoryLogs?.toArray() || Promise.resolve([])) ?? EMPTY_LIST;
   const storeNameSetting = useLiveQuery(() => db.settings.where('key').equals('storeName').first());
   
   const storeName = storeNameSetting?.value || 'المخزن الذكي';
@@ -797,14 +774,11 @@ export default function SmartAnalytics
     let debtSalesTotal = 0;
     let itemsCountTotal = 0;
 
-    // We can compute numbers directly from matching sales
+    // We can compute numbers directly from matching sales using exact paid/credit split
     filteredSalesData.forEach(sale => {
       salesTotal += sale.total_amount;
-      if (sale.payment_type === 'cash') {
-        cashSalesTotal += sale.total_amount;
-      } else {
-        debtSalesTotal += sale.total_amount;
-      }
+      cashSalesTotal += getSaleCheckoutCashPaid(sale);
+      debtSalesTotal += getSaleCheckoutCreditRemaining(sale);
     });
 
     // Calculate actual cost & profit per sale item
@@ -857,7 +831,7 @@ export default function SmartAnalytics
 
       if (isWithinDate) {
         if (d.type === 'purchase') totalPurchasedDebts += d.amount;
-        if (d.type === 'payment') totalCollectedPayments += d.amount;
+        if (d.type === 'payment') totalCollectedPayments += getDebtPaymentCashAmount(d);
       }
     });
 
@@ -868,17 +842,27 @@ export default function SmartAnalytics
     // All-time totals to calculate the absolute current cash in drawer
     let allTimeCashSales = 0;
     sales.forEach(s => {
-      if (s.payment_type === 'cash') allTimeCashSales += s.total_amount;
+      allTimeCashSales += getSaleCheckoutCashPaid(s);
     });
     
     let allTimeDebtPayments = 0;
     debts.forEach(d => {
-      if (d.type === 'payment') allTimeDebtPayments += d.amount;
+      allTimeDebtPayments += getDebtPaymentCashAmount(d);
+    });
+
+    let allTimeExtraCashReversed = 0;
+    saleRefunds.forEach(r => {
+      allTimeExtraCashReversed += Math.max(0, Number(r.extra_cash_reversed || 0));
+    });
+
+    let allTimeSupplierPayments = 0;
+    supplierPayments.forEach(sp => {
+      allTimeSupplierPayments += Math.max(0, Number(sp.amount || 0));
     });
     
     let allTimeDelivered = 0;
     salesSettlements.forEach(s => {
-      allTimeDelivered += s.delivered_amount;
+      allTimeDelivered += getSettlementNetSalesDelivered(s);
     });
     
     let allTimeUnpaidWithdrawals = 0;
@@ -886,7 +870,13 @@ export default function SmartAnalytics
       if (!w.is_repaid) allTimeUnpaidWithdrawals += w.amount;
     });
 
-    const absoluteActualCashInDrawer = Math.max(0, (allTimeCashSales + allTimeDebtPayments) - allTimeDelivered - allTimeUnpaidWithdrawals);
+    const absoluteActualCashInDrawer = Math.max(
+      0,
+      (allTimeCashSales + allTimeDebtPayments - allTimeExtraCashReversed) -
+        allTimeDelivered -
+        allTimeSupplierPayments -
+        allTimeUnpaidWithdrawals
+    );
 
     // Period specific calculations for settlements and deficits
     let exactSettlementsCount = 0;
@@ -975,7 +965,7 @@ export default function SmartAnalytics
       receivedCashInPeriod: cashSalesTotal + totalCollectedPayments,
       transactionsCount: filteredSalesData.length
     };
-  }, [filteredSalesData, filteredSaleItemsData, debts, salesSettlements, cashWithdrawals, sales, dateFilter, productMap]);
+  }, [filteredSalesData, filteredSaleItemsData, debts, salesSettlements, cashWithdrawals, supplierPayments, saleRefunds, sales, dateFilter, productMap]);
 
   // --- Real-time Daily Sales Tabular Aggregation ---
   const dailySalesBreakdown = useMemo(() => {
@@ -999,11 +989,8 @@ export default function SmartAnalytics
       }
       
       dailyMap[dayKey].totalAmount += sale.total_amount;
-      if (sale.payment_type === 'cash') {
-        dailyMap[dayKey].cashAmount += sale.total_amount;
-      } else {
-        dailyMap[dayKey].debtAmount += sale.total_amount;
-      }
+      dailyMap[dayKey].cashAmount += getSaleCheckoutCashPaid(sale);
+      dailyMap[dayKey].debtAmount += getSaleCheckoutCreditRemaining(sale);
       dailyMap[dayKey].count += 1;
     });
 
@@ -1066,11 +1053,8 @@ export default function SmartAnalytics
       }
 
       customerMap[cId].totalAmount += sale.total_amount;
-      if (sale.payment_type === 'cash') {
-        customerMap[cId].cashAmount += sale.total_amount;
-      } else {
-        customerMap[cId].debtAmount += sale.total_amount;
-      }
+      customerMap[cId].cashAmount += getSaleCheckoutCashPaid(sale);
+      customerMap[cId].debtAmount += getSaleCheckoutCreditRemaining(sale);
       customerMap[cId].count += 1;
     });
 
@@ -1157,6 +1141,15 @@ export default function SmartAnalytics
 
   // --- Suppliers & Payables Comprehensive Analytics ---
   const supplierAnalytics = useMemo(() => {
+    const cashBasis = calculateSupplierAndCashBasisMetrics(
+      suppliers,
+      products,
+      sales,
+      saleItems,
+      supplierPayments,
+      customers
+    );
+
     let totalSuppliersDebt = 0;
     let totalSuppliersPaid = 0;
     let suppliersWithDebtCount = 0;
@@ -1175,6 +1168,7 @@ export default function SmartAnalytics
 
     // Compute for every supplier
     const supplierList = suppliers.map(s => {
+      const m = s.id !== undefined ? cashBasis.bySupplierId.get(s.id) : undefined;
       const supplierProducts = products.filter(p => p.supplier_id === s.id);
       const supplierProductIds = new Set(supplierProducts.map(p => p.id));
       const supplierStock = supplierProducts.reduce((acc, p) => acc + (p.stock_quantity || 0), 0);
@@ -1219,6 +1213,14 @@ export default function SmartAnalytics
         })
         .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
 
+      const pendingDebtDues = m ? m.pendingDebtDues : 0;
+      const netTotalWithInventory = m
+        ? m.netTotalWithInventory
+        : ((s.balance || 0) + pendingDebtDues + supplierInventoryCostValue);
+      const totalGrossWithInventory = m
+        ? m.totalGrossWithInventory
+        : (netTotalWithInventory + totalPaid);
+
       // Total supplier capital entitlement = current stock at cost + sold items at cost
       const totalInventoryAndSoldCost = supplierInventoryCostValue + totalSoldCostValue;
       
@@ -1234,6 +1236,7 @@ export default function SmartAnalytics
         name: s.name,
         phone: s.phone,
         balance: s.balance || 0,
+        pendingDebtDues,
         productsCount: supplierProducts.length,
         products: supplierProducts,
         inventoryStock: supplierStock,
@@ -1241,6 +1244,8 @@ export default function SmartAnalytics
         inventoryRetailValue: supplierInventoryRetailValue,
         totalSoldCostValue,
         totalInventoryAndSoldCost,
+        netTotalWithInventory,
+        totalGrossWithInventory,
         totalRequiredBeforeSettlement,
         payments: payments.slice().sort((a, b) => new Date(b.payment_date).getTime() - new Date(a.payment_date).getTime()),
         totalPaid,
@@ -1249,13 +1254,15 @@ export default function SmartAnalytics
         totalSoldValue,
         inventoryLogs: supplierLogs
       };
-    }).sort((a, b) => (b.balance || 0) - (a.balance || 0));
+    }).sort((a, b) => (b.netTotalWithInventory || 0) - (a.netTotalWithInventory || 0));
 
     // Global Aggregate
-    const totalInventoryCostAll = supplierList.reduce((acc, s) => acc + s.inventoryCostValue, 0);
-    const totalSoldCostAll = supplierList.reduce((acc, s) => acc + s.totalSoldCostValue, 0);
-    const totalInventoryAndSoldCostAll = totalInventoryCostAll + totalSoldCostAll;
-    const totalRequiredBeforeSettlementAll = totalSuppliersDebt + totalSuppliersPaid;
+    const totalInventoryCostAll = cashBasis.global.inventoryCostValue;
+    const totalSoldCostAll = cashBasis.global.soldCostValue;
+    const totalInventoryAndSoldCostAll = cashBasis.global.totalInventoryAndSoldCost;
+    const totalRequiredBeforeSettlementAll = cashBasis.global.totalRequiredBeforeSettlement;
+    const netTotalWithInventoryAll = cashBasis.global.netTotalWithInventory;
+    const totalGrossWithInventoryAll = cashBasis.global.totalGrossWithInventory;
 
     // Selected supplier view
     const selectedSupplierObj = selectedSupplierFilter === 'all' 
@@ -1266,22 +1273,28 @@ export default function SmartAnalytics
       name: selectedSupplierObj.name,
       isSpecific: true,
       currentBalance: selectedSupplierObj.balance,
+      pendingDebtDues: selectedSupplierObj.pendingDebtDues,
       totalPaid: selectedSupplierObj.totalPaid,
       totalRequiredBeforeSettlement: selectedSupplierObj.totalRequiredBeforeSettlement,
       inventoryCostValue: selectedSupplierObj.inventoryCostValue,
       soldCostValue: selectedSupplierObj.totalSoldCostValue,
       totalInventoryAndSoldCost: selectedSupplierObj.totalInventoryAndSoldCost,
+      netTotalWithInventory: selectedSupplierObj.netTotalWithInventory,
+      totalGrossWithInventory: selectedSupplierObj.totalGrossWithInventory,
       productsCount: selectedSupplierObj.productsCount,
       paymentsCount: selectedSupplierObj.payments.length
     } : {
       name: 'جميع الموردين',
       isSpecific: false,
-      currentBalance: totalSuppliersDebt,
+      currentBalance: cashBasis.global.currentBalance,
+      pendingDebtDues: cashBasis.global.pendingDebtDues,
       totalPaid: totalSuppliersPaid,
       totalRequiredBeforeSettlement: totalRequiredBeforeSettlementAll,
       inventoryCostValue: totalInventoryCostAll,
       soldCostValue: totalSoldCostAll,
       totalInventoryAndSoldCost: totalInventoryAndSoldCostAll,
+      netTotalWithInventory: netTotalWithInventoryAll,
+      totalGrossWithInventory: totalGrossWithInventoryAll,
       productsCount: products.filter(p => p.supplier_id != null).length,
       paymentsCount: supplierPayments.length
     };
@@ -1296,10 +1309,12 @@ export default function SmartAnalytics
       totalSoldCostAll,
       totalInventoryAndSoldCostAll,
       totalRequiredBeforeSettlementAll,
+      netTotalWithInventoryAll,
+      totalGrossWithInventoryAll,
       activeViewMetrics,
       selectedSupplierObj
     };
-  }, [suppliers, products, supplierPayments, saleItems, productMap, selectedSupplierFilter, inventoryLogs]);
+  }, [suppliers, products, sales, customers, supplierPayments, saleItems, productMap, selectedSupplierFilter, inventoryLogs]);
 
   // Filtered Suppliers for directory search and category
   const filteredSupplierList = useMemo(() => {
@@ -1502,23 +1517,36 @@ export default function SmartAnalytics
       dailyMap[dateStr].netRegisterChange = dailyMap[dateStr].moneyIn - dailyMap[dateStr].moneyOut;
     };
 
-    // 1. Physical Direct Cash Sales
+    // 1. Physical Direct Cash Sales (including partial cash paid on credit invoices)
     sales.forEach(s => {
-      if (s.payment_type === 'cash') {
+      const cashPaid = getSaleCheckoutCashPaid(s);
+      if (cashPaid > 0) {
         const d = new Date(s.created_at);
         const dayKey = `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
         const fullDate = d.toLocaleDateString('ar-SA', { weekday: 'short', day: 'numeric', month: 'short' });
-        addToMap(dayKey, fullDate, d, s.total_amount || 0, 0);
+        addToMap(dayKey, fullDate, d, cashPaid, 0);
       }
     });
 
-    // 2. Debts Payments Received (Customer paid back debt)
+    // 2. Debts Payments Received (Customer paid back debt in cash)
     debts.forEach(d => {
-      if (d.type === 'payment') {
+      const cashPaid = getDebtPaymentCashAmount(d);
+      if (cashPaid > 0) {
         const date = new Date(d.created_at);
         const dayKey = `${String(date.getDate()).padStart(2, '0')}/${String(date.getMonth() + 1).padStart(2, '0')}`;
         const fullDate = date.toLocaleDateString('ar-SA', { weekday: 'short', day: 'numeric', month: 'short' });
-        addToMap(dayKey, fullDate, date, d.amount || 0, 0);
+        addToMap(dayKey, fullDate, date, cashPaid, 0);
+      }
+    });
+
+    // 2b. Drawer Cash Reversals from Cancelled/Refunded Repaid Credit Invoices
+    saleRefunds.forEach(r => {
+      const extraReversed = Math.max(0, Number(r.extra_cash_reversed || 0));
+      if (extraReversed > 0) {
+        const date = new Date(r.refunded_at);
+        const dayKey = `${String(date.getDate()).padStart(2, '0')}/${String(date.getMonth() + 1).padStart(2, '0')}`;
+        const fullDate = date.toLocaleDateString('ar-SA', { weekday: 'short', day: 'numeric', month: 'short' });
+        addToMap(dayKey, fullDate, date, 0, extraReversed);
       }
     });
 
@@ -1546,12 +1574,12 @@ export default function SmartAnalytics
       addToMap(dayKey, fullDate, date, 0, e.amount || 0);
     });
 
-    // 6. Sales Settlements (Manual handovers to the owner)
+    // 6. Sales Settlements (Manual handovers to the owner, excluding opening float)
     salesSettlements.forEach(s => {
       const date = new Date(s.created_at);
       const dayKey = `${String(date.getDate()).padStart(2, '0')}/${String(date.getMonth() + 1).padStart(2, '0')}`;
       const fullDate = date.toLocaleDateString('ar-SA', { weekday: 'short', day: 'numeric', month: 'short' });
-      addToMap(dayKey, fullDate, date, 0, s.delivered_amount || 0);
+      addToMap(dayKey, fullDate, date, 0, Math.max(0, getSettlementNetSalesDelivered(s)));
     });
 
     // Sort chronologically and apply date range mapping
@@ -1573,7 +1601,7 @@ export default function SmartAnalytics
       if (dateFilter === 'month') return d >= startOfMonth;
       return true;
     }).slice(-14); // Present last 14 active days
-  }, [sales, debts, cashWithdrawals, supplierPayments, expenses, salesSettlements, dateFilter]);
+  }, [sales, debts, cashWithdrawals, supplierPayments, expenses, salesSettlements, saleRefunds, dateFilter]);
 
   // Executive summary for cashflow timeline
   const cashflowTimelineSummary = useMemo(() => {
@@ -3348,25 +3376,29 @@ export default function SmartAnalytics
                 </p>
               </div>
 
-              {/* Card 4: مستحق المورد الكلي (الموجود في المخزون + المباع بالتكلفة) */}
+              {/* Card 4: صافي الإجمالي شامل المخزون (مستقطع منه المسلم) */}
               <div className="bg-indigo-50/60 border border-indigo-200/80 p-3 rounded-xl flex flex-col justify-between hover:border-indigo-300 transition-colors">
                 <div>
                   <div className="flex items-center justify-between text-[11px] font-bold text-indigo-900 mb-0.5">
-                    <span>مستحق البضائع الكلي</span>
-                    <span className="text-[9px] bg-indigo-100 text-indigo-800 px-1.5 py-0.2 rounded font-mono font-bold">مخزون + مباع</span>
+                    <span>شامل المخزون (بعد المسلم)</span>
+                    <span className="text-[9px] bg-indigo-100 text-indigo-800 px-1.5 py-0.2 rounded font-mono font-bold">صافي</span>
                   </div>
                   <div className="my-1 text-base sm:text-lg font-black text-indigo-700 font-mono">
-                    {formatPrice(supplierAnalytics.activeViewMetrics.totalInventoryAndSoldCost)}
+                    {formatPrice(supplierAnalytics.activeViewMetrics.netTotalWithInventory)}
                   </div>
                 </div>
                 <div className="pt-1 mt-0.5 border-t border-indigo-200/70 space-y-0.5">
-                  <div className="flex items-center justify-between text-[10px] sm:text-[10.5px] font-bold">
-                    <span className="text-indigo-800/90 shrink-0">المخزون:</span>
-                    <span className="font-mono text-indigo-950 font-black">{formatPrice(supplierAnalytics.activeViewMetrics.inventoryCostValue)}</span>
+                  <div className="flex items-center justify-between text-[9.5px] font-bold">
+                    <span className="text-indigo-800/90 shrink-0">الإجمالي (مخزن+مباع):</span>
+                    <span className="font-mono text-indigo-950 font-black">{formatPrice(supplierAnalytics.activeViewMetrics.totalGrossWithInventory)}</span>
                   </div>
-                  <div className="flex items-center justify-between text-[10px] sm:text-[10.5px] font-bold">
-                    <span className="text-indigo-800/90 shrink-0">المباع:</span>
-                    <span className="font-mono text-indigo-950 font-black">{formatPrice(supplierAnalytics.activeViewMetrics.soldCostValue)}</span>
+                  <div className="flex items-center justify-between text-[9.5px] font-bold">
+                    <span className="text-emerald-700 shrink-0">يُخصم المسلم:</span>
+                    <span className="font-mono text-emerald-800 font-black">−{formatPrice(supplierAnalytics.activeViewMetrics.totalPaid)}</span>
+                  </div>
+                  <div className="flex items-center justify-between text-[9.5px] font-bold">
+                    <span className="text-indigo-800/90 shrink-0">المخزون الحالي:</span>
+                    <span className="font-mono text-indigo-950 font-black">{formatPrice(supplierAnalytics.activeViewMetrics.inventoryCostValue)}</span>
                   </div>
                 </div>
               </div>
@@ -3491,11 +3523,19 @@ export default function SmartAnalytics
                           </div>
 
                           {/* Main Balance Display */}
-                          <div className="bg-slate-50 rounded-lg p-2 my-1.5 border border-slate-100 flex justify-between items-center">
-                            <span className="text-[9.5px] font-bold text-slate-500">الرصيد المتبقي له:</span>
-                            <span className={`text-xs font-black font-mono ${hasBalance ? 'text-amber-900' : 'text-emerald-700'}`}>
-                              {formatPrice(sup.balance)}
-                            </span>
+                          <div className="bg-slate-50 rounded-lg p-2 my-1.5 border border-slate-100 space-y-1">
+                            <div className="flex justify-between items-center">
+                              <span className="text-[9.5px] font-bold text-purple-800">الإجمالي مع المخزون (بعد المسلم):</span>
+                              <span className={`text-xs font-black font-mono ${sup.netTotalWithInventory > 0 ? 'text-purple-900' : 'text-emerald-700'}`}>
+                                {formatPrice(sup.netTotalWithInventory)}
+                              </span>
+                            </div>
+                            <div className="flex justify-between items-center">
+                              <span className="text-[9px] font-bold text-slate-500">المستحق من المباع فقط:</span>
+                              <span className={`text-[11px] font-black font-mono ${hasBalance ? 'text-amber-900' : 'text-emerald-700'}`}>
+                                {formatPrice(sup.balance)}
+                              </span>
+                            </div>
                           </div>
 
                           {/* Supplier Sub-metrics */}
@@ -3638,13 +3678,27 @@ export default function SmartAnalytics
                 {supplierDetailsTab === 'overview' && (
                   <div className="space-y-4">
                     {/* Primary Highlight Cards */}
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                      <div className="bg-purple-50 border border-purple-200 p-4 rounded-2xl text-right">
+                        <span className="text-[11px] font-bold text-purple-900 block">صافي الإجمالي (شامل المخزون)</span>
+                        <div className="text-xl font-black text-purple-950 font-mono my-1">
+                          {formatPrice(activeSupplierDetails.netTotalWithInventory)}
+                        </div>
+                        <p className="text-[10px] text-purple-700 font-mono">
+                          {formatPrice(activeSupplierDetails.totalGrossWithInventory)} − {formatPrice(activeSupplierDetails.totalPaid)} مسلّم
+                        </p>
+                      </div>
+
                       <div className="bg-amber-50 border border-amber-200 p-4 rounded-2xl text-right">
                         <span className="text-[11px] font-bold text-amber-800 block">الرصيد المستحق للتسليم</span>
                         <div className="text-xl font-black text-amber-900 font-mono my-1">
                           {formatPrice(activeSupplierDetails.balance)}
                         </div>
-                        <p className="text-[10px] text-amber-700">الذمة الدائنة القائمة</p>
+                        <p className="text-[10px] text-amber-700">
+                          {activeSupplierDetails.pendingDebtDues > 0
+                            ? `+ آجل معلق: ${formatPrice(activeSupplierDetails.pendingDebtDues)}`
+                            : 'الذمة الدائنة القائمة من المباع'}
+                        </p>
                       </div>
 
                       <div className="bg-slate-50 border border-slate-200 p-4 rounded-2xl text-right">

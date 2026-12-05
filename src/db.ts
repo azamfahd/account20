@@ -31,6 +31,9 @@ export interface SupplierPayment {
   amount: number;
   payment_date: string;
   notes?: string;
+  cash_box_id?: number;
+  user_id?: number;
+  user_name?: string;
 }
 
 export interface Customer {
@@ -58,6 +61,9 @@ export interface Sale {
   new_balance?: number;
   cash_basis_tracking?: boolean;
   collected_amount?: number;
+  cash_box_id?: number;
+  user_id?: number;
+  user_name?: string;
 }
 
 export interface SaleItem {
@@ -78,6 +84,10 @@ export interface Debt {
   notes?: string;
   previous_balance?: number;
   new_balance?: number;
+  is_non_cash?: boolean;
+  cash_box_id?: number;
+  user_id?: number;
+  user_name?: string;
 }
 
 export interface InventoryLog {
@@ -143,6 +153,30 @@ export interface SalesSettlement {
   created_at: string;
   notes?: string;
   cash_withdrawals?: number; // Added to store withdrawals of the cycle
+  opening_float?: number;    // Opening cash float included in drawer count
+  cash_box_id?: number;
+  user_id?: number;
+  user_name?: string;
+}
+
+export interface SaleRefund {
+  id?: number;
+  sale_id: number;
+  customer_id?: number | null;
+  customer_name?: string;
+  total_amount: number;
+  payment_type: 'cash' | 'debt';
+  refunded_cash_amount: number;      // Total cash reversed/returned for this sale
+  checkout_cash_amount: number;      // Cash originally counted at checkout in db.sales
+  sale_linked_excess_cash?: number;  // Overpayment > total_amount linked via db.debts sale_id
+  extra_cash_reversed?: number;      // Cash returned from drawer on later-repaid credit invoices
+  refunded_debt_amount: number;      // Debt reversed on customer account
+  sale_created_at: string;
+  refunded_at: string;
+  notes?: string;
+  cash_box_id?: number;
+  user_id?: number;
+  user_name?: string;
 }
 
 export interface CashWithdrawal {
@@ -153,6 +187,9 @@ export interface CashWithdrawal {
   created_at: string;
   is_repaid: boolean; // false if still due to be repaid by cashier, true if repaid
   repay_date?: string;
+  cash_box_id?: number;
+  user_id?: number;
+  user_name?: string;
 }
 
 export interface Expense {
@@ -161,8 +198,47 @@ export interface Expense {
   category: string; // e.g. rent, electricity, salaries, maintenance, supplies, transport, other
   amount: number;
   date: string;
-  payment_method?: 'cash' | 'bank' | 'other';
+  payment_method?: 'cash' | 'drawer' | 'bank' | 'other';
+  cash_box_id?: number;
   notes?: string;
+  created_at: string;
+  user_id?: number;
+  user_name?: string;
+}
+
+export interface CashBox {
+  id?: number;
+  name: string;
+  code?: string;
+  box_type: 'main' | 'sub';
+  opening_balance?: number;
+  is_default?: boolean;
+  is_active: boolean;
+  notes?: string;
+  created_at: string;
+}
+
+export interface CashBoxTransfer {
+  id?: number;
+  from_cash_box_id: number;
+  to_cash_box_id: number;
+  amount: number;
+  notes?: string;
+  created_by?: string;
+  user_id?: number;
+  created_at: string;
+}
+
+export interface AppUser {
+  id?: number;
+  name: string;
+  role: 'admin' | 'cashier';
+  pin_hash: string;
+  assigned_cash_box_id: number | null;
+  can_switch_cash_box?: boolean;
+  can_transfer_between_boxes?: boolean;
+  can_settle_cash_box?: boolean;
+  is_active: boolean;
   created_at: string;
 }
 
@@ -253,6 +329,10 @@ export class GroceryDatabase extends Dexie {
   aiFeedback!: Table<AIFeedbackRecord>;
   aiTrainingData!: Table<AITrainingRecord>;
   expenses!: Table<Expense>;
+  saleRefunds!: Table<SaleRefund>;
+  cashBoxes!: Table<CashBox>;
+  cashBoxTransfers!: Table<CashBoxTransfer>;
+  appUsers!: Table<AppUser>;
 
   constructor() {
     super('GroceryDB');
@@ -460,13 +540,90 @@ export class GroceryDatabase extends Dexie {
       aiTrainingData: '++id, query, expectedIntent, expectedEntities',
       expenses: '++id, category, date, created_at'
     });
+    this.version(18).stores({
+      products: '++id, name, category, stock_quantity, barcode, supplier_id, expiration_date',
+      customers: '++id, name, phone',
+      sales: '++id, customer_id, created_at, payment_type',
+      saleItems: '++id, sale_id, product_id',
+      debts: '++id, customer_id, sale_id, created_at, type',
+      inventoryLogs: '++id, product_id, created_at',
+      settings: '++id, key',
+      sync_queue: '++id, table, timestamp',
+      notes: '++id, created_at, reminder_date, is_completed',
+      salesSettlements: '++id, created_at',
+      cashWithdrawals: '++id, created_at, is_repaid',
+      suppliers: '++id, name, phone',
+      supplierPayments: '++id, supplier_id, payment_date',
+      aiConversations: 'id, createdAt, updatedAt',
+      aiMessages: 'id, conversationId, timestamp, role',
+      knowledgeDocuments: '++id, title, category, *tags, createdAt',
+      documentChunks: '++id, documentId, chunkIndex, *tags, createdAt',
+      aiFeedback: '++id, messageId, rating, timestamp',
+      aiTrainingData: '++id, query, expectedIntent, expectedEntities',
+      expenses: '++id, category, date, created_at',
+      saleRefunds: '++id, sale_id, customer_id, refunded_at, sale_created_at'
+    });
+    this.version(19).stores({
+      products: '++id, name, category, stock_quantity, barcode, supplier_id, expiration_date',
+      customers: '++id, name, phone',
+      sales: '++id, customer_id, created_at, payment_type, cash_box_id',
+      saleItems: '++id, sale_id, product_id',
+      debts: '++id, customer_id, sale_id, created_at, type, cash_box_id',
+      inventoryLogs: '++id, product_id, created_at',
+      settings: '++id, key',
+      sync_queue: '++id, table, timestamp',
+      notes: '++id, created_at, reminder_date, is_completed',
+      salesSettlements: '++id, created_at, cash_box_id',
+      cashWithdrawals: '++id, created_at, is_repaid, cash_box_id',
+      suppliers: '++id, name, phone',
+      supplierPayments: '++id, supplier_id, payment_date, cash_box_id',
+      aiConversations: 'id, createdAt, updatedAt',
+      aiMessages: 'id, conversationId, timestamp, role',
+      knowledgeDocuments: '++id, title, category, *tags, createdAt',
+      documentChunks: '++id, documentId, chunkIndex, *tags, createdAt',
+      aiFeedback: '++id, messageId, rating, timestamp',
+      aiTrainingData: '++id, query, expectedIntent, expectedEntities',
+      expenses: '++id, category, date, created_at, payment_method, cash_box_id',
+      saleRefunds: '++id, sale_id, customer_id, refunded_at, sale_created_at, cash_box_id',
+      cashBoxes: '++id, box_type, is_default, is_active, created_at',
+      cashBoxTransfers: '++id, from_cash_box_id, to_cash_box_id, created_at',
+      appUsers: '++id, name, role, assigned_cash_box_id, is_active'
+    });
   }
 }
 
 export const db = new GroceryDatabase();
 
+let ensureMainCashBoxPromise: Promise<CashBox> | null = null;
+
+export async function ensureDefaultMainCashBox(): Promise<CashBox> {
+  if (ensureMainCashBoxPromise) return ensureMainCashBoxPromise;
+  ensureMainCashBoxPromise = (async () => {
+    const existing = await db.cashBoxes.toArray();
+    const mainBox = existing.find(b => b.is_default || b.box_type === 'main');
+    if (mainBox) return mainBox;
+    const id = await db.cashBoxes.add({
+      name: 'الصندوق الرئيسي',
+      code: 'MAIN',
+      box_type: 'main',
+      opening_balance: 0,
+      is_default: true,
+      is_active: true,
+      notes: 'الصندوق الرئيسي للمنشأة',
+      created_at: new Date().toISOString(),
+    });
+    return (await db.cashBoxes.get(id))!;
+  })();
+  try {
+    return await ensureMainCashBoxPromise;
+  } finally {
+    ensureMainCashBoxPromise = null;
+  }
+}
+
 // Seed initial data if empty
 export async function seedDatabase() {
+  await ensureDefaultMainCashBox();
   const isFirstRun = await db.settings.where('key').equals('isFirstRun').first();
   if (!isFirstRun) {
     await db.products.bulkAdd([

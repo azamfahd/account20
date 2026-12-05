@@ -1,5 +1,5 @@
 import * as XLSX from 'xlsx';
-import { db } from '../db';
+import { db, ensureDefaultMainCashBox } from '../db';
 import { downloadWorkbook, saveFileToDevice } from '../utils/fileSaver';
 import { isSystemLicensingKey } from '../utils/licensing';
 
@@ -93,6 +93,23 @@ export function sanitizeAndRepairDatabase(rawData: any): { sanitizedData: any; r
   };
 
   const sanitizedData: any = {};
+
+  const parseOptionalBoxId = (obj: any): number | undefined => {
+    const raw = obj?.cash_box_id !== undefined ? obj.cash_box_id : (obj?.cashBoxId !== undefined ? obj.cashBoxId : obj?.['رقم الصندوق']);
+    if (raw === undefined || raw === null || raw === '') return undefined;
+    const n = Number(raw);
+    return !isNaN(n) && n > 0 ? n : undefined;
+  };
+  const parseOptionalUserId = (obj: any): number | undefined => {
+    const raw = obj?.user_id !== undefined ? obj.user_id : obj?.userId;
+    if (raw === undefined || raw === null || raw === '') return undefined;
+    const n = Number(raw);
+    return !isNaN(n) && n > 0 ? n : undefined;
+  };
+  const parseOptionalUserName = (obj: any): string | undefined => {
+    const raw = obj?.user_name ?? obj?.userName ?? obj?.['المستخدم'];
+    return raw ? String(raw).trim() || undefined : undefined;
+  };
 
   // ----------------------------------------------------
   // 1. PRODUCTS TABLE
@@ -335,7 +352,10 @@ export function sanitizeAndRepairDatabase(rawData: any): { sanitizedData: any; r
         created_at,
         notes: safeString(s.notes || s['الملاحظات'] || s['ملاحظات'] || '', '', 'المبيعات', 'الملاحظات'),
         previous_balance: s.previous_balance !== undefined ? Number(s.previous_balance) : (s['الرصيد السابق'] !== undefined ? Number(s['الرصيد السابق']) : (s['الرصيد السابق للعميل'] !== undefined ? Number(s['الرصيد السابق للعميل']) : 0)),
-        new_balance: s.new_balance !== undefined ? Number(s.new_balance) : (s['الرصيد الجديد'] !== undefined ? Number(s['الرصيد الجديد']) : (s['الرصيد الجديد للعميل'] !== undefined ? Number(s['الرصيد الجديد للعميل']) : 0))
+        new_balance: s.new_balance !== undefined ? Number(s.new_balance) : (s['الرصيد الجديد'] !== undefined ? Number(s['الرصيد الجديد']) : (s['الرصيد الجديد للعميل'] !== undefined ? Number(s['الرصيد الجديد للعميل']) : 0)),
+        cash_box_id: parseOptionalBoxId(s),
+        user_id: parseOptionalUserId(s),
+        user_name: parseOptionalUserName(s),
       };
 
       if (finalId !== undefined) {
@@ -406,8 +426,12 @@ export function sanitizeAndRepairDatabase(rawData: any): { sanitizedData: any; r
 
       let payment_method = 'cash';
       const rawPm = String(e.payment_method || e.paymentMethod || e['طريقة الدفع'] || '').trim().toLowerCase();
-      if (rawPm.includes('بنك') || rawPm.includes('bank')) {
+      if (rawPm === 'drawer' || rawPm.includes('درج') || rawPm.includes('الصندوق')) {
+        payment_method = 'drawer';
+      } else if (rawPm.includes('بنك') || rawPm.includes('bank')) {
         payment_method = 'bank';
+      } else if (rawPm.includes('أخرى') || rawPm === 'other') {
+        payment_method = 'other';
       }
 
       const expenseObj: any = {
@@ -417,7 +441,10 @@ export function sanitizeAndRepairDatabase(rawData: any): { sanitizedData: any; r
         notes: safeString(e.notes || e['الملاحظات'] || e['ملاحظات'], '', 'المصروفات', 'الملاحظات'),
         created_at: safeDate(e.created_at || e.createdAt || e['التاريخ'] || e.date, 'المصروفات'),
         date: e.date || e['تاريخ الصرف'] || (e.created_at ? e.created_at.slice(0, 10) : new Date().toISOString().slice(0, 10)),
-        payment_method
+        payment_method,
+        cash_box_id: parseOptionalBoxId(e),
+        user_id: parseOptionalUserId(e),
+        user_name: parseOptionalUserName(e),
       };
 
       if (finalId !== undefined) {
@@ -449,6 +476,9 @@ export function sanitizeAndRepairDatabase(rawData: any): { sanitizedData: any; r
         }
       }
 
+      const isNonCashRaw = d.is_non_cash !== undefined ? d.is_non_cash : (d.isNonCash !== undefined ? d.isNonCash : d['غير نقدي']);
+      const isNonCash = isNonCashRaw === true || isNonCashRaw === 1 || isNonCashRaw === 'نعم' || isNonCashRaw === 'true';
+
       const debtObj: any = {
         customer_id: d.customer_id !== undefined ? Number(d.customer_id) : (d.customerId !== undefined ? Number(d.customerId) : (d['رقم العميل'] !== undefined ? Number(d['رقم العميل']) : 0)),
         sale_id: d.sale_id !== undefined ? Number(d.sale_id) : (d.saleId ? Number(d.saleId) : (d['رقم الفاتورة'] !== undefined ? Number(d['رقم الفاتورة']) : undefined)),
@@ -457,7 +487,11 @@ export function sanitizeAndRepairDatabase(rawData: any): { sanitizedData: any; r
         created_at: safeDate(d.created_at || d.createdAt || d['التاريخ'], 'الديون'),
         notes: safeString(d.notes || d['ملاحظات'] || '', '', 'الديون', 'ملاحظات'),
         previous_balance: safeNumber(d.previous_balance !== undefined ? d.previous_balance : (d.previousBalance !== undefined ? d.previousBalance : d['الرصيد السابق']), 0, 'الديون', 'الرصيد السابق'),
-        new_balance: safeNumber(d.new_balance !== undefined ? d.new_balance : (d.newBalance !== undefined ? d.newBalance : d['الرصيد الجديد']), 0, 'الديون', 'الرصيد الجديد')
+        new_balance: safeNumber(d.new_balance !== undefined ? d.new_balance : (d.newBalance !== undefined ? d.newBalance : d['الرصيد الجديد']), 0, 'الديون', 'الرصيد الجديد'),
+        is_non_cash: isNonCash,
+        cash_box_id: parseOptionalBoxId(d),
+        user_id: parseOptionalUserId(d),
+        user_name: parseOptionalUserName(d),
       };
 
       if (finalId !== undefined) {
@@ -490,7 +524,10 @@ export function sanitizeAndRepairDatabase(rawData: any): { sanitizedData: any; r
         supplier_id: p.supplier_id !== undefined ? Number(p.supplier_id) : (p.supplierId !== undefined ? Number(p.supplierId) : (p['رقم المورد'] !== undefined ? Number(p['رقم المورد']) : 0)),
         amount: safeNumber(p.amount !== undefined ? p.amount : (p['المبلغ المدفوع'] !== undefined ? p['المبلغ المدفوع'] : p['المبلغ']), 0, 'دفعات الموردين', 'المبلغ'),
         payment_date: safeDate(p.payment_date || p.paymentDate || p['تاريخ الدفع'] || p['التاريخ'], 'دفعات الموردين'),
-        notes: safeString(p.notes || p['ملاحظات'] || '', '', 'دفعات الموردين', 'ملاحظات')
+        notes: safeString(p.notes || p['ملاحظات'] || '', '', 'دفعات الموردين', 'ملاحظات'),
+        cash_box_id: parseOptionalBoxId(p),
+        user_id: parseOptionalUserId(p),
+        user_name: parseOptionalUserName(p),
       };
 
       if (finalId !== undefined) {
@@ -563,7 +600,11 @@ export function sanitizeAndRepairDatabase(rawData: any): { sanitizedData: any; r
         difference: safeNumber(s.difference !== undefined ? s.difference : s['الفارق'], 0, 'تسويات المبيعات', 'الفارق'),
         created_at: safeDate(s.created_at || s.createdAt || s['التاريخ'], 'تسويات المبيعات'),
         notes: safeString(s.notes || s['ملاحظات'] || '', '', 'تسويات المبيعات', 'ملاحظات'),
-        cash_withdrawals: safeNumber(s.cash_withdrawals !== undefined ? s.cash_withdrawals : (s.cashWithdrawals !== undefined ? s.cashWithdrawals : s['المسحوبات']), 0, 'تسويات المبيعات', 'المسحوبات')
+        cash_withdrawals: safeNumber(s.cash_withdrawals !== undefined ? s.cash_withdrawals : (s.cashWithdrawals !== undefined ? s.cashWithdrawals : s['المسحوبات']), 0, 'تسويات المبيعات', 'المسحوبات'),
+        opening_float: safeNumber(s.opening_float !== undefined ? s.opening_float : (s.openingFloat !== undefined ? s.openingFloat : s['العهدة الافتتاحية']), 0, 'تسويات المبيعات', 'العهدة الافتتاحية'),
+        cash_box_id: parseOptionalBoxId(s),
+        user_id: parseOptionalUserId(s),
+        user_name: parseOptionalUserName(s),
       };
 
       if (finalId !== undefined) {
@@ -574,6 +615,45 @@ export function sanitizeAndRepairDatabase(rawData: any): { sanitizedData: any; r
     });
     sanitizedData.salesSettlements = cleanedSettlements;
     report.tablesSummary['تسويات المبيعات'] = cleanedSettlements.length;
+  }
+
+  if (Array.isArray(rawData.saleRefunds)) {
+    const cleanedRefunds: any[] = [];
+    rawData.saleRefunds.forEach((r: any) => {
+      if (!r || typeof r !== 'object') return;
+      let finalId = undefined;
+      const rawId = r.id !== undefined ? r.id : (r['المعرف'] !== undefined ? r['المعرف'] : r['رقم المعرف']);
+      if (rawId !== undefined && rawId !== null && rawId !== '') {
+        const parsedId = parseInt(rawId, 10);
+        finalId = !isNaN(parsedId) ? parsedId : rawId;
+      }
+
+      const refundObj: any = {
+        sale_id: safeNumber(r.sale_id !== undefined ? r.sale_id : (r.saleId !== undefined ? r.saleId : r['رقم الفاتورة']), 0, 'مرتجعات المبيعات', 'رقم الفاتورة'),
+        customer_id: r.customer_id !== undefined && r.customer_id !== null ? safeNumber(r.customer_id, 0, 'مرتجعات المبيعات', 'رقم العميل') : null,
+        customer_name: safeString(r.customer_name || r.customerName || r['اسم العميل'] || '', '', 'مرتجعات المبيعات', 'اسم العميل'),
+        total_amount: safeNumber(r.total_amount !== undefined ? r.total_amount : r['الإجمالي'], 0, 'مرتجعات المبيعات', 'الإجمالي'),
+        payment_type: r.payment_type === 'debt' ? 'debt' : 'cash',
+        refunded_cash_amount: safeNumber(r.refunded_cash_amount !== undefined ? r.refunded_cash_amount : r['الكاش المسترجع'], 0, 'مرتجعات المبيعات', 'الكاش المسترجع'),
+        checkout_cash_amount: safeNumber(r.checkout_cash_amount !== undefined ? r.checkout_cash_amount : r['كاش الفاتورة'], 0, 'مرتجعات المبيعات', 'كاش الفاتورة'),
+        sale_linked_excess_cash: safeNumber(r.sale_linked_excess_cash !== undefined ? r.sale_linked_excess_cash : r['فائض الفاتورة'], 0, 'مرتجعات المبيعات', 'فائض الفاتورة'),
+        extra_cash_reversed: safeNumber(r.extra_cash_reversed !== undefined ? r.extra_cash_reversed : r['كاش مرتجع من الدرج'], 0, 'مرتجعات المبيعات', 'كاش مرتجع من الدرج'),
+        refunded_debt_amount: safeNumber(r.refunded_debt_amount !== undefined ? r.refunded_debt_amount : r['الآجل الملغى'], 0, 'مرتجعات المبيعات', 'الآجل الملغى'),
+        sale_created_at: safeDate(r.sale_created_at || r.saleCreatedAt || r['تاريخ البيع'], 'مرتجعات المبيعات'),
+        refunded_at: safeDate(r.refunded_at || r.refundedAt || r['تاريخ الإلغاء'], 'مرتجعات المبيعات'),
+        notes: safeString(r.notes || r['ملاحظات'] || '', '', 'مرتجعات المبيعات', 'ملاحظات'),
+        cash_box_id: parseOptionalBoxId(r),
+        user_id: parseOptionalUserId(r),
+        user_name: parseOptionalUserName(r),
+      };
+
+      if (finalId !== undefined) {
+        refundObj.id = finalId;
+      }
+      cleanedRefunds.push(refundObj);
+    });
+    sanitizedData.saleRefunds = cleanedRefunds;
+    report.tablesSummary['مرتجعات المبيعات'] = cleanedRefunds.length;
   }
 
   if (Array.isArray(rawData.cashWithdrawals)) {
@@ -601,7 +681,10 @@ export function sanitizeAndRepairDatabase(rawData: any): { sanitizedData: any; r
         reason: safeString(w.reason || w['السبب'] || '', '', 'المسحوبات النقدية', 'السبب'),
         created_at: safeDate(w.created_at || w.createdAt || w['التاريخ'], 'المسحوبات النقدية'),
         is_repaid,
-        repay_date: w.repay_date || w.repayDate || w['تاريخ السداد'] || ''
+        repay_date: w.repay_date || w.repayDate || w['تاريخ السداد'] || '',
+        cash_box_id: parseOptionalBoxId(w),
+        user_id: parseOptionalUserId(w),
+        user_name: parseOptionalUserName(w),
       };
 
       if (finalId !== undefined) {
@@ -612,6 +695,94 @@ export function sanitizeAndRepairDatabase(rawData: any): { sanitizedData: any; r
     });
     sanitizedData.cashWithdrawals = cleanedWithdrawals;
     report.tablesSummary['المسحوبات النقدية'] = cleanedWithdrawals.length;
+  }
+
+  if (Array.isArray(rawData.cashBoxes)) {
+    const cleanedBoxes: any[] = [];
+    rawData.cashBoxes.forEach((b: any, idx: number) => {
+      if (!b || typeof b !== 'object') return;
+      let finalId = undefined;
+      const rawId = b.id !== undefined ? b.id : (b['المعرف'] !== undefined ? b['المعرف'] : b['رقم الصندوق']);
+      if (rawId !== undefined && rawId !== null && rawId !== '') {
+        const parsedId = parseInt(rawId, 10);
+        if (!isNaN(parsedId)) finalId = parsedId;
+      }
+      const isDefaultRaw = b.is_default !== undefined ? b.is_default : b['افتراضي'];
+      const isActiveRaw = b.is_active !== undefined ? b.is_active : b['نشط'];
+      const boxObj: any = {
+        name: safeString(b.name || b['اسم الصندوق'] || '', `صندوق #${idx + 1}`, 'الصناديق', 'الاسم'),
+        code: safeString(b.code || b['الرمز'] || '', '', 'الصناديق', 'الرمز') || undefined,
+        box_type: b.box_type === 'main' || b['النوع'] === 'رئيسي' ? 'main' : 'sub',
+        opening_balance: safeNumber(b.opening_balance !== undefined ? b.opening_balance : b['الرصيد الافتتاحي'], 0, 'الصناديق', 'الرصيد الافتتاحي'),
+        is_default: isDefaultRaw === true || isDefaultRaw === 1 || isDefaultRaw === 'نعم',
+        is_active: isActiveRaw === undefined ? true : (isActiveRaw === true || isActiveRaw === 1 || isActiveRaw === 'نعم'),
+        notes: safeString(b.notes || b['ملاحظات'] || '', '', 'الصناديق', 'ملاحظات') || undefined,
+        created_at: safeDate(b.created_at || b['التاريخ'], 'الصناديق'),
+      };
+      if (finalId !== undefined) boxObj.id = finalId;
+      cleanedBoxes.push(boxObj);
+    });
+    sanitizedData.cashBoxes = cleanedBoxes;
+    report.tablesSummary['الصناديق'] = cleanedBoxes.length;
+  }
+
+  if (Array.isArray(rawData.cashBoxTransfers)) {
+    const cleanedTransfers: any[] = [];
+    rawData.cashBoxTransfers.forEach((t: any) => {
+      if (!t || typeof t !== 'object') return;
+      let finalId = undefined;
+      const rawId = t.id !== undefined ? t.id : t['المعرف'];
+      if (rawId !== undefined && rawId !== null && rawId !== '') {
+        const parsedId = parseInt(rawId, 10);
+        if (!isNaN(parsedId)) finalId = parsedId;
+      }
+      const trObj: any = {
+        from_cash_box_id: safeNumber(t.from_cash_box_id !== undefined ? t.from_cash_box_id : t['من صندوق'], 1, 'تحويلات الصناديق', 'من صندوق'),
+        to_cash_box_id: safeNumber(t.to_cash_box_id !== undefined ? t.to_cash_box_id : t['إلى صندوق'], 1, 'تحويلات الصناديق', 'إلى صندوق'),
+        amount: safeNumber(t.amount !== undefined ? t.amount : t['المبلغ'], 0, 'تحويلات الصناديق', 'المبلغ'),
+        notes: safeString(t.notes || t['ملاحظات'] || '', '', 'تحويلات الصناديق', 'ملاحظات') || undefined,
+        created_by: safeString(t.created_by || t['بواسطة'] || '', '', 'تحويلات الصناديق', 'بواسطة') || undefined,
+        user_id: parseOptionalUserId(t),
+        created_at: safeDate(t.created_at || t['التاريخ'], 'تحويلات الصناديق'),
+      };
+      if (finalId !== undefined) trObj.id = finalId;
+      cleanedTransfers.push(trObj);
+    });
+    sanitizedData.cashBoxTransfers = cleanedTransfers;
+    report.tablesSummary['تحويلات الصناديق'] = cleanedTransfers.length;
+  }
+
+  if (Array.isArray(rawData.appUsers)) {
+    const cleanedUsers: any[] = [];
+    rawData.appUsers.forEach((u: any, idx: number) => {
+      if (!u || typeof u !== 'object') return;
+      let finalId = undefined;
+      const rawId = u.id !== undefined ? u.id : u['المعرف'];
+      if (rawId !== undefined && rawId !== null && rawId !== '') {
+        const parsedId = parseInt(rawId, 10);
+        if (!isNaN(parsedId)) finalId = parsedId;
+      }
+      const assignedRaw = u.assigned_cash_box_id !== undefined ? u.assigned_cash_box_id : u['الصندوق المخصص'];
+      const isActiveRaw = u.is_active !== undefined ? u.is_active : u['نشط'];
+      const canSwitchRaw = u.can_switch_cash_box !== undefined ? u.can_switch_cash_box : u['تبديل الصندوق'];
+      const canTransferRaw = u.can_transfer_between_boxes !== undefined ? u.can_transfer_between_boxes : u['التحويل بين الصناديق'];
+      const canSettleRaw = u.can_settle_cash_box !== undefined ? u.can_settle_cash_box : u['تسوية الصندوق'];
+      const userObj: any = {
+        name: safeString(u.name || u['الاسم'] || '', `مستخدم #${idx + 1}`, 'المستخدمون', 'الاسم'),
+        role: u.role === 'admin' || u['الدور'] === 'مدير' ? 'admin' : 'cashier',
+        pin_hash: String(u.pin_hash || u['رمز الدخول'] || ''),
+        assigned_cash_box_id: assignedRaw !== undefined && assignedRaw !== null && assignedRaw !== '' ? Number(assignedRaw) : null,
+        can_switch_cash_box: canSwitchRaw === undefined ? false : (canSwitchRaw === true || canSwitchRaw === 1 || canSwitchRaw === 'نعم'),
+        can_transfer_between_boxes: canTransferRaw === undefined ? true : (canTransferRaw === true || canTransferRaw === 1 || canTransferRaw === 'نعم'),
+        can_settle_cash_box: canSettleRaw === undefined ? true : (canSettleRaw === true || canSettleRaw === 1 || canSettleRaw === 'نعم'),
+        is_active: isActiveRaw === undefined ? true : (isActiveRaw === true || isActiveRaw === 1 || isActiveRaw === 'نعم'),
+        created_at: safeDate(u.created_at || u['التاريخ'], 'المستخدمون'),
+      };
+      if (finalId !== undefined) userObj.id = finalId;
+      cleanedUsers.push(userObj);
+    });
+    sanitizedData.appUsers = cleanedUsers;
+    report.tablesSummary['المستخدمون'] = cleanedUsers.length;
   }
 
   if (Array.isArray(rawData.settings)) {
@@ -874,6 +1045,8 @@ export function convertJsonDatabaseToExcel(jsonData: any): XLSX.WorkBook {
       'المتبقي': s.remaining_amount !== undefined ? s.remaining_amount : s.remaining,
       'طريقة الدفع': s.payment_type || s.paymentMethod,
       'حالة الدفع': s.payment_status || (Number(s.remaining_amount || 0) <= 0 ? 'خالصة' : 'متبقي'),
+      'رقم الصندوق': s.cash_box_id ?? '',
+      'المستخدم': s.user_name ?? '',
       'التاريخ': s.created_at || s.createdAt,
       'الملاحظات': s.notes || ''
     })));
@@ -886,6 +1059,8 @@ export function convertJsonDatabaseToExcel(jsonData: any): XLSX.WorkBook {
       'التصنيف': e.category,
       'المبلغ': e.amount,
       'طريقة الدفع': e.payment_method || e.paymentMethod || 'نقداً',
+      'رقم الصندوق': e.cash_box_id ?? '',
+      'المستخدم': e.user_name ?? '',
       'الملاحظات': e.notes,
       'التاريخ': e.created_at || e.createdAt || e.date
     })));
@@ -910,7 +1085,10 @@ export function convertJsonDatabaseToExcel(jsonData: any): XLSX.WorkBook {
       'النوع': d.type,
       'الرصيد السابق': d.previous_balance !== undefined ? d.previous_balance : d.previousBalance,
       'الرصيد الجديد': d.new_balance !== undefined ? d.new_balance : d.newBalance,
+      'رقم الصندوق': d.cash_box_id ?? '',
+      'المستخدم': d.user_name ?? '',
       'التاريخ': d.created_at || d.createdAt,
+      'غير نقدي': (d.is_non_cash ?? d.isNonCash) ? 'نعم' : 'لا',
       'ملاحظات': d.notes
     })));
   }
@@ -920,6 +1098,8 @@ export function convertJsonDatabaseToExcel(jsonData: any): XLSX.WorkBook {
       'المعرف': p.id,
       'رقم المورد': p.supplier_id !== undefined ? p.supplier_id : p.supplierId,
       'المبلغ المدفوع': p.amount,
+      'رقم الصندوق': p.cash_box_id ?? '',
+      'المستخدم': p.user_name ?? '',
       'تاريخ الدفع': p.payment_date || p.paymentDate,
       'ملاحظات': p.notes
     })));
@@ -932,8 +1112,32 @@ export function convertJsonDatabaseToExcel(jsonData: any): XLSX.WorkBook {
       'المبلغ المسلم': s.delivered_amount !== undefined ? s.delivered_amount : s.deliveredAmount,
       'الفارق': s.difference,
       'المسحوبات': s.cash_withdrawals !== undefined ? s.cash_withdrawals : s.cashWithdrawals,
+      'العهدة الافتتاحية': s.opening_float !== undefined ? s.opening_float : s.openingFloat,
+      'رقم الصندوق': s.cash_box_id ?? '',
+      'المستخدم': s.user_name ?? '',
       'التاريخ': s.created_at || s.createdAt,
       'ملاحظات': s.notes
+    })));
+  }
+
+  if (Array.isArray(jsonData.saleRefunds)) {
+    addSheet('مرتجعات_المبيعات', jsonData.saleRefunds.map((r: any) => ({
+      'المعرف': r.id,
+      'رقم الفاتورة': r.sale_id,
+      'رقم العميل': r.customer_id,
+      'اسم العميل': r.customer_name,
+      'الإجمالي': r.total_amount,
+      'نوع الدفع': r.payment_type,
+      'الكاش المسترجع': r.refunded_cash_amount,
+      'كاش الفاتورة': r.checkout_cash_amount,
+      'فائض الفاتورة': r.sale_linked_excess_cash,
+      'كاش مرتجع من الدرج': r.extra_cash_reversed,
+      'الآجل الملغى': r.refunded_debt_amount,
+      'رقم الصندوق': r.cash_box_id ?? '',
+      'المستخدم': r.user_name ?? '',
+      'تاريخ البيع': r.sale_created_at,
+      'تاريخ الإلغاء': r.refunded_at,
+      'ملاحظات': r.notes
     })));
   }
 
@@ -945,7 +1149,50 @@ export function convertJsonDatabaseToExcel(jsonData: any): XLSX.WorkBook {
       'السبب': w.reason,
       'تم السداد': (w.is_repaid !== undefined ? w.is_repaid : w.isRepaid) ? 'نعم' : 'لا',
       'تاريخ السداد': w.repay_date || w.repayDate,
+      'رقم الصندوق': w.cash_box_id ?? '',
+      'المستخدم': w.user_name ?? '',
       'التاريخ': w.created_at || w.createdAt
+    })));
+  }
+
+  if (Array.isArray(jsonData.cashBoxes) && jsonData.cashBoxes.length > 0) {
+    addSheet('الصناديق', jsonData.cashBoxes.map((b: any) => ({
+      'المعرف': b.id,
+      'اسم الصندوق': b.name,
+      'الرمز': b.code || '',
+      'النوع': b.box_type === 'main' ? 'رئيسي' : 'فرعي',
+      'الرصيد الافتتاحي': b.opening_balance || 0,
+      'افتراضي': b.is_default ? 'نعم' : 'لا',
+      'نشط': b.is_active ? 'نعم' : 'لا',
+      'ملاحظات': b.notes || '',
+      'التاريخ': b.created_at
+    })));
+  }
+
+  if (Array.isArray(jsonData.cashBoxTransfers) && jsonData.cashBoxTransfers.length > 0) {
+    addSheet('تحويلات_الصناديق', jsonData.cashBoxTransfers.map((t: any) => ({
+      'المعرف': t.id,
+      'من صندوق': t.from_cash_box_id,
+      'إلى صندوق': t.to_cash_box_id,
+      'المبلغ': t.amount,
+      'بواسطة': t.created_by || '',
+      'ملاحظات': t.notes || '',
+      'التاريخ': t.created_at
+    })));
+  }
+
+  if (Array.isArray(jsonData.appUsers) && jsonData.appUsers.length > 0) {
+    addSheet('المستخدمون_والصلاحيات', jsonData.appUsers.map((u: any) => ({
+      'المعرف': u.id,
+      'الاسم': u.name,
+      'الدور': u.role === 'admin' ? 'مدير' : 'كاشير',
+      'رمز الدخول': u.pin_hash || '',
+      'الصندوق المخصص': u.assigned_cash_box_id ?? '',
+      'تبديل الصندوق': u.can_switch_cash_box ? 'نعم' : 'لا',
+      'التحويل بين الصناديق': u.can_transfer_between_boxes ? 'نعم' : 'لا',
+      'تسوية الصندوق': u.can_settle_cash_box ? 'نعم' : 'لا',
+      'نشط': u.is_active ? 'نعم' : 'لا',
+      'التاريخ': u.created_at
     })));
   }
 
@@ -1136,6 +1383,12 @@ const TABLE_DEFINITIONS: { table: string; aliases: string[] }[] = [
     ]
   },
   {
+    table: 'saleRefunds',
+    aliases: [
+      'مرتجعات_المبيعات', 'المرتجعات', 'إلغاء_المبيعات', 'saleRefunds', 'sale_refunds', 'refunds'
+    ]
+  },
+  {
     table: 'cashWithdrawals',
     aliases: [
       'المسحوبات_النقدية', 'المسحوبات', 'مسحوبات_الكاش', 'سجل_المسحوبات', 'مسحوبات_نقدية',
@@ -1195,6 +1448,24 @@ const TABLE_DEFINITIONS: { table: string; aliases: string[] }[] = [
     table: 'aiTrainingData',
     aliases: [
       'بيانات_تدريب_المساعد', 'بيانات_تدريب_الذكاء_الاصطناعي', 'تدريب_المساعد', 'aiTrainingData', 'ai_training_data'
+    ]
+  },
+  {
+    table: 'cashBoxes',
+    aliases: [
+      'الصناديق', 'الصناديق_الفرعية', 'الخزائن', 'cashBoxes', 'cash_boxes', 'cashboxes'
+    ]
+  },
+  {
+    table: 'cashBoxTransfers',
+    aliases: [
+      'تحويلات_الصناديق', 'تحويلات_نقدية', 'cashBoxTransfers', 'cash_box_transfers', 'cashboxtransfers'
+    ]
+  },
+  {
+    table: 'appUsers',
+    aliases: [
+      'المستخدمون_والصلاحيات', 'المستخدمون', 'المستخدمين', 'الكاشير', 'appUsers', 'app_users', 'appusers'
     ]
   }
 ];
@@ -1265,6 +1536,9 @@ export function identifyTableFromSheetName(sheetName: string): string | null {
   }
   if (norm.includes('منتج') || norm.includes('اصناف') || norm.includes('بضائع') || norm.includes('product') || norm.includes('مخزون')) {
     return 'products';
+  }
+  if (norm.includes('مرتجع') || norm.includes('refund')) {
+    return 'saleRefunds';
   }
   if (norm.includes('مبيع') || norm.includes('فاتور') || norm.includes('sale') || norm.includes('invoice')) {
     return 'sales';
@@ -1442,7 +1716,11 @@ export async function importAndRepairDatabaseOffline(
       db.notes,
       db.supplierPayments,
       db.salesSettlements,
+      db.saleRefunds,
       db.cashWithdrawals,
+      db.cashBoxes,
+      db.cashBoxTransfers,
+      db.appUsers,
       db.aiConversations,
       db.aiMessages,
       db.knowledgeDocuments,
@@ -1471,7 +1749,11 @@ export async function importAndRepairDatabaseOffline(
         if (sanitizedData.notes) await db.notes.clear();
         if (sanitizedData.supplierPayments) await db.supplierPayments.clear();
         if (sanitizedData.salesSettlements) await db.salesSettlements.clear();
+        if (sanitizedData.saleRefunds) await db.saleRefunds.clear();
         if (sanitizedData.cashWithdrawals) await db.cashWithdrawals.clear();
+        if (sanitizedData.cashBoxes) await db.cashBoxes.clear();
+        if (sanitizedData.cashBoxTransfers) await db.cashBoxTransfers.clear();
+        if (sanitizedData.appUsers) await db.appUsers.clear();
         if (sanitizedData.aiConversations) await db.aiConversations.clear();
         if (sanitizedData.aiMessages) await db.aiMessages.clear();
         if (sanitizedData.knowledgeDocuments) await db.knowledgeDocuments.clear();
@@ -1504,7 +1786,11 @@ export async function importAndRepairDatabaseOffline(
       await safeImportTableRecords(db.notes, sanitizedData.notes, 'notes', true);
       await safeImportTableRecords(db.supplierPayments, sanitizedData.supplierPayments, 'supplierPayments', true);
       await safeImportTableRecords(db.salesSettlements, sanitizedData.salesSettlements, 'salesSettlements', true);
+      await safeImportTableRecords(db.saleRefunds, sanitizedData.saleRefunds, 'saleRefunds', true);
       await safeImportTableRecords(db.cashWithdrawals, sanitizedData.cashWithdrawals, 'cashWithdrawals', true);
+      await safeImportTableRecords(db.cashBoxes, sanitizedData.cashBoxes, 'cashBoxes', true);
+      await safeImportTableRecords(db.cashBoxTransfers, sanitizedData.cashBoxTransfers, 'cashBoxTransfers', true);
+      await safeImportTableRecords(db.appUsers, sanitizedData.appUsers, 'appUsers', true);
       await safeImportTableRecords(db.aiConversations, sanitizedData.aiConversations, 'aiConversations', false);
       await safeImportTableRecords(db.aiMessages, sanitizedData.aiMessages, 'aiMessages', false);
       await safeImportTableRecords(db.knowledgeDocuments, sanitizedData.knowledgeDocuments, 'knowledgeDocuments', true);
@@ -1513,6 +1799,7 @@ export async function importAndRepairDatabaseOffline(
       await safeImportTableRecords(db.aiTrainingData, sanitizedData.aiTrainingData, 'aiTrainingData', true);
     });
 
+    await ensureDefaultMainCashBox();
     return { report, success: true };
   } catch (err) {
     console.error('Offline Database Import Failed:', err);

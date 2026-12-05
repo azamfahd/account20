@@ -8,11 +8,18 @@ import {
 } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
+import { calculateSupplierAndCashBasisMetrics } from '../../utils/accounting';
+import type { Customer, Product, Sale, SaleItem, SupplierPayment } from '../../types';
 
 interface SuppliersViewProps {
   setActiveTab: (tab: string) => void;
   setShowAddSupplier: (show: boolean) => void;
   suppliers: any[];
+  products?: Product[];
+  sales?: Sale[];
+  saleItems?: SaleItem[];
+  supplierPayments?: SupplierPayment[];
+  customers?: Customer[];
   fetchSupplierHistory: (supplier: any) => void;
   formatPrice: (price: number) => string;
 }
@@ -21,16 +28,34 @@ const SuppliersViewComponent: React.FC<SuppliersViewProps> = ({
   setActiveTab,
   setShowAddSupplier,
   suppliers,
+  products = [],
+  sales = [],
+  saleItems = [],
+  supplierPayments = [],
+  customers = [],
   fetchSupplierHistory,
   formatPrice,
 }) => {
   const [supplierSearchTerm, setSupplierSearchTerm] = useState('');
+
+  const supplierMetrics = useMemo(() => {
+    return calculateSupplierAndCashBasisMetrics(
+      suppliers,
+      products,
+      sales,
+      saleItems,
+      supplierPayments,
+      customers
+    );
+  }, [suppliers, products, sales, saleItems, supplierPayments, customers]);
 
   const filteredSuppliers = useMemo(() => {
     const term = supplierSearchTerm.trim().toLowerCase();
     if (!term) return suppliers;
     return suppliers.filter(s => s.name && s.name.toLowerCase().includes(term));
   }, [suppliers, supplierSearchTerm]);
+
+  const g = supplierMetrics.global;
 
   return (
     <motion.div 
@@ -51,9 +76,42 @@ const SuppliersViewComponent: React.FC<SuppliersViewProps> = ({
         </Button>
       </div>
 
+      {/* Global Suppliers Accounting Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+        <div className="bg-white border border-amber-200/80 rounded-2xl p-3 text-right shadow-2xs">
+          <p className="text-[10px] font-black text-amber-700">المستحق حالياً (من المباع)</p>
+          <p className="text-base font-black font-mono text-amber-950 mt-0.5">{formatPrice(g.currentBalance)}</p>
+          {g.pendingDebtDues > 0 ? (
+            <p className="text-[9.5px] font-bold text-rose-700 mt-0.5">+ معلق بالآجل: {formatPrice(g.pendingDebtDues)}</p>
+          ) : (
+            <p className="text-[9.5px] font-medium text-slate-400 mt-0.5">مستحق المبيعات المحصلة</p>
+          )}
+        </div>
+
+        <div className="bg-white border border-emerald-200/80 rounded-2xl p-3 text-right shadow-2xs">
+          <p className="text-[10px] font-black text-emerald-700">إجمالي المسلم للموردين</p>
+          <p className="text-base font-black font-mono text-emerald-800 mt-0.5">{formatPrice(g.totalPaid)}</p>
+          <p className="text-[9.5px] font-medium text-slate-400 mt-0.5">{g.paymentsCount} دفعة مسددة</p>
+        </div>
+
+        <div className="bg-white border border-indigo-200/80 rounded-2xl p-3 text-right shadow-2xs">
+          <p className="text-[10px] font-black text-indigo-700">المتبقي في المخزون (بالتكلفة)</p>
+          <p className="text-base font-black font-mono text-indigo-900 mt-0.5">{formatPrice(g.inventoryCostValue)}</p>
+          <p className="text-[9.5px] font-medium text-slate-400 mt-0.5">{g.productsCount} صنف مرتبط</p>
+        </div>
+
+        <div className="bg-gradient-to-br from-purple-50 to-purple-100/60 border border-purple-200 rounded-2xl p-3 text-right shadow-2xs">
+          <p className="text-[10px] font-black text-purple-900">صافي الإجمالي (شامل المخزون)</p>
+          <p className="text-base font-black font-mono text-purple-950 mt-0.5">{formatPrice(g.netTotalWithInventory)}</p>
+          <p className="text-[9px] font-bold text-purple-700 mt-0.5 truncate">
+            {formatPrice(g.totalGrossWithInventory)} − {formatPrice(g.totalPaid)} مسلّم
+          </p>
+        </div>
+      </div>
+
       <div className="bg-amber-100/30 border border-amber-100 p-3 rounded-2xl mb-4">
         <p className="text-[10px] text-amber-700 font-bold leading-relaxed">
-          💡 هنا يمكنك تصفية حسابات الموردين بالتكلفة. عند البيع النقدي لمنتج مرتبط بمورد يتم إضافة "سعر التكلفة" تلقائياً لرصيد المورد المستحق، أما البيع الآجل فيبقى معلقاً ويُضاف تلقائياً لحساب المورد عند سداد العميل.
+          💡 يحتسب النظام مسارين بدقة: (1) <strong>المستحق حالياً للتسليم</strong> من البضاعة المباعة والمحصلة نقداً مستقطعاً منه المسلم، و(2) <strong>صافي الإجمالي الشامل للمخزون</strong> = (المباع + المتبقي في المخزون بالتكلفة) مستقطعاً منه إجمالي المسلم للمورد.
         </p>
       </div>
 
@@ -69,31 +127,64 @@ const SuppliersViewComponent: React.FC<SuppliersViewProps> = ({
       </div>
 
       <div className="grid grid-cols-1 gap-3">
-        {filteredSuppliers.map((s, idx) => (
-          <Card 
-            key={`supplier-card-list-${s.id ?? 'no-id'}-${idx}`} 
-            className="hover:border-amber-200 transition-all cursor-pointer p-0 overflow-hidden bg-white border border-slate-100/60 shadow-xs" 
-            onClick={() => fetchSupplierHistory(s)}
-          >
-            <div className="p-4 flex justify-between items-center">
-              <div className="flex items-center gap-4">
-                <div className="w-12 h-12 bg-amber-50 text-amber-600 rounded-[1.25rem] flex items-center justify-center font-black text-xl shadow-xs border border-amber-100/50">
-                  {s.name.charAt(0)}
+        {filteredSuppliers.map((s, idx) => {
+          const m = s.id !== undefined ? supplierMetrics.bySupplierId.get(s.id) : undefined;
+          const currentBalance = m ? m.currentBalance : Number(s.balance || 0);
+          const pendingDebt = m ? m.pendingDebtDues : 0;
+          const inventoryCost = m ? m.inventoryCostValue : 0;
+          const totalPaid = m ? m.totalPaid : 0;
+          const netWithInventory = m ? m.netTotalWithInventory : currentBalance;
+
+          return (
+            <Card 
+              key={`supplier-card-list-${s.id ?? 'no-id'}-${idx}`} 
+              className="hover:border-amber-200 transition-all cursor-pointer p-0 overflow-hidden bg-white border border-slate-100/60 shadow-xs" 
+              onClick={() => fetchSupplierHistory(s)}
+            >
+              <div className="p-4 space-y-2.5">
+                <div className="flex justify-between items-center gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-11 h-11 bg-amber-50 text-amber-600 rounded-[1.15rem] flex items-center justify-center font-black text-lg shadow-xs border border-amber-100/50 shrink-0">
+                      {s.name.charAt(0)}
+                    </div>
+                    <div className="text-right min-w-0">
+                      <p className="font-extrabold text-slate-800 truncate">{s.name}</p>
+                      <p className="text-[11px] text-slate-400 font-bold">{s.phone || 'لم يسجل رقم هاتف'}</p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <div className="text-left bg-purple-50/80 px-3 py-1.5 rounded-2xl border border-purple-100">
+                      <p className="text-[8px] text-purple-700 font-extrabold mb-0.5">الإجمالي مع المخزون (بعد المسلم)</p>
+                      <p className={`font-mono font-black text-sm ${netWithInventory > 0 ? 'text-purple-950' : 'text-emerald-700'}`}>
+                        {formatPrice(netWithInventory)}
+                      </p>
+                    </div>
+                    <div className="text-left bg-slate-50/70 px-3 py-1.5 rounded-2xl border border-slate-100/80">
+                      <p className="text-[8px] text-slate-500 font-extrabold mb-0.5">المستحق من المباع</p>
+                      <p className={`font-mono font-black text-sm ${currentBalance > 0 ? 'text-amber-800' : 'text-emerald-700'}`}>
+                        {formatPrice(currentBalance)}
+                      </p>
+                    </div>
+                  </div>
                 </div>
-                <div className="text-right">
-                  <p className="font-extrabold text-slate-800">{s.name}</p>
-                  <p className="text-[11px] text-slate-400 font-bold">{s.phone || 'لم يسجل رقم هاتف'}</p>
+
+                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 text-[10px] font-bold text-slate-500">
+                  <span className="bg-indigo-50 text-indigo-800 px-2 py-0.5 rounded-lg font-mono">
+                    📦 المخزون: {formatPrice(inventoryCost)}
+                  </span>
+                  <span className="bg-emerald-50 text-emerald-800 px-2 py-0.5 rounded-lg font-mono">
+                    💸 المسلم: {formatPrice(totalPaid)}
+                  </span>
+                  {pendingDebt > 0 && (
+                    <span className="bg-rose-50 text-rose-700 px-2 py-0.5 rounded-lg font-mono">
+                      ⏳ آجل معلق: {formatPrice(pendingDebt)}
+                    </span>
+                  )}
                 </div>
               </div>
-              <div className="text-left bg-slate-50/70 backdrop-blur-sm px-4 py-2 rounded-2xl border border-slate-100/60 transition-colors hover:bg-slate-100/70">
-                <p className="text-[8px] text-slate-400 font-extrabold uppercase tracking-widest mb-0.5">المستحق للمورد (بالتكلفة)</p>
-                <p className={`font-mono font-black text-sm ${s.balance > 0 ? 'text-amber-800' : 'text-emerald-700'}`}>
-                  {formatPrice(s.balance)}
-                </p>
-              </div>
-            </div>
-          </Card>
-        ))}
+            </Card>
+          );
+        })}
         
         {filteredSuppliers.length === 0 && (
           <div className="text-center py-20">
@@ -111,3 +202,4 @@ const SuppliersViewComponent: React.FC<SuppliersViewProps> = ({
 
 export const SuppliersView = memo(SuppliersViewComponent);
 export default SuppliersView;
+

@@ -1,6 +1,11 @@
 import { db } from '../../../db';
 import { Evidence, NLUResult } from '../types';
 import { detectAnomalies, forecastSales, getMarketBasketRules } from '../ml';
+import {
+  getDebtPaymentCashAmount,
+  getSaleCheckoutCashPaid,
+  getSaleCheckoutCreditRemaining,
+} from '../../../utils/cashBox';
 
 export function filterSalesByDateRange(records: any[], dateRange?: string, dateField = 'created_at') {
   if (!dateRange || dateRange === 'ALL' || !Array.isArray(records)) return records || [];
@@ -2141,23 +2146,23 @@ export async function getCustomerCollectionRateTool(dateRange?: string): Promise
  */
 export async function getCashFlowStatementTool(dateRange?: string): Promise<Evidence> {
   const allSales = await db.sales.toArray();
-  const debts = await db.debts ? await db.debts.toArray() : [];
-  const withdrawals = await db.cashWithdrawals ? await db.cashWithdrawals.toArray() : [];
-  const supplierPayments = await db.supplierPayments ? await db.supplierPayments.toArray() : [];
+  const debts = db.debts ? await db.debts.toArray() : [];
+  const withdrawals = db.cashWithdrawals ? await db.cashWithdrawals.toArray() : [];
+  const supplierPayments = db.supplierPayments ? await db.supplierPayments.toArray() : [];
+  const saleRefunds = db.saleRefunds ? await db.saleRefunds.toArray() : [];
 
   const filteredSales = filterSalesByDateRange(allSales, dateRange || 'THIS_MONTH');
   const filteredDebts = filterSalesByDateRange(debts, dateRange || 'THIS_MONTH', 'created_at');
-  const filteredWithdrawals = filterSalesByDateRange(withdrawals, dateRange || 'THIS_MONTH', 'date');
+  const filteredWithdrawals = filterSalesByDateRange(withdrawals, dateRange || 'THIS_MONTH', 'created_at');
   const filteredSupplierPayments = filterSalesByDateRange(supplierPayments, dateRange || 'THIS_MONTH', 'payment_date');
+  const filteredRefunds = filterSalesByDateRange(saleRefunds, dateRange || 'THIS_MONTH', 'refunded_at');
 
   // Inflows
   const cashSalesInflow = filteredSales
-    .filter(s => s.payment_type === 'cash')
-    .reduce((acc, s) => acc + (s.total_amount || 0), 0);
+    .reduce((acc, s) => acc + getSaleCheckoutCashPaid(s), 0);
 
   const debtRepaymentInflow = filteredDebts
-    .filter(d => d.type === 'payment')
-    .reduce((acc, d) => acc + (d.amount || 0), 0);
+    .reduce((acc, d) => acc + getDebtPaymentCashAmount(d), 0);
 
   const totalInflows = cashSalesInflow + debtRepaymentInflow;
 
@@ -2166,9 +2171,13 @@ export async function getCashFlowStatementTool(dateRange?: string): Promise<Evid
     .reduce((acc, p) => acc + (p.amount || 0), 0);
 
   const operationalWithdrawalOutflow = filteredWithdrawals
+    .filter(w => !w.is_repaid)
     .reduce((acc, w) => acc + (w.amount || 0), 0);
 
-  const totalOutflows = supplierCashOutflow + operationalWithdrawalOutflow;
+  const extraCashReversedOutflow = filteredRefunds
+    .reduce((acc, r) => acc + Math.max(0, Number(r.extra_cash_reversed || 0)), 0);
+
+  const totalOutflows = supplierCashOutflow + operationalWithdrawalOutflow + extraCashReversedOutflow;
 
   const netCashFlow = totalInflows - totalOutflows;
 
@@ -3099,8 +3108,8 @@ export async function getLiveSystemSnapshot(): Promise<any> {
     const todayStr = new Date().toISOString().split('T')[0];
     const todaySales = sales.filter(s => s.created_at && s.created_at.startsWith(todayStr));
     const todaySalesTotal = todaySales.reduce((acc, s) => acc + (s.total_amount || 0), 0);
-    const todayCashSales = todaySales.filter(s => s.payment_type === 'cash').reduce((acc, s) => acc + (s.total_amount || 0), 0);
-    const todayDebtSales = todaySales.filter(s => s.payment_type === 'debt').reduce((acc, s) => acc + (s.total_amount || 0), 0);
+    const todayCashSales = todaySales.reduce((acc, s) => acc + getSaleCheckoutCashPaid(s), 0);
+    const todayDebtSales = todaySales.reduce((acc, s) => acc + getSaleCheckoutCreditRemaining(s), 0);
 
     const allTimeSalesTotal = sales.reduce((acc, s) => acc + (s.total_amount || 0), 0);
 

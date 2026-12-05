@@ -6,28 +6,43 @@ import './index.css';
 import { initializeSQLiteSync } from './services/sqliteSync';
 import { registerSW } from 'virtual:pwa-register';
 
-// Register Service Worker for offline caching
+// Register Service Worker for offline caching in production only;
+// in dev mode, clean up any stale dev-sw.js so Vite never serves mismatched React chunks.
 if (typeof window !== 'undefined') {
-  const updateSW = registerSW({
-    immediate: true,
-    onNeedRefresh() {
-      // Auto apply new service worker updates in the background or prompt non-blockingly
-      updateSW(true).catch(() => {});
-    },
-    onOfflineReady() {
-      console.log('✅ النظام المحاسبي جاهز للعمل أوفلاين بدون إنترنت (Offline Ready)');
-    },
-  });
-
-  // Listen for controllerchange to reload seamlessly when SW is activated
-  if ('serviceWorker' in navigator) {
-    let refreshing = false;
-    navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (!refreshing) {
-        refreshing = true;
-        // Don't auto-reload if already standalone unless needed
-      }
+  if (import.meta.env.PROD) {
+    const updateSW = registerSW({
+      immediate: true,
+      onNeedRefresh() {
+        // Auto apply new service worker updates in the background or prompt non-blockingly
+        updateSW(true).catch(() => {});
+      },
+      onOfflineReady() {
+        console.log('✅ النظام المحاسبي جاهز للعمل أوفلاين بدون إنترنت (Offline Ready)');
+      },
     });
+
+    if ('serviceWorker' in navigator) {
+      let refreshing = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (!refreshing) {
+          refreshing = true;
+        }
+      });
+    }
+  } else if ('serviceWorker' in navigator) {
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    navigator.serviceWorker.getRegistrations().then(async (regs) => {
+      if (regs.length === 0) return;
+      await Promise.all(regs.map((reg) => reg.unregister().catch(() => false)));
+      if ('caches' in window) {
+        const cacheKeys = await caches.keys().catch(() => [] as string[]);
+        await Promise.all(cacheKeys.map((k) => caches.delete(k).catch(() => false)));
+      }
+      if (hadController && !sessionStorage.getItem('dev_sw_cleaned')) {
+        sessionStorage.setItem('dev_sw_cleaned', '1');
+        window.location.reload();
+      }
+    }).catch(() => {});
   }
 }
 
@@ -44,6 +59,7 @@ if (typeof window !== 'undefined') {
     if (
       msg.includes('WebSocket') || 
       msg.includes('HMR') ||
+      msg.includes('send was called before connect') ||
       msg.includes('closed without opened') ||
       msg.includes('auth/network-request-failed') ||
       code === 'auth/network-request-failed' ||

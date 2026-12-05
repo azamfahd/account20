@@ -6,8 +6,34 @@ import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig(({mode}) => {
   const env = loadEnv(mode, '.', '');
+  const disableHmr = process.env.DISABLE_HMR === 'true';
   return {
     plugins: [
+      {
+        name: 'safe-vite-client-ws',
+        enforce: 'post' as const,
+        transform(code: string, id: string) {
+          if (id.includes('vite/dist/client/client.mjs')) {
+            let patched = code.replace(
+              'throw new Error("send was called before connect");',
+              'return;'
+            );
+            if (disableHmr) {
+              patched = patched.replace(
+                'transport.connect(createHMRHandler(handleMessage));',
+                '/* HMR WebSocket disabled via DISABLE_HMR */'
+              );
+            } else {
+              patched = patched.replace(
+                'transport.connect(createHMRHandler(handleMessage));',
+                'Promise.resolve(transport.connect(createHMRHandler(handleMessage))).catch(() => {});'
+              );
+            }
+            return patched;
+          }
+          return undefined;
+        },
+      },
       react(), 
       tailwindcss(),
       VitePWA({
@@ -277,9 +303,7 @@ export default defineConfig(({mode}) => {
           ],
         },
         devOptions: {
-          enabled: true,
-          type: 'module',
-          navigateFallback: 'index.html'
+          enabled: false,
         }
       })
     ],
@@ -328,8 +352,8 @@ export default defineConfig(({mode}) => {
       ],
     },
     server: {
-      hmr: false,
-      ws: false,
+      hmr: !disableHmr,
+      ...(disableHmr ? { ws: false as const } : {}),
     },
     preview: {
       host: '0.0.0.0',

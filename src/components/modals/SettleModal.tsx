@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion } from 'motion/react';
-import { Database, X, AlertCircle, CheckCircle2, Sparkles, RotateCcw, ShieldAlert, FileText, Check } from 'lucide-react';
+import { Database, X, AlertCircle, CheckCircle2, Sparkles, RotateCcw, ShieldAlert, FileText } from 'lucide-react';
 import { Button } from '../ui/Button';
 
 export interface SettleModalProps {
@@ -9,13 +9,19 @@ export interface SettleModalProps {
   currentCycleCashSales: number;
   currentCycleDebtPaymentsTotal: number;
   currentCycleDebtTotal: number;
+  currentCycleGrossDebtAdded?: number;
+  totalAllCustomersDebt?: number;
+  currentCycleCancelledCashTotal?: number;
   carriedForwardDeficit: number;
+  priorCyclesUnsettledBalance?: number;
+  grossCashBoxBeforeCycleSuppliers?: number;
   currentCycleUnpaidWithdrawalsTotal: number;
   currentCycleSupplierPaymentsTotal: number;
   activeOutstandingCash: number;
   handleSaveSettlement: (data: any, resetForm: () => void) => void;
   formatPrice: (amount: number) => string;
   currency: string;
+  cashBoxName?: string;
 }
 
 export const SettleModal: React.FC<SettleModalProps> = ({
@@ -24,32 +30,60 @@ export const SettleModal: React.FC<SettleModalProps> = ({
   currentCycleCashSales,
   currentCycleDebtPaymentsTotal,
   currentCycleDebtTotal,
+  currentCycleGrossDebtAdded = 0,
+  totalAllCustomersDebt = 0,
+  currentCycleCancelledCashTotal = 0,
   carriedForwardDeficit,
+  priorCyclesUnsettledBalance,
+  grossCashBoxBeforeCycleSuppliers,
   currentCycleUnpaidWithdrawalsTotal,
   currentCycleSupplierPaymentsTotal,
   activeOutstandingCash,
   handleSaveSettlement,
   formatPrice,
   currency,
+  cashBoxName,
 }) => {
   const [openingFloat, setOpeningFloat] = useState<string>('0');
-  const [deliveredSettleAmount, setDeliveredSettleAmount] = useState(String(activeOutstandingCash || ''));
+  const [deliveredSettleAmount, setDeliveredSettleAmount] = useState<string>('');
+  const [hasEditedDelivered, setHasEditedDelivered] = useState<boolean>(false);
   const [settleNotes, setSettleNotes] = useState('');
-  const [showAuditNotes, setShowAuditNotes] = useState(true);
 
-  const floatVal = Number(openingFloat) || 0;
+  const floatVal = Math.max(0, Number(openingFloat) || 0);
+  const computedGrossBeforeSuppliers =
+    grossCashBoxBeforeCycleSuppliers ?? (activeOutstandingCash + currentCycleSupplierPaymentsTotal);
+  const computedPriorBalance = priorCyclesUnsettledBalance ?? carriedForwardDeficit;
   const adjustedTargetCash = activeOutstandingCash + floatVal;
+  const expectedPhysicalNow = Math.max(0, adjustedTargetCash - currentCycleUnpaidWithdrawalsTotal);
+
+  useEffect(() => {
+    if (showSettleModal) {
+      setOpeningFloat('0');
+      setSettleNotes('');
+      setHasEditedDelivered(false);
+      setDeliveredSettleAmount(String(Math.max(0, activeOutstandingCash - currentCycleUnpaidWithdrawalsTotal)));
+    }
+  }, [showSettleModal]);
+
+  useEffect(() => {
+    if (showSettleModal && !hasEditedDelivered) {
+      setDeliveredSettleAmount(String(expectedPhysicalNow));
+    }
+  }, [showSettleModal, hasEditedDelivered, expectedPhysicalNow]);
 
   const handleSave = () => {
+    const floatNote = floatVal > 0 ? `[العهدة الافتتاحية: ${floatVal} ${currency}] ` : '';
     handleSaveSettlement(
-      { 
-        deliveredSettleAmount, 
-        settleNotes: `[العهدة الافتتاحية: ${floatVal} ${currency}] ${settleNotes}`.trim() 
+      {
+        deliveredSettleAmount,
+        openingFloat: floatVal,
+        settleNotes: `${floatNote}${settleNotes}`.trim(),
       },
       () => {
         setDeliveredSettleAmount('');
         setOpeningFloat('0');
         setSettleNotes('');
+        setHasEditedDelivered(false);
       }
     );
   };
@@ -70,7 +104,7 @@ export const SettleModal: React.FC<SettleModalProps> = ({
           
           {/* Close Button */}
           <button 
-            onClick={() => { setShowSettleModal(false); setDeliveredSettleAmount(''); setSettleNotes(''); }}
+            onClick={() => { setShowSettleModal(false); setDeliveredSettleAmount(''); setSettleNotes(''); setHasEditedDelivered(false); }}
             className="absolute top-4 left-4 z-20 p-2 bg-white/10 hover:bg-white/20 rounded-xl transition-all border border-white/10 text-white"
           >
             <X className="w-5 h-5" />
@@ -81,8 +115,13 @@ export const SettleModal: React.FC<SettleModalProps> = ({
               <Database className="w-8 h-8 text-white" />
             </div>
             <div>
-              <h3 className="text-xl font-black">بطاقة تسوية وتصفية مبيعات الصندوق</h3>
-              <p className="text-violet-100 text-[11px] mt-1 opacity-90">مطابقة المبيعات النقدية، العهدة الافتتاحية، والمصروفات</p>
+              <h3 className="text-xl font-black">بطاقة مطابقة وجرد الصندوق (حركة الخزينة)</h3>
+              {cashBoxName && (
+                <span className="inline-block mt-1 px-3 py-0.5 rounded-full bg-white/20 border border-white/25 text-xs font-black text-yellow-200">
+                  🏦 الصندوق المحدد للتصفية: {cashBoxName}
+                </span>
+              )}
+              <p className="text-violet-100 text-[11px] mt-1 opacity-90">مطابقة المقبوضات النقدية، الرصيد المرحّل، دفعات الموردين، والعهدة الافتتاحية</p>
             </div>
           </div>
         </div>
@@ -99,14 +138,23 @@ export const SettleModal: React.FC<SettleModalProps> = ({
               <div className="bg-white p-3 rounded-xl border border-slate-200/60 shadow-sm">
                 <span className="text-[9px] text-slate-500 font-black block mb-1">مبيعات نقدية مباشرة</span>
                 <span className="font-black text-slate-800 font-mono text-xs">{formatPrice(currentCycleCashSales)}</span>
+                {currentCycleCancelledCashTotal > 0 && (
+                  <span className="text-[8.5px] text-rose-600 font-bold block mt-0.5">
+                    مرتجع/ملغى: -{formatPrice(currentCycleCancelledCashTotal)}
+                  </span>
+                )}
               </div>
               <div className="bg-white p-3 rounded-xl border border-slate-200/60 shadow-sm">
-                <span className="text-[9px] text-emerald-600 font-black block mb-1">تحصيل ديون سابقة</span>
+                <span className="text-[9px] text-emerald-600 font-black block mb-1">تحصيل وسداد ديون</span>
                 <span className="font-black text-emerald-700 font-mono text-xs">+{formatPrice(currentCycleDebtPaymentsTotal)}</span>
               </div>
-              <div className={`p-3 rounded-xl border shadow-sm ${carriedForwardDeficit > 0 ? 'bg-rose-50 border-rose-100' : 'bg-white border-slate-200/60'}`}>
-                <span className={`text-[9px] font-black block mb-1 ${carriedForwardDeficit > 0 ? 'text-rose-600' : 'text-slate-400'}`}>عجز مرحل سابق</span>
-                <span className={`font-black font-mono text-xs ${carriedForwardDeficit > 0 ? 'text-rose-700' : 'text-slate-500'}`}>{formatPrice(carriedForwardDeficit)}</span>
+              <div className={`p-3 rounded-xl border shadow-sm ${computedPriorBalance > 0 ? 'bg-rose-50 border-rose-100' : computedPriorBalance < 0 ? 'bg-emerald-50 border-emerald-100' : 'bg-white border-slate-200/60'}`}>
+                <span className={`text-[9px] font-black block mb-1 ${computedPriorBalance > 0 ? 'text-rose-600' : computedPriorBalance < 0 ? 'text-emerald-600' : 'text-slate-400'}`}>
+                  {computedPriorBalance < 0 ? 'فائض مرحل سابق' : 'مخزن / مرحل سابق'}
+                </span>
+                <span className={`font-black font-mono text-xs ${computedPriorBalance > 0 ? 'text-rose-700' : computedPriorBalance < 0 ? 'text-emerald-700' : 'text-slate-500'}`}>
+                  {formatPrice(Math.abs(computedPriorBalance))}
+                </span>
               </div>
               <div className="bg-violet-50/80 p-3 rounded-xl border border-violet-200/60 shadow-sm">
                 <span className="text-[9px] text-violet-600 font-black block mb-1">مدفوعات للموردين</span>
@@ -118,7 +166,7 @@ export const SettleModal: React.FC<SettleModalProps> = ({
             <div className="bg-white p-3 rounded-2xl border border-slate-200/60 flex items-center justify-between gap-4">
               <div className="flex flex-col text-right">
                 <span className="text-xs font-black text-slate-800">الرصيد الافتتاحي للوردية (عهدة الفكة بالدرج):</span>
-                <span className="text-[10px] text-slate-500">المبلغ الموجود أساساً في الدرج لبدء الصرف والرد</span>
+                <span className="text-[10px] text-slate-500">تُحسب في الجرد دون احتسابها فائضاً على الدورة القادمة</span>
               </div>
               <div className="relative w-36">
                 <input 
@@ -132,26 +180,36 @@ export const SettleModal: React.FC<SettleModalProps> = ({
             </div>
 
             {/* Separated Credit Sales Box */}
-            <div className="bg-amber-50/70 p-3.5 rounded-2xl border border-amber-200/60 flex items-center justify-between text-xs">
-              <div className="flex items-center gap-2 text-amber-900 font-bold">
-                <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0" />
-                <span>كم باعت المنشأة بالآجل في هذه الدورة:</span>
+            <div className="bg-amber-50/70 p-3.5 rounded-2xl border border-amber-200/60 space-y-1.5 text-xs">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 text-amber-900 font-bold">
+                  <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span>📌 صافي الآجل بالدورة (خارج جرد الصندوق النقدي):</span>
+                </div>
+                <span className="font-mono text-amber-800 font-black">{formatPrice(currentCycleDebtTotal)}</span>
               </div>
-              <span className="font-mono text-amber-800 font-black">{formatPrice(currentCycleDebtTotal)}</span>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-amber-800/80 font-bold pt-1 border-t border-amber-200/50">
+                <span>آجل جديد: {formatPrice(currentCycleGrossDebtAdded)} − تحصيل (دخل للكاش): {formatPrice(currentCycleDebtPaymentsTotal)}</span>
+                <span className="font-mono">إجمالي ذمم العملاء: {formatPrice(totalAllCustomersDebt)}</span>
+              </div>
             </div>
 
             {currentCycleUnpaidWithdrawalsTotal > 0 && (
               <div className="bg-rose-50 border border-rose-200/60 p-3 rounded-2xl flex justify-between items-center text-xs text-rose-900 font-bold">
-                <span>💸 مسحوبات نقدية شخصية / سلفيات معلقة:</span>
+                <span>💸 مسحوبات وسلف معلقة السداد (سندات بالدرج):</span>
                 <span className="font-mono text-rose-700 font-black">-{formatPrice(currentCycleUnpaidWithdrawalsTotal)}</span>
               </div>
             )}
 
             <div className="bg-gradient-to-r from-violet-600 to-indigo-700 p-4 rounded-2xl shadow-lg shadow-indigo-100 space-y-2 text-white">
+              <div className="flex justify-between items-center text-[11px] bg-white/10 px-3 py-1.5 rounded-xl border border-white/10">
+                <span className="font-bold text-emerald-100">🏦 إجمالي النقد المتاح بالصندوق (قبل خصم الموردين):</span>
+                <span className="font-black font-mono text-white">{formatPrice(computedGrossBeforeSuppliers)}</span>
+              </div>
               <div className="flex justify-between items-center text-xs">
                 <div className="flex flex-col text-right">
-                  <span className="text-[11px] font-black">🎯 المستهدف الكلي للتسوية النقدية بالصندوق</span>
-                  <span className="text-[9px] opacity-80">(المبيعات النقدية + التحصيلات + الفكة الافتتاحية - المدفوعات)</span>
+                  <span className="text-[11px] font-black">🎯 صافي الرصيد المطلوب للتسوية</span>
+                  <span className="text-[9px] opacity-80">(النقد المتاح {formatPrice(computedGrossBeforeSuppliers)} − موردين {formatPrice(currentCycleSupplierPaymentsTotal)} + الفكة {formatPrice(floatVal)})</span>
                 </div>
                 <span className="text-base font-black font-mono">{formatPrice(adjustedTargetCash)}</span>
               </div>
@@ -171,7 +229,10 @@ export const SettleModal: React.FC<SettleModalProps> = ({
                   placeholder="0.00" 
                   className="w-full p-4 bg-slate-50 border-2 border-slate-200 rounded-2xl font-black text-xl font-mono focus:outline-none focus:ring-4 focus:ring-violet-100 pl-16 text-slate-800 transition-all focus:bg-white focus:border-violet-500 shadow-sm" 
                   value={deliveredSettleAmount} 
-                  onChange={e => setDeliveredSettleAmount(e.target.value)} 
+                  onChange={e => {
+                    setHasEditedDelivered(true);
+                    setDeliveredSettleAmount(e.target.value);
+                  }} 
                 />
                 <span className="absolute left-4 top-1/2 -translate-y-1/2 font-black text-violet-600 text-xs bg-violet-100 px-2.5 py-1 rounded-xl">{currency}</span>
               </div>
@@ -181,8 +242,8 @@ export const SettleModal: React.FC<SettleModalProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  const expectedPhysical = Math.max(0, adjustedTargetCash - currentCycleUnpaidWithdrawalsTotal);
-                  setDeliveredSettleAmount(String(expectedPhysical));
+                  setHasEditedDelivered(true);
+                  setDeliveredSettleAmount(String(expectedPhysicalNow));
                   setSettleNotes('مطابقة تامة ومسلمة بالكامل حسب الجرد الفعلي');
                 }}
                 className="py-3 bg-violet-600 text-white rounded-xl hover:bg-violet-700 transition-all font-black text-xs shadow-md flex items-center justify-center gap-1.5 active:scale-95"
@@ -192,8 +253,8 @@ export const SettleModal: React.FC<SettleModalProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  const expectedPhysical = Math.max(0, adjustedTargetCash - currentCycleUnpaidWithdrawalsTotal);
-                  setDeliveredSettleAmount(String(Math.ceil(expectedPhysical / 2)));
+                  setHasEditedDelivered(true);
+                  setDeliveredSettleAmount(String(Math.ceil(expectedPhysicalNow / 2)));
                   setSettleNotes('تصفية نصف مبلغ الجرد المستحق');
                 }}
                 className="py-3 bg-white text-slate-700 rounded-xl border-2 border-slate-200 hover:bg-slate-50 transition-all font-black text-xs flex items-center justify-center gap-1.5 active:scale-95"
@@ -243,7 +304,7 @@ export const SettleModal: React.FC<SettleModalProps> = ({
             <Button 
               variant="secondary" 
               className="flex-1 py-4 rounded-2xl border-2 border-slate-200 bg-slate-50 text-slate-600 font-bold transition-all hover:bg-white hover:text-slate-800"
-              onClick={() => { setShowSettleModal(false); setDeliveredSettleAmount(''); setSettleNotes(''); }}
+              onClick={() => { setShowSettleModal(false); setDeliveredSettleAmount(''); setSettleNotes(''); setHasEditedDelivered(false); }}
             >
               إلغاء
             </Button>

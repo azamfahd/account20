@@ -24,11 +24,13 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
 // server.ts
 var import_express = __toESM(require("express"), 1);
 var import_cors = __toESM(require("cors"), 1);
+var import_http = __toESM(require("http"), 1);
 var import_path = __toESM(require("path"), 1);
 var import_fs = __toESM(require("fs"), 1);
 var import_vite = require("vite");
 async function startServer() {
   const app = (0, import_express.default)();
+  const httpServer = import_http.default.createServer(app);
   app.use((0, import_cors.default)());
   app.use(import_express.default.json({ limit: "100mb" }));
   app.use(import_express.default.urlencoded({ limit: "100mb", extended: true }));
@@ -107,14 +109,19 @@ async function startServer() {
     }
   });
   app.get(["/api/download/apk", "/api/download/app-release.apk", "/api/download/smart_account.apk"], (req, res) => {
-    const directGitHubApkUrl = "https://github.com/azamfahd/account20/releases/download/latest/app-release.apk";
+    const directGitHubApkUrl = "https://github.com/azamfahd/account20/releases/download/latest-v2/app-release.apk";
     res.setHeader("Content-Type", "application/vnd.android.package-archive");
     res.setHeader("Content-Disposition", 'attachment; filename="smart_account.apk"');
     res.redirect(directGitHubApkUrl);
   });
   if (process.env.NODE_ENV !== "production") {
+    const disableHmr = process.env.DISABLE_HMR === "true";
     const vite = await (0, import_vite.createServer)({
-      server: { middlewareMode: true, hmr: false, ws: false },
+      server: {
+        middlewareMode: true,
+        hmr: disableHmr ? false : { server: httpServer },
+        ...disableHmr ? { ws: false } : {}
+      },
       appType: "spa"
     });
     app.use(vite.middlewares);
@@ -129,8 +136,8 @@ async function startServer() {
       }
     });
   }
-  const PORT = 3e3;
-  app.listen(PORT, "0.0.0.0", () => {
+  const PORT = Number(process.env.PORT) || 3e3;
+  httpServer.listen(PORT, "0.0.0.0", () => {
     console.log(`Server running on http://localhost:${PORT}`);
   });
 }

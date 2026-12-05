@@ -27,6 +27,11 @@ export interface SupplierDetailsModalProps {
       currentInventoryStock: number;
       totalReceivedQuantity: number;
       totalSoldQuantity: number;
+      pendingDebtDues?: number;
+      settledSoldValue?: number;
+      totalAllDues?: number;
+      netTotalWithInventory?: number;
+      totalGrossWithInventory?: number;
     };
     payments: any[];
     products: any[];
@@ -83,18 +88,44 @@ export const SupplierDetailsModal: React.FC<SupplierDetailsModalProps> = ({
             </button>
           </div>
 
-          {/* Primary Highlight Card */}
-          <div className="bg-gradient-to-br from-amber-50 to-amber-100/30 p-4 rounded-2xl border border-amber-100/80 flex justify-between items-center text-right mb-4">
-            <div>
-              <p className="text-[10px] text-amber-700 font-black uppercase mb-1">المستحق الحالي المتبقي للتسليم</p>
-              <p className="text-2xl font-black text-amber-900 font-mono">{formatPrice(showSupplierDetails.balance)}</p>
-            </div>
-            <div className="text-left">
-              <span className="text-[10px] bg-amber-200 text-amber-800 px-2 py-1 rounded-lg font-bold">
-                ديون تجارية معلقة
-              </span>
-            </div>
-          </div>
+          {/* Primary Highlight Cards */}
+          {(() => {
+            const currentBal = Number(showSupplierDetails.balance || 0);
+            const pendingDebt = Number(supplierHistory.stats.pendingDebtDues || 0);
+            const invVal = Number(supplierHistory.stats.currentInventoryValue || 0);
+            const paidVal = Number(supplierHistory.stats.totalPayments || 0);
+            const netWithInventory = supplierHistory.stats.netTotalWithInventory ?? (currentBal + pendingDebt + invVal);
+            const grossWithInventory = supplierHistory.stats.totalGrossWithInventory ?? (netWithInventory + paidVal);
+            return (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mb-4">
+                <div className="bg-gradient-to-br from-amber-50 to-amber-100/40 p-3.5 rounded-2xl border border-amber-200/80 flex justify-between items-center text-right">
+                  <div>
+                    <p className="text-[10px] text-amber-800 font-black mb-0.5">المستحق الحالي للتسليم (من المباع)</p>
+                    <p className="text-xl font-black text-amber-950 font-mono">{formatPrice(currentBal)}</p>
+                    {pendingDebt > 0 && (
+                      <p className="text-[10px] text-rose-700 font-bold mt-0.5">+ آجل معلق: {formatPrice(pendingDebt)}</p>
+                    )}
+                  </div>
+                  <span className="text-[9.5px] bg-amber-200/80 text-amber-900 px-2 py-1 rounded-lg font-bold shrink-0">
+                    من المبيعات
+                  </span>
+                </div>
+
+                <div className="bg-gradient-to-br from-purple-50 to-purple-100/50 p-3.5 rounded-2xl border border-purple-200/90 flex justify-between items-center text-right">
+                  <div>
+                    <p className="text-[10px] text-purple-900 font-black mb-0.5">صافي الإجمالي (شامل المخزون - المسلم)</p>
+                    <p className="text-xl font-black text-purple-950 font-mono">{formatPrice(netWithInventory)}</p>
+                    <p className="text-[9.5px] text-purple-700 font-bold mt-0.5 font-mono">
+                      {formatPrice(grossWithInventory)} − {formatPrice(paidVal)} مسلّم
+                    </p>
+                  </div>
+                  <span className="text-[9.5px] bg-purple-200/80 text-purple-900 px-2 py-1 rounded-lg font-bold shrink-0">
+                    حالي+معلق+مخزن
+                  </span>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Interactive Dashboard Instructions */}
           <div className="text-right pb-1">

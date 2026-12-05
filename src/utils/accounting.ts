@@ -210,6 +210,8 @@ export interface SupplierBreakdownMetrics {
   totalSoldCostValue: number;
   settledSoldCostValue: number;
   totalInventoryAndSoldCost: number;
+  netTotalWithInventory: number;       // currentBalance + pendingDebtDues + inventoryCostValue (after deducting totalPaid)
+  totalGrossWithInventory: number;     // netTotalWithInventory + totalPaid (before deducting totalPaid)
   productsCount: number;
   paymentsCount: number;
 }
@@ -227,6 +229,8 @@ export interface SupplierAndCashBasisSummary {
     soldCostValue: number;
     settledSoldCostValue: number;
     totalInventoryAndSoldCost: number;
+    netTotalWithInventory: number;
+    totalGrossWithInventory: number;
     productsCount: number;
     paymentsCount: number;
   };
@@ -411,6 +415,8 @@ export function calculateSupplierAndCashBasisMetrics(
       totalSoldCostValue: 0,
       settledSoldCostValue: 0,
       totalInventoryAndSoldCost: invCost,
+      netTotalWithInventory: currentBalance + invCost,
+      totalGrossWithInventory: currentBalance + invCost + payStats.sum,
       productsCount: sProducts.length,
       paymentsCount: payStats.count,
     });
@@ -474,6 +480,8 @@ export function calculateSupplierAndCashBasisMetrics(
     entry.totalAllDues = entry.currentBalance + entry.pendingDebtDues;
     entry.totalRequiredBeforeSettlementAll = entry.currentBalance + entry.pendingDebtDues + entry.totalPaid;
     entry.totalInventoryAndSoldCost = entry.inventoryCostValue + entry.totalSoldCostValue;
+    entry.netTotalWithInventory = entry.currentBalance + entry.pendingDebtDues + entry.inventoryCostValue;
+    entry.totalGrossWithInventory = entry.netTotalWithInventory + entry.totalPaid;
 
     globalCurrentBalance += entry.currentBalance;
     globalPendingDebtDues += entry.pendingDebtDues;
@@ -487,6 +495,8 @@ export function calculateSupplierAndCashBasisMetrics(
   });
 
   const globalTotalAllDues = globalCurrentBalance + globalPendingDebtDues;
+  const globalNetTotalWithInventory = globalTotalAllDues + globalInventoryCost;
+  const globalTotalGrossWithInventory = globalNetTotalWithInventory + globalPaid;
 
   return {
     bySupplierId,
@@ -501,6 +511,8 @@ export function calculateSupplierAndCashBasisMetrics(
       soldCostValue: globalSoldCost,
       settledSoldCostValue: globalSettledSoldCost,
       totalInventoryAndSoldCost: globalInventoryCost + globalSoldCost,
+      netTotalWithInventory: globalNetTotalWithInventory,
+      totalGrossWithInventory: globalTotalGrossWithInventory,
       productsCount: products.filter(p => p.supplier_id != null).length,
       paymentsCount: supplierPayments.length,
     },
@@ -547,6 +559,8 @@ export function calculateSupplierMetrics(
       totalSoldCostValue: g.soldCostValue,
       settledSoldCostValue: g.settledSoldCostValue,
       totalInventoryAndSoldCost: g.totalInventoryAndSoldCost,
+      netTotalWithInventory: g.netTotalWithInventory,
+      totalGrossWithInventory: g.totalGrossWithInventory,
       productsCount: g.productsCount,
       paymentsCount: g.paymentsCount
     };
@@ -566,6 +580,8 @@ export function calculateSupplierMetrics(
       totalSoldCostValue: 0,
       settledSoldCostValue: 0,
       totalInventoryAndSoldCost: 0,
+      netTotalWithInventory: 0,
+      totalGrossWithInventory: 0,
       productsCount: 0,
       paymentsCount: 0
     };
@@ -582,6 +598,8 @@ export function calculateSupplierMetrics(
     totalSoldCostValue: s.totalSoldCostValue,
     settledSoldCostValue: s.settledSoldCostValue,
     totalInventoryAndSoldCost: s.totalInventoryAndSoldCost,
+    netTotalWithInventory: s.netTotalWithInventory,
+    totalGrossWithInventory: s.totalGrossWithInventory,
     productsCount: s.productsCount,
     paymentsCount: s.paymentsCount
   };

@@ -82,9 +82,11 @@ export const SupplierSummaryModal: React.FC<SupplierSummaryModalProps> = ({
         totalSoldCostValue: m ? m.totalSoldCostValue : 0,
         settledSoldCostValue: m ? m.settledSoldCostValue : 0,
         totalInventoryAndSoldCost: m ? m.totalInventoryAndSoldCost : 0,
+        netTotalWithInventory: m ? m.netTotalWithInventory : currentBalance,
+        totalGrossWithInventory: m ? m.totalGrossWithInventory : currentBalance,
         payments,
       };
-    }).sort((a, b) => (b.totalAllDues || 0) - (a.totalAllDues || 0));
+    }).sort((a, b) => (b.netTotalWithInventory || 0) - (a.netTotalWithInventory || 0));
 
     const selectedObj = selectedSupplierId === 'all'
       ? null
@@ -104,6 +106,8 @@ export const SupplierSummaryModal: React.FC<SupplierSummaryModalProps> = ({
       soldCostValue: selectedObj.totalSoldCostValue,
       settledSoldCostValue: selectedObj.settledSoldCostValue,
       totalInventoryAndSoldCost: selectedObj.totalInventoryAndSoldCost,
+      netTotalWithInventory: selectedObj.netTotalWithInventory,
+      totalGrossWithInventory: selectedObj.totalGrossWithInventory,
       productsCount: selectedObj.productsCount,
       paymentsCount: selectedObj.payments.length,
       rawSupplier: selectedObj
@@ -120,6 +124,8 @@ export const SupplierSummaryModal: React.FC<SupplierSummaryModalProps> = ({
       soldCostValue: g.soldCostValue,
       settledSoldCostValue: g.settledSoldCostValue,
       totalInventoryAndSoldCost: g.totalInventoryAndSoldCost,
+      netTotalWithInventory: g.netTotalWithInventory,
+      totalGrossWithInventory: g.totalGrossWithInventory,
       productsCount: g.productsCount,
       paymentsCount: enrichedSupplierPayments.length,
       rawSupplier: null
@@ -331,33 +337,31 @@ export const SupplierSummaryModal: React.FC<SupplierSummaryModalProps> = ({
             </div>
           </div>
 
-          {/* Card 4: مستحق البضائع الكلي (المخزون + المباع بالتكلفة) */}
+          {/* Card 4: صافي الإجمالي شامل المخزون (مستقطع منه المسلم) */}
           <div className="bg-gradient-to-br from-purple-50/90 to-purple-100/50 border border-purple-200/90 p-2.5 sm:p-3 rounded-xl flex flex-col justify-between shadow-2xs">
             <div>
               <div className="flex items-center justify-between mb-0.5">
-                <span className="text-[9.5px] bg-purple-100 text-purple-800 px-1.5 py-0.2 rounded-full font-bold">مستحق البضائع</span>
-                <span className="text-[8.5px] text-purple-600 font-mono font-bold">مخزون+مباع</span>
+                <span className="text-[9.5px] bg-purple-100 text-purple-800 px-1.5 py-0.2 rounded-full font-bold">شامل المخزون</span>
+                <span className="text-[8.5px] text-purple-600 font-mono font-bold">بعد المسلم</span>
               </div>
-              <p className="text-[11px] text-purple-900/80 font-bold">إجمالي البضائع بالتكلفة</p>
+              <p className="text-[11px] text-purple-900/80 font-bold">صافي إجمالي المورد</p>
               <p className="text-sm sm:text-base font-black font-mono text-purple-950 my-0.5">
-                {formatPrice(metrics.totalInventoryAndSoldCost)}
+                {formatPrice(metrics.netTotalWithInventory)}
               </p>
             </div>
             <div className="pt-1 mt-0.5 border-t border-purple-200/70 space-y-0.5">
-              <div className="flex items-center justify-between text-[10px] sm:text-[10.5px] font-bold">
-                <span className="text-purple-800/90 shrink-0">المخزن:</span>
-                <span className="font-mono text-purple-950 font-black">{formatPrice(metrics.inventoryCostValue)}</span>
+              <div className="flex items-center justify-between text-[9.5px] font-bold">
+                <span className="text-purple-800/90 shrink-0">الإجمالي (مخزن+مباع):</span>
+                <span className="font-mono text-purple-950 font-black">{formatPrice(metrics.totalGrossWithInventory)}</span>
               </div>
-              <div className="flex items-center justify-between text-[10px] sm:text-[10.5px] font-bold">
-                <span className="text-purple-800/90 shrink-0">مباع نقد/مسدد:</span>
-                <span className="font-mono text-purple-950 font-black">{formatPrice(metrics.settledSoldCostValue)}</span>
+              <div className="flex items-center justify-between text-[9.5px] font-bold">
+                <span className="text-emerald-700 shrink-0">يُخصم المسلم:</span>
+                <span className="font-mono text-emerald-800 font-black">−{formatPrice(metrics.totalPaid)}</span>
               </div>
-              {metrics.pendingDebtDues > 0 && (
-                <div className="flex items-center justify-between text-[9.5px] font-bold">
-                  <span className="text-rose-700 shrink-0">مباع آجل (معلق):</span>
-                  <span className="font-mono text-rose-800 font-black">{formatPrice(metrics.pendingDebtDues)}</span>
-                </div>
-              )}
+              <div className="flex items-center justify-between text-[9.5px] font-bold">
+                <span className="text-indigo-800/90 shrink-0">منه بالمخزن:</span>
+                <span className="font-mono text-indigo-950 font-black">{formatPrice(metrics.inventoryCostValue)}</span>
+              </div>
             </div>
           </div>
         </div>
@@ -397,18 +401,16 @@ export const SupplierSummaryModal: React.FC<SupplierSummaryModalProps> = ({
                             {isSelected && <span className="text-[8.5px] bg-amber-600 text-white px-1 rounded font-bold shrink-0">محدد</span>}
                           </span>
                           <span className="text-[9px] text-slate-400 block pr-2.5 truncate font-mono">
-                            {s.pendingDebtDues > 0
-                              ? `حالي: ${formatPrice(s.balance)} · معلق: ${formatPrice(s.pendingDebtDues)}`
-                              : (s.phone || 'بدون هاتف')}
+                            {`حالي: ${formatPrice(s.balance)}${s.pendingDebtDues > 0 ? ` · معلق: ${formatPrice(s.pendingDebtDues)}` : ''} · مخزن: ${formatPrice(s.inventoryCostValue)}`}
                           </span>
                         </div>
                         <div className="text-left flex items-center gap-1.5 shrink-0">
                           <span className={`font-bold font-mono text-[11px] px-2 py-0.5 rounded border ${
-                            s.totalAllDues > 0
-                              ? 'bg-amber-100/80 text-amber-900 border-amber-200'
+                            s.netTotalWithInventory > 0
+                              ? 'bg-purple-100/80 text-purple-950 border-purple-200'
                               : 'bg-emerald-50 text-emerald-800 border-emerald-100'
-                          }`}>
-                            {formatPrice(s.totalAllDues)}
+                          }`} title="صافي الإجمالي شامل المخزون بعد المسلم">
+                            {formatPrice(s.netTotalWithInventory)}
                           </span>
                           <button
                             type="button"
