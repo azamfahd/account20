@@ -335,6 +335,199 @@ export function getPermanentDeviceID(): string {
   return newID;
 }
 
+const WORKSPACE_VAULT_STORAGE_KEY = "__SYS_APP_WORKSPACE_ENTITLEMENT__";
+
+export interface WorkspaceEntitlement {
+  workspaceId: string;
+  workspaceCode: string;
+  storeName: string;
+  subUserId: string;
+  username: string;
+  displayName: string;
+  role: 'manager' | 'cashier' | 'accountant';
+  assignedCashBoxId: string;
+  assignedCashBoxName: string;
+  assignedSalesCeiling: number | null;
+  assignedRemittanceCeiling: number | null;
+  offlineStockOnly: boolean;
+  requireApprovalForVouchers: boolean;
+  requireApprovalForTransfers: boolean;
+  subscriptionExpiresAt: string; // 'lifetime' or ISO string
+  activatedAt: string;
+  lastSyncedAt: string;
+  deviceID: string;
+  tamperSignature: string;
+}
+
+let memoryWorkspaceCache: WorkspaceEntitlement | null = null;
+
+/**
+ * Generates a cryptographically secure random hex salt
+ */
+export function generateSalt(byteLength: number = 16): string {
+  const bytes = new Uint8Array(byteLength);
+  if (globalThis.crypto && typeof globalThis.crypto.getRandomValues === 'function') {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < byteLength; i++) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  return Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * Hashes any secret (password or PIN) with a random or supplied salt: `${salt}:${sha256Hex}`
+ */
+export async function hashSecretSalted(secret: string, providedSalt?: string): Promise<string> {
+  const salt = providedSalt || generateSalt(12);
+  const enc = new TextEncoder();
+  const payload = `${salt}:${secret}`;
+  const data = enc.encode(payload);
+  const cryptoSubtle = globalThis.crypto?.subtle;
+  if (!cryptoSubtle) {
+    throw new Error('Web Crypto Subtle API is unavailable in this environment.');
+  }
+  const hashBuf = await cryptoSubtle.digest('SHA-256', data);
+  const hashHex = Array.from(new Uint8Array(hashBuf))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  return `${salt}:${hashHex}`;
+}
+
+/**
+ * Verifies a plaintext secret against stored `${salt}:${sha256Hex}` (or legacy unsalted sha256)
+ */
+export async function verifySaltedSecret(secret: string, storedHash: string | undefined | null): Promise<boolean> {
+  if (!secret || !storedHash) return false;
+  const trimmed = storedHash.trim();
+  if (!trimmed) return false;
+
+  if (trimmed.includes(':')) {
+    const [salt] = trimmed.split(':');
+    if (!salt) return false;
+    const recomputed = await hashSecretSalted(secret, salt);
+    return recomputed === trimmed;
+  }
+
+  // Legacy unsalted SHA-256 support
+  const legacyHash = await hashPINString(secret);
+  return legacyHash === trimmed;
+}
+
+function computeWorkspaceEntitlementSignature(entitlement: Omit<WorkspaceEntitlement, 'tamperSignature'>): string {
+  const payload = [
+    entitlement.workspaceId,
+    entitlement.workspaceCode,
+    entitlement.subUserId,
+    entitlement.username.toLowerCase(),
+    entitlement.assignedCashBoxId,
+    entitlement.subscriptionExpiresAt,
+    entitlement.activatedAt,
+    entitlement.deviceID
+  ].join('|');
+  return customHash(payload, SALT_TAMPER + '_WS_ENT_V1');
+}
+
+export function isWorkspaceEntitlementActive(
+  entitlement: WorkspaceEntitlement | null | undefined,
+  currentDeviceID?: string
+): { isActive: boolean; daysLeft: number | null; reason?: string } {
+  if (!entitlement || !entitlement.workspaceId || !entitlement.subUserId) {
+    return { isActive: false, daysLeft: null, reason: 'missing' };
+  }
+  if (currentDeviceID && entitlement.deviceID && entitlement.deviceID !== currentDeviceID) {
+    return { isActive: false, daysLeft: null, reason: 'device_mismatch' };
+  }
+  const { tamperSignature, ...unsigned } = entitlement;
+  const expectedSig = computeWorkspaceEntitlementSignature(unsigned);
+  if (tamperSignature !== expectedSig) {
+    return { isActive: false, daysLeft: null, reason: 'tampered' };
+  }
+  if (entitlement.subscriptionExpiresAt === 'lifetime') {
+    return { isActive: true, daysLeft: null };
+  }
+  const expTime = new Date(entitlement.subscriptionExpiresAt).getTime();
+  if (Number.isNaN(expTime)) {
+    return { isActive: false, daysLeft: 0, reason: 'invalid_expiry' };
+  }
+  const msLeft = expTime - Date.now();
+  if (msLeft <= 0) {
+    return { isActive: false, daysLeft: 0, reason: 'expired' };
+  }
+  return {
+    isActive: true,
+    daysLeft: Math.max(0, Math.ceil(msLeft / (1000 * 60 * 60 * 24)))
+  };
+}
+
+export function saveWorkspaceEntitlement(
+  entitlementInput: Omit<WorkspaceEntitlement, 'tamperSignature'>
+): WorkspaceEntitlement {
+  const signed: WorkspaceEntitlement = {
+    ...entitlementInput,
+    tamperSignature: computeWorkspaceEntitlementSignature(entitlementInput)
+  };
+  memoryWorkspaceCache = signed;
+  const serialized = JSON.stringify(signed);
+
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.setItem(WORKSPACE_VAULT_STORAGE_KEY, serialized);
+    } catch (_) {}
+  }
+  if (typeof sessionStorage !== 'undefined') {
+    try {
+      sessionStorage.setItem(WORKSPACE_VAULT_STORAGE_KEY, serialized);
+    } catch (_) {}
+  }
+  writeToIsolatedDB('workspace_entitlement', signed).catch(() => {});
+  return signed;
+}
+
+export async function loadWorkspaceEntitlement(): Promise<WorkspaceEntitlement | null> {
+  if (memoryWorkspaceCache) return memoryWorkspaceCache;
+
+  let raw: string | null = null;
+  if (typeof localStorage !== 'undefined') {
+    raw = localStorage.getItem(WORKSPACE_VAULT_STORAGE_KEY);
+  }
+  if (!raw && typeof sessionStorage !== 'undefined') {
+    raw = sessionStorage.getItem(WORKSPACE_VAULT_STORAGE_KEY);
+  }
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as WorkspaceEntitlement;
+      if (parsed && parsed.workspaceId && parsed.subUserId) {
+        memoryWorkspaceCache = parsed;
+        return parsed;
+      }
+    } catch (_) {}
+  }
+
+  const fromIdb = await readFromIsolatedDB('workspace_entitlement');
+  if (fromIdb && fromIdb.workspaceId && fromIdb.subUserId) {
+    memoryWorkspaceCache = fromIdb as WorkspaceEntitlement;
+    return memoryWorkspaceCache;
+  }
+  return null;
+}
+
+export async function clearWorkspaceEntitlement(): Promise<void> {
+  memoryWorkspaceCache = null;
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.removeItem(WORKSPACE_VAULT_STORAGE_KEY);
+    } catch (_) {}
+  }
+  if (typeof sessionStorage !== 'undefined') {
+    try {
+      sessionStorage.removeItem(WORKSPACE_VAULT_STORAGE_KEY);
+    } catch (_) {}
+  }
+  await writeToIsolatedDB('workspace_entitlement', null);
+}
+
 /**
  * Initializes and synchronizes the Licensing Vault on system startup
  */
@@ -344,6 +537,7 @@ export async function initializeLicensingVault(): Promise<{
   firstInstallDate: string;
   isActivated: boolean;
   activationDaysLeft: number | null;
+  workspaceEntitlement: WorkspaceEntitlement | null;
 }> {
   let vault = getStoredLicensingVault();
 
@@ -419,12 +613,25 @@ export async function initializeLicensingVault(): Promise<{
     updatedAt: new Date().toISOString()
   });
 
+  // Also inspect linked Sub-User Workspace Entitlement (allows secondary device activation from primary subscriber's license)
+  const rawEntitlement = await loadWorkspaceEntitlement();
+  const entStatus = isWorkspaceEntitlementActive(rawEntitlement, deviceID);
+  let activeEntitlement: WorkspaceEntitlement | null = null;
+  if (entStatus.isActive && rawEntitlement) {
+    activeEntitlement = rawEntitlement;
+    if (!isActivated) {
+      isActivated = true;
+      activationDaysLeft = entStatus.daysLeft;
+    }
+  }
+
   return {
     deviceID,
     activationDetails,
     firstInstallDate,
     isActivated,
-    activationDaysLeft
+    activationDaysLeft,
+    workspaceEntitlement: activeEntitlement
   };
 }
 
@@ -489,7 +696,7 @@ export function activateLicenseInVault(
 }
 
 /**
- * Explicitly deactivates the application (Only called by Owner/Admin via PIN or Cloud)
+ * Explicitly deactivates the application (Only called by Owner/Admin via Cloud or explicit deactivation)
  */
 export function deactivateLicenseInVault(): void {
   const deviceID = getPermanentDeviceID();
@@ -524,6 +731,7 @@ export function isSystemLicensingKey(key: string): boolean {
     'cache_trialDaysLeft',
     'cache_isInTrial',
     '__SYS_APP_LIC_VAULT__',
+    '__SYS_APP_WORKSPACE_ENTITLEMENT__',
     'sys_lic_vault_v1',
     'system_license_vault'
   ];
@@ -544,7 +752,7 @@ export function filterSystemSettings(settings: any[]): any[] {
 export async function hashPINString(pin: string): Promise<string> {
   const enc = new TextEncoder();
   const data = enc.encode(pin);
-  const hashBuf = await crypto.subtle.digest('SHA-256', data);
+  const hashBuf = await globalThis.crypto.subtle.digest('SHA-256', data);
   const hashArr = Array.from(new Uint8Array(hashBuf));
   return hashArr.map(b => b.toString(16).padStart(2, '0')).join('');
 }

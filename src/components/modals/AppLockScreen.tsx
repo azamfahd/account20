@@ -23,6 +23,7 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
   verifyPinMatches,
 }) => {
   const [inputPin, setInputPin] = useState('');
+  const [usernameInput, setUsernameInput] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [isVerifying, setIsVerifying] = useState(false);
   const [timeStr, setTimeStr] = useState('');
@@ -101,7 +102,20 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
         }
       } else if (typeof selectedLoginUser === 'number') {
         const target = activeUsers.find(u => u.id === selectedLoginUser);
-        if (target && (await verifyPinMatches(candidatePin, target.pin_hash))) {
+        if (target && (
+          (await verifyPinMatches(candidatePin, target.pin_hash)) ||
+          (target.password_hash ? await verifyPinMatches(candidatePin, target.password_hash) : false)
+        )) {
+          isMatch = true;
+          matchedUser = target;
+        }
+      } else if (usernameInput.trim()) {
+        const cleanUname = usernameInput.trim().toLowerCase();
+        const target = activeUsers.find(u => (u.username || '').trim().toLowerCase() === cleanUname || u.name.trim().toLowerCase() === cleanUname);
+        if (target && (
+          (await verifyPinMatches(candidatePin, target.pin_hash)) ||
+          (target.password_hash ? await verifyPinMatches(candidatePin, target.password_hash) : false)
+        )) {
           isMatch = true;
           matchedUser = target;
         }
@@ -113,7 +127,10 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
         }
         if (!isMatch) {
           for (const u of activeUsers) {
-            if (await verifyPinMatches(candidatePin, u.pin_hash)) {
+            if (
+              (await verifyPinMatches(candidatePin, u.pin_hash)) ||
+              (u.password_hash ? await verifyPinMatches(candidatePin, u.password_hash) : false)
+            ) {
               isMatch = true;
               matchedUser = u;
               break;
@@ -259,6 +276,18 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
 
             {/* Input Display & Typing Field */}
             <div className="space-y-2">
+              {activeUsers.some(u => !!u.username) && selectedLoginUser === 'auto' && (
+                <input
+                  type="text"
+                  value={usernameInput}
+                  onChange={(e) => {
+                    setUsernameInput(e.target.value);
+                    if (errorMsg) setErrorMsg('');
+                  }}
+                  placeholder="اسم المستخدم (اختياري للدخول بكلمة المرور)..."
+                  className="w-full bg-slate-900/90 border border-slate-800 rounded-2xl p-2.5 text-center font-bold text-slate-200 text-xs focus:outline-none focus:border-emerald-500 placeholder:text-slate-600"
+                />
+              )}
               <div className="relative bg-slate-900/90 border border-slate-800 rounded-2xl p-2 flex items-center justify-center h-14 shadow-inner overflow-hidden">
                 <input
                   type={showPinText ? 'text' : 'password'}

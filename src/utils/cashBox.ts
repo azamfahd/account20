@@ -1,13 +1,17 @@
 import type {
+  AccountingVoucher,
+  AppUser,
   CashBox,
   CashBoxTransfer,
   CashWithdrawal,
   Customer,
   Debt,
   Expense,
+  Product,
   Sale,
   SaleRefund,
   SalesSettlement,
+  StockAllocation,
   Supplier,
   SupplierPayment,
 } from '../db';
@@ -72,7 +76,9 @@ export type CashBoxMovementKind =
   | 'withdrawal'
   | 'transfer_in'
   | 'transfer_out'
-  | 'drawer_expense';
+  | 'drawer_expense'
+  | 'voucher_receipt'
+  | 'voucher_payment';
 
 export interface CashBoxMovement {
   id: string;
@@ -99,6 +105,7 @@ export interface CashBoxStateInput {
   expenses?: Expense[];
   cashBoxes?: CashBox[];
   cashBoxTransfers?: CashBoxTransfer[];
+  vouchers?: AccountingVoucher[];
   cashBoxId?: number | null; // null/undefined = consolidated all boxes
 }
 
@@ -114,6 +121,14 @@ export interface CashBoxState {
   currentCycleNetTransfers: number;
   allTimeIncomingTransfersTotal: number;
   allTimeOutgoingTransfersTotal: number;
+
+  // Standalone Accounting Vouchers & Pending Approvals
+  currentCycleVoucherReceiptsTotal: number;
+  currentCycleVoucherPaymentsTotal: number;
+  allTimeVoucherReceiptsTotal: number;
+  allTimeVoucherPaymentsTotal: number;
+  pendingTransfersCount: number;
+  pendingVouchersCount: number;
 
   // Current cycle sales
   currentCycleSales: Sale[];
@@ -155,8 +170,8 @@ export interface CashBoxState {
   allTimeSupplierPaymentsTotal: number;
 
   // Net cycle cash & outstanding drawer balances
-  currentCycleCashInflow: number;        // Gross cash in this cycle (cash sales + debt payments + incoming transfers)
-  currentCycleCashTotal: number;         // Net cash added in cycle (- prior refunds - extra reversed - outgoing transfers - drawer expenses)
+  currentCycleCashInflow: number;        // Gross cash in this cycle (cash sales + debt payments + incoming transfers + direct voucher receipts)
+  currentCycleCashTotal: number;         // Net cash added in cycle (- prior refunds - extra reversed - outgoing transfers - drawer expenses - direct voucher payments)
   currentCycleNetCashContribution: number; // currentCycleCashTotal - currentCycleSupplierPaymentsTotal
   priorCyclesUnsettledBalance: number;   // Signed prior-cycle stored/carried balance (incl. opening balance) before current-cycle supplier payments
   grossCashBoxBeforeCycleSuppliers: number; // currentCycleCashTotal + priorCyclesUnsettledBalance === activeOutstandingCash + currentCycleSupplierPaymentsTotal
@@ -182,6 +197,7 @@ export function computeCashBoxState(input: CashBoxStateInput): CashBoxState {
     expenses = [],
     cashBoxes = [],
     cashBoxTransfers = [],
+    vouchers = [],
     cashBoxId = null,
   } = input;
 
@@ -204,12 +220,33 @@ export function computeCashBoxState(input: CashBoxStateInput): CashBoxState {
   const scopedRefunds = saleRefunds.filter(r => belongsToBox(r.cash_box_id));
   const scopedExpenses = expenses.filter(e => belongsToBox(e.cash_box_id));
 
+  // Pending or rejected transfers MUST NOT alter live drawer balances until approved by Owner/Manager
+  const approvedTransfers = cashBoxTransfers.filter(
+    t => t.approval_status !== 'pending' && t.approval_status !== 'rejected'
+  );
+  const pendingTransfersCount = cashBoxTransfers.filter(
+    t =>
+      t.approval_status === 'pending' &&
+      (cashBoxId == null || t.from_cash_box_id === cashBoxId || t.to_cash_box_id === cashBoxId)
+  ).length;
+
+  const pendingVouchersCount = vouchers.filter(
+    v =>
+      v.approval_status === 'pending' &&
+      (cashBoxId == null || v.cash_box_id === cashBoxId || v.target_cash_box_id === cashBoxId)
+  ).length;
+
+  // Standalone direct-cash vouchers (excluding customer/supplier/transfer-linked rows to guarantee ZERO double-counting)
+  const directApprovedVouchers = vouchers.filter(
+    v => v.affects_cash_box_directly === true && v.approval_status === 'approved'
+  );
+
   const incomingTransfers = cashBoxId == null
-    ? cashBoxTransfers
-    : cashBoxTransfers.filter(t => t.to_cash_box_id === cashBoxId);
+    ? approvedTransfers
+    : approvedTransfers.filter(t => t.to_cash_box_id === cashBoxId);
   const outgoingTransfers = cashBoxId == null
-    ? cashBoxTransfers
-    : cashBoxTransfers.filter(t => t.from_cash_box_id === cashBoxId);
+    ? approvedTransfers
+    : approvedTransfers.filter(t => t.from_cash_box_id === cashBoxId);
 
   const boxOpeningBalance = roundMoney(
     cashBoxes.length > 0
@@ -337,6 +374,40 @@ export function computeCashBoxState(input: CashBoxStateInput): CashBoxState {
       .reduce((sum, e) => sum + Math.max(0, Number(e.amount || 0)), 0)
   );
 
+  // Direct standalone voucher cash effects (strictly approved & affects_cash_box_directly === true)
+  const voucherInflowMatches = (v: AccountingVoucher) => {
+    if (v.voucher_type === 'receipt') return belongsToBox(v.cash_box_id);
+    if (v.voucher_type === 'payment' && v.target_type === 'cash_box' && v.target_cash_box_id != null) {
+      return cashBoxId != null && v.target_cash_box_id === cashBoxId;
+    }
+    return false;
+  };
+  const voucherOutflowMatches = (v: AccountingVoucher) => {
+    if (v.voucher_type !== 'payment') return false;
+    if (v.target_type === 'cash_box' && v.target_cash_box_id != null) {
+      return cashBoxId != null && belongsToBox(v.cash_box_id);
+    }
+    return belongsToBox(v.cash_box_id);
+  };
+
+  const allTimeVoucherReceipts = directApprovedVouchers.filter(voucherInflowMatches);
+  const allTimeVoucherPayments = directApprovedVouchers.filter(voucherOutflowMatches);
+  const currentCycleVoucherReceipts = allTimeVoucherReceipts.filter(v => isInCurrentCycle(v.created_at));
+  const currentCycleVoucherPayments = allTimeVoucherPayments.filter(v => isInCurrentCycle(v.created_at));
+
+  const currentCycleVoucherReceiptsTotal = roundMoney(
+    currentCycleVoucherReceipts.reduce((sum, v) => sum + Math.max(0, Number(v.amount || 0)), 0)
+  );
+  const currentCycleVoucherPaymentsTotal = roundMoney(
+    currentCycleVoucherPayments.reduce((sum, v) => sum + Math.max(0, Number(v.amount || 0)), 0)
+  );
+  const allTimeVoucherReceiptsTotal = roundMoney(
+    allTimeVoucherReceipts.reduce((sum, v) => sum + Math.max(0, Number(v.amount || 0)), 0)
+  );
+  const allTimeVoucherPaymentsTotal = roundMoney(
+    allTimeVoucherPayments.reduce((sum, v) => sum + Math.max(0, Number(v.amount || 0)), 0)
+  );
+
   // All-time cash reconciliation
   const allTimeCashSalesTotal = roundMoney(
     scopedSales.reduce((sum, s) => sum + getSaleCheckoutCashPaid(s), 0)
@@ -351,10 +422,12 @@ export function computeCashBoxState(input: CashBoxStateInput): CashBoxState {
     boxOpeningBalance +
       allTimeCashSalesTotal +
       allTimeDebtPaymentsTotal +
-      allTimeIncomingTransfersTotal -
+      allTimeIncomingTransfersTotal +
+      allTimeVoucherReceiptsTotal -
       allTimeExtraCashReversedTotal -
       allTimeOutgoingTransfersTotal -
-      allTimeDrawerExpensesTotal
+      allTimeDrawerExpensesTotal -
+      allTimeVoucherPaymentsTotal
   );
 
   const allTimeDeliveredTotal = roundMoney(
@@ -365,14 +438,18 @@ export function computeCashBoxState(input: CashBoxStateInput): CashBoxState {
   );
 
   const currentCycleCashInflow = roundMoney(
-    currentCycleCashSales + currentCycleDebtPaymentsTotal + currentCycleIncomingTransfersTotal
+    currentCycleCashSales +
+      currentCycleDebtPaymentsTotal +
+      currentCycleIncomingTransfersTotal +
+      currentCycleVoucherReceiptsTotal
   );
   const currentCycleCashTotal = roundMoney(
     currentCycleCashInflow -
       currentCyclePriorCycleCashRefunds -
       currentCycleExtraCashReversed -
       currentCycleOutgoingTransfersTotal -
-      currentCycleDrawerExpensesTotal
+      currentCycleDrawerExpensesTotal -
+      currentCycleVoucherPaymentsTotal
   );
   const currentCycleNetCashContribution = roundMoney(
     currentCycleCashTotal - currentCycleSupplierPaymentsTotal
@@ -582,6 +659,46 @@ export function computeCashBoxState(input: CashBoxStateInput): CashBoxState {
     }
   }
 
+  for (const v of currentCycleVoucherReceipts) {
+    const amt = Math.max(0, Number(v.amount || 0));
+    movements.push({
+      id: `vch-in-${v.id ?? v.voucher_number}`,
+      kind: 'voucher_receipt',
+      timestamp: v.created_at,
+      title: `سند قبض #${v.voucher_number}`,
+      subtitle: `${v.party_name}${v.notes ? ` — ${v.notes}` : ''}`,
+      cashDelta: amt,
+      creditDelta: 0,
+      totalAmount: amt,
+      refId: v.id,
+      cashBoxId: v.target_cash_box_id ?? v.cash_box_id,
+    });
+  }
+
+  for (const v of currentCycleVoucherPayments) {
+    const amt = Math.max(0, Number(v.amount || 0));
+    const targetDesc =
+      v.target_type === 'salary'
+        ? 'صرف راتب'
+        : v.target_type === 'cash_box'
+        ? 'تمويل/توريد صندوق'
+        : v.target_type === 'expense'
+        ? 'سند صرف مصروف'
+        : 'سند صرف نقدي';
+    movements.push({
+      id: `vch-out-${v.id ?? v.voucher_number}`,
+      kind: 'voucher_payment',
+      timestamp: v.created_at,
+      title: `${targetDesc} #${v.voucher_number}`,
+      subtitle: `${v.party_name}${v.notes ? ` — ${v.notes}` : ''}`,
+      cashDelta: -amt,
+      creditDelta: 0,
+      totalAmount: amt,
+      refId: v.id,
+      cashBoxId: v.cash_box_id,
+    });
+  }
+
   movements.sort((a, b) => parseTimestampMs(b.timestamp) - parseTimestampMs(a.timestamp));
 
   return {
@@ -594,6 +711,12 @@ export function computeCashBoxState(input: CashBoxStateInput): CashBoxState {
     currentCycleNetTransfers,
     allTimeIncomingTransfersTotal,
     allTimeOutgoingTransfersTotal,
+    currentCycleVoucherReceiptsTotal,
+    currentCycleVoucherPaymentsTotal,
+    allTimeVoucherReceiptsTotal,
+    allTimeVoucherPaymentsTotal,
+    pendingTransfersCount,
+    pendingVouchersCount,
     currentCycleSales,
     currentCycleCashSales,
     currentCycleGrandTotal,
@@ -679,6 +802,8 @@ export function computeEnterpriseCashBoxSummary(
   const currentCycleUnpaidWithdrawalsTotal = sumField(s => s.currentCycleUnpaidWithdrawalsTotal);
   const currentCycleDrawerExpensesTotal = sumField(s => s.currentCycleDrawerExpensesTotal);
   const currentCycleCashExpensesTotal = sumField(s => s.currentCycleCashExpensesTotal);
+  const currentCycleVoucherReceiptsTotal = sumField(s => s.currentCycleVoucherReceiptsTotal);
+  const currentCycleVoucherPaymentsTotal = sumField(s => s.currentCycleVoucherPaymentsTotal);
   const currentCycleCashTotal = sumField(s => s.currentCycleCashTotal);
   const activeOutstandingCash = sumField(s => s.activeOutstandingCash);
   const priorCyclesUnsettledBalance = sumField(s => s.priorCyclesUnsettledBalance);
@@ -699,6 +824,8 @@ export function computeEnterpriseCashBoxSummary(
     currentCycleUnpaidWithdrawalsTotal,
     currentCycleDrawerExpensesTotal,
     currentCycleCashExpensesTotal,
+    currentCycleVoucherReceiptsTotal,
+    currentCycleVoucherPaymentsTotal,
     currentCycleCashTotal,
     currentCycleNetCashContribution: roundMoney(currentCycleCashTotal - currentCycleSupplierPaymentsTotal),
     priorCyclesUnsettledBalance,
@@ -709,4 +836,91 @@ export function computeEnterpriseCashBoxSummary(
   };
 
   return { perBoxStates, consolidatedState };
+}
+
+export interface CeilingCheckResult {
+  allowed: boolean;
+  ceiling: number | null;
+  used: number;
+  projected: number;
+  remaining: number | null;
+  exceededBy: number;
+}
+
+export function checkUserSalesCeilingStatus(params: {
+  user?: AppUser | null;
+  userCurrentCycleSalesTotal: number;
+  newSaleAmount: number;
+  cashBoxes?: CashBox[];
+}): CeilingCheckResult {
+  const { user, userCurrentCycleSalesTotal, newSaleAmount, cashBoxes = [] } = params;
+  if (!user || user.role === 'admin') {
+    return { allowed: true, ceiling: null, used: userCurrentCycleSalesTotal, projected: userCurrentCycleSalesTotal + newSaleAmount, remaining: null, exceededBy: 0 };
+  }
+  const assignedBox = user.assigned_cash_box_id != null
+    ? cashBoxes.find(b => b.id === user.assigned_cash_box_id)
+    : undefined;
+  const rawCeiling = user.assigned_sales_ceiling ?? assignedBox?.sales_ceiling ?? null;
+  if (rawCeiling == null || rawCeiling <= 0) {
+    return { allowed: true, ceiling: null, used: userCurrentCycleSalesTotal, projected: userCurrentCycleSalesTotal + newSaleAmount, remaining: null, exceededBy: 0 };
+  }
+  const ceiling = roundMoney(rawCeiling);
+  const used = roundMoney(Math.max(0, userCurrentCycleSalesTotal));
+  const projected = roundMoney(used + Math.max(0, newSaleAmount));
+  const remaining = roundMoney(Math.max(0, ceiling - used));
+  const exceededBy = roundMoney(Math.max(0, projected - ceiling));
+  return {
+    allowed: projected <= ceiling + 0.001,
+    ceiling,
+    used,
+    projected,
+    remaining,
+    exceededBy,
+  };
+}
+
+export function checkUserRemittanceCeilingStatus(params: {
+  user?: AppUser | null;
+  currentBoxBalance: number;
+  newAmount?: number;
+  cashBoxes?: CashBox[];
+}): CeilingCheckResult {
+  const { user, currentBoxBalance, newAmount = 0, cashBoxes = [] } = params;
+  if (!user || user.role === 'admin') {
+    return { allowed: true, ceiling: null, used: currentBoxBalance, projected: currentBoxBalance + newAmount, remaining: null, exceededBy: 0 };
+  }
+  const assignedBox = user.assigned_cash_box_id != null
+    ? cashBoxes.find(b => b.id === user.assigned_cash_box_id)
+    : undefined;
+  const rawCeiling = user.assigned_remittance_ceiling ?? assignedBox?.remittance_ceiling ?? null;
+  if (rawCeiling == null || rawCeiling <= 0) {
+    return { allowed: true, ceiling: null, used: currentBoxBalance, projected: currentBoxBalance + newAmount, remaining: null, exceededBy: 0 };
+  }
+  const ceiling = roundMoney(rawCeiling);
+  const used = roundMoney(Math.max(0, currentBoxBalance));
+  const projected = roundMoney(used + Math.max(0, newAmount));
+  const remaining = roundMoney(Math.max(0, ceiling - used));
+  const exceededBy = roundMoney(Math.max(0, projected - ceiling));
+  return {
+    allowed: projected <= ceiling + 0.001,
+    ceiling,
+    used,
+    projected,
+    remaining,
+    exceededBy,
+  };
+}
+
+export function getUserProductStockLimit(params: {
+  user?: AppUser | null;
+  product: Pick<Product, 'id' | 'stock_quantity'>;
+  allocations?: StockAllocation[];
+}): number {
+  const { user, product, allocations = [] } = params;
+  const mainStock = Math.max(0, Number(product.stock_quantity || 0));
+  if (!user || user.role === 'admin' || !user.offline_stock_only || user.id == null || product.id == null) {
+    return mainStock;
+  }
+  const alloc = allocations.find(a => a.user_id === user.id && a.product_id === product.id);
+  return Math.max(0, Number(alloc?.allocated_quantity || 0));
 }

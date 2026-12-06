@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { motion } from 'motion/react';
-import { Database, X, AlertCircle, CheckCircle2, Sparkles, RotateCcw, ShieldAlert, FileText } from 'lucide-react';
+import { Wallet, X, CheckCircle2, Sparkles, RotateCcw } from 'lucide-react';
 import { Button } from '../ui/Button';
 
 export interface SettleModalProps {
@@ -50,8 +50,6 @@ export const SettleModal: React.FC<SettleModalProps> = ({
   const [settleNotes, setSettleNotes] = useState('');
 
   const floatVal = Math.max(0, Number(openingFloat) || 0);
-  const computedGrossBeforeSuppliers =
-    grossCashBoxBeforeCycleSuppliers ?? (activeOutstandingCash + currentCycleSupplierPaymentsTotal);
   const computedPriorBalance = priorCyclesUnsettledBalance ?? carriedForwardDeficit;
   const adjustedTargetCash = activeOutstandingCash + floatVal;
   const expectedPhysicalNow = Math.max(0, adjustedTargetCash - currentCycleUnpaidWithdrawalsTotal);
@@ -111,67 +109,74 @@ export const SettleModal: React.FC<SettleModalProps> = ({
           </button>
 
           <div className="relative z-10 flex flex-col items-center gap-2">
-            <div className="w-14 h-14 bg-white/20 rounded-2xl flex items-center justify-center backdrop-blur-md shadow-inner border border-white/20 rotate-3">
-              <Database className="w-8 h-8 text-white" />
+            <div className="w-12 h-12 bg-white/20 rounded-2xl flex items-center justify-center backdrop-blur-md shadow-inner border border-white/20">
+              <Wallet className="w-6 h-6 text-white" />
             </div>
             <div>
-              <h3 className="text-xl font-black">بطاقة مطابقة وجرد الصندوق (حركة الخزينة)</h3>
+              <h3 className="text-xl font-black">مطابقة وجرد الصندوق</h3>
               {cashBoxName && (
                 <span className="inline-block mt-1 px-3 py-0.5 rounded-full bg-white/20 border border-white/25 text-xs font-black text-yellow-200">
-                  🏦 الصندوق المحدد للتصفية: {cashBoxName}
+                  🏦 {cashBoxName}
                 </span>
               )}
-              <p className="text-violet-100 text-[11px] mt-1 opacity-90">مطابقة المقبوضات النقدية، الرصيد المرحّل، دفعات الموردين، والعهدة الافتتاحية</p>
+              <p className="text-violet-100 text-xs mt-1 opacity-90">تصفية وتسليم السيولة النقدية الحالية</p>
             </div>
           </div>
         </div>
 
-        <div className="p-5 sm:p-6 space-y-5 overflow-y-auto custom-scrollbar">
-          {/* Detailed Summary Card */}
-          <div className="bg-slate-50 p-4 rounded-3xl border border-slate-200/60 space-y-4">
-            <h4 className="text-xs font-black text-slate-700 flex items-center gap-2">
-              <FileText className="w-4 h-4 text-violet-600" />
-              أولاً: حركات السيولة النقدية الفعلية (صندوق الكاش)
-            </h4>
-
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
-              <div className="bg-white p-3 rounded-xl border border-slate-200/60 shadow-sm">
-                <span className="text-[9px] text-slate-500 font-black block mb-1">مبيعات نقدية مباشرة</span>
-                <span className="font-black text-slate-800 font-mono text-xs">{formatPrice(currentCycleCashSales)}</span>
-                {currentCycleCancelledCashTotal > 0 && (
-                  <span className="text-[8.5px] text-rose-600 font-bold block mt-0.5">
-                    مرتجع/ملغى: -{formatPrice(currentCycleCancelledCashTotal)}
-                  </span>
-                )}
+        <div className="p-5 sm:p-6 space-y-4 overflow-y-auto custom-scrollbar">
+          {/* ملخص أهم أرقام الصندوق بشكل مبسط وواضح */}
+          <div className="bg-slate-50 p-4 rounded-3xl border border-slate-200/70 space-y-3.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="bg-gradient-to-br from-emerald-600 to-teal-700 p-4 rounded-2xl text-white shadow-sm space-y-1">
+                <span className="text-[11px] font-bold text-emerald-100 block">💵 النقد المتوقع بالدرج الآن</span>
+                <p className="text-xl font-black font-mono text-white">{formatPrice(expectedPhysicalNow)}</p>
+                <span className="text-[10px] text-emerald-100/85 block">المبلغ الفعلي المفترض وجوده (مع الفكة)</span>
               </div>
-              <div className="bg-white p-3 rounded-xl border border-slate-200/60 shadow-sm">
-                <span className="text-[9px] text-emerald-600 font-black block mb-1">تحصيل وسداد ديون</span>
-                <span className="font-black text-emerald-700 font-mono text-xs">+{formatPrice(currentCycleDebtPaymentsTotal)}</span>
-              </div>
-              <div className={`p-3 rounded-xl border shadow-sm ${computedPriorBalance > 0 ? 'bg-rose-50 border-rose-100' : computedPriorBalance < 0 ? 'bg-emerald-50 border-emerald-100' : 'bg-white border-slate-200/60'}`}>
-                <span className={`text-[9px] font-black block mb-1 ${computedPriorBalance > 0 ? 'text-rose-600' : computedPriorBalance < 0 ? 'text-emerald-600' : 'text-slate-400'}`}>
-                  {computedPriorBalance < 0 ? 'فائض مرحل سابق' : 'مخزن / مرحل سابق'}
-                </span>
-                <span className={`font-black font-mono text-xs ${computedPriorBalance > 0 ? 'text-rose-700' : computedPriorBalance < 0 ? 'text-emerald-700' : 'text-slate-500'}`}>
-                  {formatPrice(Math.abs(computedPriorBalance))}
-                </span>
-              </div>
-              <div className="bg-violet-50/80 p-3 rounded-xl border border-violet-200/60 shadow-sm">
-                <span className="text-[9px] text-violet-600 font-black block mb-1">مدفوعات للموردين</span>
-                <span className="font-black text-violet-700 font-mono text-xs">-{formatPrice(currentCycleSupplierPaymentsTotal)}</span>
+              <div className="bg-gradient-to-br from-violet-600 to-indigo-700 p-4 rounded-2xl text-white shadow-sm space-y-1">
+                <span className="text-[11px] font-bold text-violet-100 block">🎯 صافي المستحق للتسوية</span>
+                <p className="text-xl font-black font-mono text-yellow-200">{formatPrice(adjustedTargetCash)}</p>
+                <span className="text-[10px] text-violet-100/85 block">الإجمالي المطلوب عند إغلاق الدورة</span>
               </div>
             </div>
 
-            {/* Opening Float Input */}
-            <div className="bg-white p-3 rounded-2xl border border-slate-200/60 flex items-center justify-between gap-4">
-              <div className="flex flex-col text-right">
-                <span className="text-xs font-black text-slate-800">الرصيد الافتتاحي للوردية (عهدة الفكة بالدرج):</span>
-                <span className="text-[10px] text-slate-500">تُحسب في الجرد دون احتسابها فائضاً على الدورة القادمة</span>
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+              <div className="bg-white p-3 rounded-xl border border-slate-200/70 shadow-xs">
+                <span className="text-[10px] text-slate-500 font-bold block mb-1">💵 المبيعات النقدية</span>
+                <span className="font-black text-slate-800 font-mono text-xs">{formatPrice(currentCycleCashSales)}</span>
+                {currentCycleCancelledCashTotal > 0 && (
+                  <span className="text-[9px] text-rose-600 font-bold block mt-0.5">
+                    مرتجع: -{formatPrice(currentCycleCancelledCashTotal)}
+                  </span>
+                )}
               </div>
-              <div className="relative w-36">
-                <input 
+              <div className="bg-white p-3 rounded-xl border border-slate-200/70 shadow-xs">
+                <span className="text-[10px] text-emerald-600 font-bold block mb-1">📥 تحصيل الديون</span>
+                <span className="font-black text-emerald-700 font-mono text-xs">+{formatPrice(currentCycleDebtPaymentsTotal)}</span>
+              </div>
+              <div className="bg-white p-3 rounded-xl border border-slate-200/70 shadow-xs">
+                <span className="text-[10px] text-violet-600 font-bold block mb-1">🏢 للموردين</span>
+                <span className="font-black text-violet-700 font-mono text-xs">-{formatPrice(currentCycleSupplierPaymentsTotal)}</span>
+              </div>
+              <div className="bg-amber-50/80 p-3 rounded-xl border border-amber-200/60 shadow-xs">
+                <span className="text-[10px] text-amber-700 font-bold block mb-1">📌 المبيعات الآجلة</span>
+                <span className="font-black text-amber-800 font-mono text-xs">{formatPrice(currentCycleGrossDebtAdded)}</span>
+                <span className="text-[9px] text-amber-700/80 font-bold block mt-0.5">
+                  ذمم العملاء: {formatPrice(totalAllCustomersDebt)}
+                </span>
+              </div>
+            </div>
+
+            {/* العهدة الافتتاحية (الفكة) */}
+            <div className="bg-white p-3 rounded-2xl border border-slate-200/70 flex items-center justify-between gap-3">
+              <div className="flex flex-col text-right">
+                <span className="text-xs font-black text-slate-800">الفكة / العهدة الافتتاحية بالدرج</span>
+                <span className="text-[10px] text-slate-500">تُضاف مؤقتاً لمطابقة عدّ الدرج فقط</span>
+              </div>
+              <div className="w-32 shrink-0">
+                <input
                   type="number"
-                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-black font-mono text-sm text-center text-slate-800 focus:outline-none focus:ring-2 focus:ring-violet-500"
+                  className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl font-black font-mono text-sm text-center text-slate-800 focus:outline-none focus:ring-2 focus:ring-violet-500"
                   value={openingFloat}
                   onChange={(e) => setOpeningFloat(e.target.value)}
                   placeholder="0"
@@ -179,41 +184,31 @@ export const SettleModal: React.FC<SettleModalProps> = ({
               </div>
             </div>
 
-            {/* Separated Credit Sales Box */}
-            <div className="bg-amber-50/70 p-3.5 rounded-2xl border border-amber-200/60 space-y-1.5 text-xs">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2 text-amber-900 font-bold">
-                  <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0" />
-                  <span>📌 صافي الآجل بالدورة (خارج جرد الصندوق النقدي):</span>
-                </div>
-                <span className="font-mono text-amber-800 font-black">{formatPrice(currentCycleDebtTotal)}</span>
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-amber-800/80 font-bold pt-1 border-t border-amber-200/50">
-                <span>آجل جديد: {formatPrice(currentCycleGrossDebtAdded)} − تحصيل (دخل للكاش): {formatPrice(currentCycleDebtPaymentsTotal)}</span>
-                <span className="font-mono">إجمالي ذمم العملاء: {formatPrice(totalAllCustomersDebt)}</span>
-              </div>
-            </div>
-
-            {currentCycleUnpaidWithdrawalsTotal > 0 && (
-              <div className="bg-rose-50 border border-rose-200/60 p-3 rounded-2xl flex justify-between items-center text-xs text-rose-900 font-bold">
-                <span>💸 مسحوبات وسلف معلقة السداد (سندات بالدرج):</span>
-                <span className="font-mono text-rose-700 font-black">-{formatPrice(currentCycleUnpaidWithdrawalsTotal)}</span>
+            {/* تنبيهات تظهر فقط عند وجود رصيد مرحّل أو سلف معلقة */}
+            {(computedPriorBalance !== 0 || currentCycleUnpaidWithdrawalsTotal > 0 || currentCycleDebtTotal !== 0) && (
+              <div className="flex flex-wrap gap-2 text-[11px] font-bold">
+                {computedPriorBalance !== 0 && (
+                  <span className={`px-2.5 py-1 rounded-xl border ${
+                    computedPriorBalance < 0
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                      : 'bg-rose-50 border-rose-200 text-rose-700'
+                  }`}>
+                    {computedPriorBalance < 0 ? 'فائض سابق: +' : 'مرحل سابق: '}
+                    <span className="font-mono font-black">{formatPrice(Math.abs(computedPriorBalance))}</span>
+                  </span>
+                )}
+                {currentCycleUnpaidWithdrawalsTotal > 0 && (
+                  <span className="px-2.5 py-1 rounded-xl bg-rose-50 border border-rose-200 text-rose-700">
+                    💸 سلف معلقة بالدرج: <span className="font-mono font-black">-{formatPrice(currentCycleUnpaidWithdrawalsTotal)}</span>
+                  </span>
+                )}
+                {currentCycleDebtTotal !== 0 && (
+                  <span className="px-2.5 py-1 rounded-xl bg-amber-50 border border-amber-200 text-amber-800">
+                    صافي آجل الدورة: <span className="font-mono font-black">{formatPrice(currentCycleDebtTotal)}</span>
+                  </span>
+                )}
               </div>
             )}
-
-            <div className="bg-gradient-to-r from-violet-600 to-indigo-700 p-4 rounded-2xl shadow-lg shadow-indigo-100 space-y-2 text-white">
-              <div className="flex justify-between items-center text-[11px] bg-white/10 px-3 py-1.5 rounded-xl border border-white/10">
-                <span className="font-bold text-emerald-100">🏦 إجمالي النقد المتاح بالصندوق (قبل خصم الموردين):</span>
-                <span className="font-black font-mono text-white">{formatPrice(computedGrossBeforeSuppliers)}</span>
-              </div>
-              <div className="flex justify-between items-center text-xs">
-                <div className="flex flex-col text-right">
-                  <span className="text-[11px] font-black">🎯 صافي الرصيد المطلوب للتسوية</span>
-                  <span className="text-[9px] opacity-80">(النقد المتاح {formatPrice(computedGrossBeforeSuppliers)} − موردين {formatPrice(currentCycleSupplierPaymentsTotal)} + الفكة {formatPrice(floatVal)})</span>
-                </div>
-                <span className="text-base font-black font-mono">{formatPrice(adjustedTargetCash)}</span>
-              </div>
-            </div>
           </div>
 
           {/* Interaction Section */}

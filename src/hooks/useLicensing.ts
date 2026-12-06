@@ -1,28 +1,27 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { db } from '../db';
-import { 
-  generateDeviceID, 
-  generateLicenseKey, 
-  verifyLicenseKey, 
-  initializeLicensingVault, 
-  activateLicenseInVault, 
+import {
+  generateLicenseKey,
+  initializeLicensingVault,
+  activateLicenseInVault,
   deactivateLicenseInVault,
-  isSystemLicensingKey 
+  clearWorkspaceEntitlement,
+  type WorkspaceEntitlement
 } from '../utils/licensing';
-import { 
-  submitActivationRequest, 
-  subscribeToDeviceActivation, 
-  subscribeToAllActivationRequests, 
-  approveRequestInCloud, 
-  rejectRequestInCloud, 
+import {
+  submitActivationRequest,
+  subscribeToDeviceActivation,
+  approveRequestInCloud,
+  rejectRequestInCloud,
   deleteRequestFromCloud,
-  ActivationRequest 
+  ActivationRequest
 } from '../services/firebase';
 
 export interface LicensingState {
   deviceID: string;
   isActivated: boolean;
   activationDetails: { licenseKey: string; expiresAt: string; activatedAt: string; isCloud?: boolean } | null;
+  workspaceEntitlement: WorkspaceEntitlement | null;
   trialDaysLeft: number;
   isInTrial: boolean;
   activationDaysLeft: number | null;
@@ -39,20 +38,8 @@ export interface LicensingState {
   setGeneratorDuration: (dur: number) => void;
   generatedKeyResult: string;
   setGeneratedKeyResult: (res: string) => void;
-  isDeveloperMode: boolean;
-  setIsDeveloperMode: (dev: boolean) => void;
-  developerPinInput: string;
-  setDeveloperPinInput: (pin: string) => void;
-  developerPinError: string;
-  setDeveloperPinError: (err: string) => void;
   activeDevTab: 'generator' | 'requests';
   setActiveDevTab: (tab: 'generator' | 'requests') => void;
-  devClickCount: number;
-  setDevClickCount: React.Dispatch<React.SetStateAction<number>>;
-  showHiddenAdminInput: boolean;
-  setShowHiddenAdminInput: (show: boolean) => void;
-  diagnosticAttempts: number;
-  isDiagnosticLocked: boolean;
   clientStoreName: string;
   setClientStoreName: (name: string) => void;
   clientPhone: string;
@@ -60,29 +47,28 @@ export interface LicensingState {
   cloudRequest: ActivationRequest | null;
   isSubmittingRequest: boolean;
   allCloudRequests: ActivationRequest[];
-  showAdminLogin: boolean;
-  setShowAdminLogin: (show: boolean) => void;
+  setAllCloudRequests: React.Dispatch<React.SetStateAction<ActivationRequest[]>>;
   requestDurations: Record<string, number>;
   setRequestDurations: React.Dispatch<React.SetStateAction<Record<string, number>>>;
-  
+
   // Handlers
+  refreshLicensingFromVault: () => Promise<void>;
   handleActivateApp: (keyToUse?: string, isCloud?: boolean) => Promise<void>;
   handleDeactivateApp: (setConfirmAction: any, showNotification: any) => Promise<void>;
-  handleRequestCloudActivation: (showNotification: any) => Promise<void>;
+  handleDisconnectWorkspaceEntitlement: (showNotification?: any) => Promise<void>;
+  handleRequestCloudActivation: (showNotification: any, customDuration?: number, forcedRenewal?: boolean) => Promise<void>;
   handleApproveCloudRequest: (req: ActivationRequest, duration: number, showNotification: any) => Promise<void>;
   handleRejectCloudRequest: (deviceId: string, storeName: string, setRejectingDevice: any, setRejectReasonText: any) => void;
   confirmRejectCloudRequest: (rejectingDevice: any, rejectReasonText: string, setRejectingDevice: any, setRejectReasonText: any, showNotification: any) => Promise<void>;
   handleDeleteCloudRequest: (deviceId: string, setConfirmAction: any, showNotification: any) => Promise<void>;
   handleGenerateLicense: (showNotification: any) => void;
-  handleVerifyDeveloperPIN: (showNotification: any) => Promise<void>;
 }
 
 export function useLicensing(appSettingsRaw: any[] | undefined): LicensingState {
-  const appSettings = appSettingsRaw || [];
-  
   const [deviceID, setDeviceID] = useState<string>('');
   const [isActivated, setIsActivated] = useState<boolean>(false);
   const [activationDetails, setActivationDetails] = useState<{ licenseKey: string; expiresAt: string; activatedAt: string; isCloud?: boolean } | null>(null);
+  const [workspaceEntitlement, setWorkspaceEntitlement] = useState<WorkspaceEntitlement | null>(null);
   const [trialDaysLeft, setTrialDaysLeft] = useState<number>(7);
   const [isInTrial, setIsInTrial] = useState<boolean>(true);
   const [activationDaysLeft, setActivationDaysLeft] = useState<number | null>(null);
@@ -90,18 +76,11 @@ export function useLicensing(appSettingsRaw: any[] | undefined): LicensingState 
   const [activationModalOpen, setActivationModalOpen] = useState<boolean>(false);
   const [activationKeyInput, setActivationKeyInput] = useState<string>('');
   const [activationError, setActivationError] = useState<string>('');
-  
+
   const [generatorDeviceIDInput, setGeneratorDeviceIDInput] = useState<string>('');
   const [generatorDuration, setGeneratorDuration] = useState<number>(30);
   const [generatedKeyResult, setGeneratedKeyResult] = useState<string>('');
-  const [isDeveloperMode, setIsDeveloperMode] = useState<boolean>(false);
-  const [developerPinInput, setDeveloperPinInput] = useState<string>('');
-  const [developerPinError, setDeveloperPinError] = useState<string>('');
   const [activeDevTab, setActiveDevTab] = useState<'generator' | 'requests'>('requests');
-  const [devClickCount, setDevClickCount] = useState<number>(0);
-  const [showHiddenAdminInput, setShowHiddenAdminInput] = useState<boolean>(false);
-  const [diagnosticAttempts, setDiagnosticAttempts] = useState<number>(0);
-  const [isDiagnosticLocked, setIsDiagnosticLocked] = useState<boolean>(false);
 
   const [clientStoreName, setClientStoreName] = useState<string>(() => {
     return typeof localStorage !== 'undefined' ? (localStorage.getItem('cache_clientStoreName') || '') : '';
@@ -109,89 +88,80 @@ export function useLicensing(appSettingsRaw: any[] | undefined): LicensingState 
   const [clientPhone, setClientPhone] = useState<string>(() => {
     return typeof localStorage !== 'undefined' ? (localStorage.getItem('cache_clientPhone') || '') : '';
   });
-  const [requestedRenewalDuration, setRequestedRenewalDuration] = useState<number>(365);
+  const [requestedRenewalDuration] = useState<number>(365);
   const [cloudRequest, setCloudRequest] = useState<ActivationRequest | null>(null);
   const [isSubmittingRequest, setIsSubmittingRequest] = useState<boolean>(false);
   const [allCloudRequests, setAllCloudRequests] = useState<ActivationRequest[]>([]);
-  const [showAdminLogin, setShowAdminLogin] = useState<boolean>(false);
   const [requestDurations, setRequestDurations] = useState<Record<string, number>>({});
+
+  const refreshLicensingFromVault = useCallback(async () => {
+    const vault = await initializeLicensingVault();
+
+    setDeviceID(vault.deviceID);
+    setIsActivated(vault.isActivated);
+    setActivationDetails(vault.activationDetails);
+    setWorkspaceEntitlement(vault.workspaceEntitlement || null);
+    setActivationDaysLeft(vault.activationDaysLeft);
+
+    try {
+      const devRec = await db.settings.where('key').equals('deviceID').first();
+      if (!devRec) {
+        await db.settings.add({ key: 'deviceID', value: vault.deviceID });
+      } else if (devRec.value !== vault.deviceID) {
+        await db.settings.update(devRec.id!, { value: vault.deviceID });
+      }
+
+      const instRec = await db.settings.where('key').equals('firstInstallDate').first();
+      if (!instRec) {
+        await db.settings.add({ key: 'firstInstallDate', value: vault.firstInstallDate });
+      }
+
+      const actRec = await db.settings.where('key').equals('activationDetails').first();
+      if (vault.activationDetails) {
+        if (!actRec) {
+          await db.settings.add({ key: 'activationDetails', value: vault.activationDetails });
+        } else {
+          await db.settings.update(actRec.id!, { value: vault.activationDetails });
+        }
+      } else if (actRec) {
+        await db.settings.delete(actRec.id!);
+      }
+    } catch (_) {}
+
+    const installDate = new Date(vault.firstInstallDate);
+    const now = new Date();
+    const trialMs = 7 * 24 * 60 * 60 * 1000;
+    const elapsedMs = now.getTime() - installDate.getTime();
+    const daysLeft = Math.max(0, Math.ceil((trialMs - elapsedMs) / (1000 * 60 * 60 * 24)));
+    setTrialDaysLeft(daysLeft);
+    setIsInTrial(elapsedMs < trialMs);
+
+    setIsLicensingLoading(false);
+  }, []);
 
   useEffect(() => {
     if (appSettingsRaw === undefined) return;
-
-    const initLicensing = async () => {
-      // 1. Initialize from tamper-proof multi-tier vault (Isolated IndexedDB + LocalStorage)
-      const vault = await initializeLicensingVault();
-      
-      setDeviceID(vault.deviceID);
-      setIsActivated(vault.isActivated);
-      setActivationDetails(vault.activationDetails);
-      setActivationDaysLeft(vault.activationDaysLeft);
-
-      // Keep Dexie settings synchronized as mirror
-      try {
-        const devRec = await db.settings.where('key').equals('deviceID').first();
-        if (!devRec) {
-          await db.settings.add({ key: 'deviceID', value: vault.deviceID });
-        } else if (devRec.value !== vault.deviceID) {
-          await db.settings.update(devRec.id!, { value: vault.deviceID });
-        }
-
-        const instRec = await db.settings.where('key').equals('firstInstallDate').first();
-        if (!instRec) {
-          await db.settings.add({ key: 'firstInstallDate', value: vault.firstInstallDate });
-        }
-
-        const actRec = await db.settings.where('key').equals('activationDetails').first();
-        if (vault.activationDetails) {
-          if (!actRec) {
-            await db.settings.add({ key: 'activationDetails', value: vault.activationDetails });
-          } else {
-            await db.settings.update(actRec.id!, { value: vault.activationDetails });
-          }
-        } else if (actRec) {
-          await db.settings.delete(actRec.id!);
-        }
-      } catch (_) {}
-
-      // Calculate trial days remaining (7 days trial)
-      const installDate = new Date(vault.firstInstallDate);
-      const now = new Date();
-      const trialMs = 7 * 24 * 60 * 60 * 1000;
-      const elapsedMs = now.getTime() - installDate.getTime();
-      const daysLeft = Math.max(0, Math.ceil((trialMs - elapsedMs) / (1000 * 60 * 60 * 24)));
-      setTrialDaysLeft(daysLeft);
-      setIsInTrial(elapsedMs < trialMs);
-
-      setIsLicensingLoading(false);
-    };
-
-    initLicensing();
-  }, [appSettingsRaw]);
+    refreshLicensingFromVault();
+  }, [appSettingsRaw, refreshLicensingFromVault]);
 
   useEffect(() => {
     if (!deviceID) return;
-    
-    // Skip subscribing if offline to ensure 100% resilient offline operation
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       return;
     }
 
     const unsubscribe = subscribeToDeviceActivation(deviceID, (request) => {
       if (!request) {
-        // Missing request or offline snapshot -> Keep local activation state untouched!
         setCloudRequest(null);
         return;
       }
 
       setCloudRequest(request);
-      
-      // Auto-deactivation ONLY if explicitly rejected by owner while connected
+
       if (request.status === 'rejected') {
         performSilentDeactivation();
       }
-      
-      // Auto-activation on the fly when approved
+
       if (request.status === 'approved' && request.licenseKey) {
         const currentKey = activationDetails?.licenseKey;
         if (currentKey !== request.licenseKey) {
@@ -199,20 +169,9 @@ export function useLicensing(appSettingsRaw: any[] | undefined): LicensingState 
         }
       }
     });
-    
+
     return () => unsubscribe();
   }, [deviceID, activationDetails]);
-
-  useEffect(() => {
-    if (!isDeveloperMode) return;
-    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-    
-    const unsubscribe = subscribeToAllActivationRequests((requests) => {
-      setAllCloudRequests(requests);
-    });
-    
-    return () => unsubscribe();
-  }, [isDeveloperMode]);
 
   const performSilentDeactivation = async () => {
     try {
@@ -222,8 +181,10 @@ export function useLicensing(appSettingsRaw: any[] | undefined): LicensingState 
         await db.settings.delete(existing.id);
       }
       setActivationDetails(null);
-      setIsActivated(false);
-      setActivationDaysLeft(null);
+      setIsActivated(!!workspaceEntitlement);
+      if (!workspaceEntitlement) {
+        setActivationDaysLeft(null);
+      }
     } catch (err) {
       console.error("Failed to perform silent deactivation:", err);
     }
@@ -248,7 +209,6 @@ export function useLicensing(appSettingsRaw: any[] | undefined): LicensingState 
     setActivationError('');
     setActivationKeyInput('');
 
-    // Mirror to Dexie settings
     try {
       const existing = await db.settings.where('key').equals('activationDetails').first();
       if (existing && existing.id) {
@@ -266,11 +226,13 @@ export function useLicensing(appSettingsRaw: any[] | undefined): LicensingState 
       onConfirm: async () => {
         try {
           deactivateLicenseInVault();
+          await clearWorkspaceEntitlement();
           const existing = await db.settings.where('key').equals('activationDetails').first();
           if (existing && existing.id) {
             await db.settings.delete(existing.id);
           }
           setActivationDetails(null);
+          setWorkspaceEntitlement(null);
           setIsActivated(false);
           setActivationDaysLeft(null);
           showNotification('تم إلغاء تفعيل الترخيص الحالي بنجاح', 'success');
@@ -281,6 +243,14 @@ export function useLicensing(appSettingsRaw: any[] | undefined): LicensingState 
         setConfirmAction(null);
       }
     });
+  };
+
+  const handleDisconnectWorkspaceEntitlement = async (showNotification?: any) => {
+    await clearWorkspaceEntitlement();
+    await refreshLicensingFromVault();
+    if (showNotification) {
+      showNotification('تم فصل الجهاز عن مساحة العمل السحابية بنجاح', 'info');
+    }
   };
 
   const handleRequestCloudActivation = async (showNotification: any, customDuration?: number, forcedRenewal?: boolean) => {
@@ -301,7 +271,7 @@ export function useLicensing(appSettingsRaw: any[] | undefined): LicensingState 
     const durationToUse = customDuration || requestedRenewalDuration || 365;
     const isRenewalReq = forcedRenewal || isActivated || Boolean(cloudRequest);
     const reqType = isRenewalReq ? 'renewal' : 'initial';
-    
+
     setIsSubmittingRequest(true);
     try {
       await submitActivationRequest(deviceID, clientStoreName, clientPhone, reqType, durationToUse);
@@ -316,66 +286,6 @@ export function useLicensing(appSettingsRaw: any[] | undefined): LicensingState 
       showNotification('حدث خطأ أثناء إرسال الطلب، يرجى التحقق من اتصالك بالإنترنت والتحميل مجدداً', 'error');
     } finally {
       setIsSubmittingRequest(false);
-    }
-  };
-
-  const hashPIN = async (pin: string): Promise<string> => {
-    const msgBuffer = new TextEncoder().encode(pin);
-    const hashBuffer = await window.crypto.subtle.digest('SHA-256', msgBuffer);
-    const hashArray = Array.from(new Uint8Array(hashBuffer));
-    return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
-  };
-
-  const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-
-  const handleVerifyDeveloperPIN = async (showNotification: any) => {
-    // Remove the lock check to maintain the camouflage indefinitely
-    // if (isDiagnosticLocked) { ... }
-
-    const pin = developerPinInput.trim();
-    if (!pin) return;
-
-    await sleep(2000);
-
-    const pinHash = await hashPIN(pin);
-    const customChecksum = typeof localStorage !== 'undefined' ? localStorage.getItem('_sys_diag_checksum_v2') : null;
-
-    const correctHashLower = '260d09dc568bb75d644b8b37b1121cad026a6f0ca10ea41963dd0ee9d43d7b11';
-    const correctHashUpper = '0d46e9b09bcdf3be2987d5756defd65b4344b55f281f62b950c738ae67b843e4';
-
-    const isValid = customChecksum 
-      ? (pinHash === customChecksum)
-      : (pinHash === correctHashLower || pinHash === correctHashUpper || pin === '8080');
-
-    if (isValid) {
-      setIsDeveloperMode(true);
-      setDeveloperPinError('');
-      setDeveloperPinInput('');
-      setDiagnosticAttempts(0);
-      showNotification('🔓 تم تفعيل بروتوكول التشخيص الكامل والتحقق من النواة بنجاح!', 'success');
-
-      if (!isActivated && deviceID) {
-        const key = generateLicenseKey(deviceID, 9999);
-        const details = {
-          licenseKey: key,
-          expiresAt: 'lifetime',
-          activatedAt: new Date().toISOString()
-        };
-        const existing = await db.settings.where('key').equals('activationDetails').first();
-        if (existing) {
-          await db.settings.update(existing.id!, { value: details });
-        } else {
-          await db.settings.add({ key: 'activationDetails', value: details });
-        }
-        setActivationDetails(details);
-        setIsActivated(true);
-        showNotification('تم تفعيل جهاز المالك بنجاح مدى الحياة ♾️', 'success');
-      }
-    } else {
-      // Camouflage: act like it succeeded in syncing a cache, without throwing any error
-      setDeveloperPinError('');
-      setDeveloperPinInput('');
-      showNotification('✅ تمت مزامنة ذاكرة العرض المحلية واسترداد البيانات بنجاح!', 'success');
     }
   };
 
@@ -439,6 +349,7 @@ export function useLicensing(appSettingsRaw: any[] | undefined): LicensingState 
     deviceID,
     isActivated,
     activationDetails,
+    workspaceEntitlement,
     trialDaysLeft,
     isInTrial,
     activationDaysLeft,
@@ -455,20 +366,8 @@ export function useLicensing(appSettingsRaw: any[] | undefined): LicensingState 
     setGeneratorDuration,
     generatedKeyResult,
     setGeneratedKeyResult,
-    isDeveloperMode,
-    setIsDeveloperMode,
-    developerPinInput,
-    setDeveloperPinInput,
-    developerPinError,
-    setDeveloperPinError,
     activeDevTab,
     setActiveDevTab,
-    devClickCount,
-    setDevClickCount,
-    showHiddenAdminInput,
-    setShowHiddenAdminInput,
-    diagnosticAttempts,
-    isDiagnosticLocked,
     clientStoreName,
     setClientStoreName,
     clientPhone,
@@ -476,19 +375,19 @@ export function useLicensing(appSettingsRaw: any[] | undefined): LicensingState 
     cloudRequest,
     isSubmittingRequest,
     allCloudRequests,
-    showAdminLogin,
-    setShowAdminLogin,
+    setAllCloudRequests,
     requestDurations,
     setRequestDurations,
 
+    refreshLicensingFromVault,
     handleActivateApp,
     handleDeactivateApp,
+    handleDisconnectWorkspaceEntitlement,
     handleRequestCloudActivation,
     handleApproveCloudRequest,
     handleRejectCloudRequest,
     confirmRejectCloudRequest,
     handleDeleteCloudRequest,
-    handleGenerateLicense,
-    handleVerifyDeveloperPIN
+    handleGenerateLicense
   };
 }

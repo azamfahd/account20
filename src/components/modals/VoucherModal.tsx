@@ -22,13 +22,19 @@ export interface VoucherData {
   type: 'receipt' | 'payment'; // receipt = سند قبض, payment = سند صرف
   voucherNumber: string;
   date: string;
-  partyName: string; // Customer or Supplier name
+  partyName: string; // Customer or Supplier or CashBox or Employee name
   partyPhone?: string;
   amount: number;
   previousBalance: number;
   newBalance: number;
   notes?: string;
   paymentMethod?: 'cash' | 'transfer' | 'network';
+  categoryLabel?: string;
+  cashBoxName?: string;
+  targetCashBoxName?: string;
+  createdBy?: string;
+  approvalStatus?: 'approved' | 'pending' | 'rejected';
+  approvedBy?: string;
 }
 
 export interface VoucherModalProps {
@@ -218,16 +224,31 @@ _تم إصدار السند إلكترونياً وبشكل موثق_`;
                 <Receipt className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="font-extrabold text-base text-slate-800 flex items-center gap-2">
+                <h3 className="font-extrabold text-base text-slate-800 flex flex-wrap items-center gap-2">
                   {voucherTitle}
                   <span className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
                     isReceipt ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
                   }`}>
                     {voucher.voucherNumber}
                   </span>
+                  {voucher.approvalStatus && (
+                    <span className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
+                      voucher.approvalStatus === 'approved'
+                        ? 'bg-emerald-600 text-white'
+                        : voucher.approvalStatus === 'pending'
+                        ? 'bg-amber-500 text-white'
+                        : 'bg-rose-600 text-white'
+                    }`}>
+                      {voucher.approvalStatus === 'approved'
+                        ? 'معتمد ✅'
+                        : voucher.approvalStatus === 'pending'
+                        ? 'بانتظار الاعتماد ⏳'
+                        : 'مرفوض ❌'}
+                    </span>
+                  )}
                 </h3>
                 <p className="text-xs text-slate-500 font-medium">
-                  {isReceipt ? 'إيصال رسمي معتمد لاستلام الدفعات النقدية والديون' : 'إيصال رسمي معتمد لصرف الدفعات النقدية للموردين'}
+                  {voucher.categoryLabel || (isReceipt ? 'إيصال رسمي معتمد لاستلام الدفعات النقدية والديون' : 'إيصال رسمي معتمد لصرف الدفعات النقدية والمستحقات')}
                 </p>
               </div>
             </div>
@@ -320,6 +341,60 @@ _تم إصدار السند إلكترونياً وبشكل موثق_`;
                     <span className="text-slate-800">الرصيد المتبقي:</span>
                     <span className="text-slate-900">{formatPrice(voucher.newBalance)}</span>
                   </div>
+                  {voucher.cashBoxName && (
+                    <div className="flex justify-between text-[11px] text-slate-600">
+                      <span>الصندوق:</span>
+                      <span className="font-bold text-slate-800">
+                        {voucher.cashBoxName}
+                        {voucher.targetCashBoxName ? ` ➔ ${voucher.targetCashBoxName}` : ''}
+                      </span>
+                    </div>
+                  )}
+                  {voucher.createdBy && (
+                    <div className="flex justify-between text-[11px] text-slate-500">
+                      <span>المحرر:</span>
+                      <span className="font-bold">{voucher.createdBy}</span>
+                    </div>
+                  )}
+                  {voucher.approvalStatus && (
+                    <div className="flex justify-between text-[11px] text-slate-600">
+                      <span>الاعتماد:</span>
+                      <span className="font-black">
+                        {voucher.approvalStatus === 'approved'
+                          ? `معتمد${voucher.approvedBy ? ` (${voucher.approvedBy})` : ''}`
+                          : voucher.approvalStatus === 'pending'
+                          ? 'قيد انتظار الاعتماد'
+                          : 'مرفوض'}
+                      </span>
+                    </div>
+                  )}
+                  {voucher.cashBoxName && (
+                    <div className="flex justify-between text-[11px] text-slate-600">
+                      <span>الصندوق:</span>
+                      <span className="font-bold text-slate-800">
+                        {voucher.cashBoxName}
+                        {voucher.targetCashBoxName ? ` ➔ ${voucher.targetCashBoxName}` : ''}
+                      </span>
+                    </div>
+                  )}
+                  {voucher.createdBy && (
+                    <div className="flex justify-between text-[11px] text-slate-500">
+                      <span>المحرر:</span>
+                      <span className="font-bold">{voucher.createdBy}</span>
+                    </div>
+                  )}
+                  {voucher.approvalStatus && (
+                    <div className="flex justify-between text-[11px] text-slate-600">
+                      <span>الاعتماد:</span>
+                      <span className="font-black">
+                        {voucher.approvalStatus === 'approved'
+                          ? `معتمد${voucher.approvedBy ? ` (${voucher.approvedBy})` : ''}`
+                          : voucher.approvalStatus === 'pending'
+                          ? 'قيد انتظار الاعتماد'
+                          : 'مرفوض'}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 {voucher.notes && (
@@ -393,9 +468,22 @@ _تم إصدار السند إلكترونياً وبشكل موثق_`;
                   <div className="flex items-center gap-2 border-b border-slate-200 pb-2">
                     <span className="font-black text-slate-700 w-28">وذلك عن:</span>
                     <span className="font-bold text-slate-700 flex-1">
-                      {voucher.notes || (isReceipt ? 'سداد دفعة من الحساب وتخفيض المديونية' : 'سداد دفعة نقدية لحساب المورد')}
+                      {voucher.notes || (isReceipt ? 'سداد دفعة من الحساب وتخفيض المديونية' : 'سداد دفعة نقدية معتمدة')}
                     </span>
                   </div>
+
+                  {(voucher.cashBoxName || voucher.categoryLabel || voucher.createdBy) && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 pt-1">
+                      {voucher.cashBoxName && (
+                        <span>
+                          <strong>الصندوق:</strong> {voucher.cashBoxName}
+                          {voucher.targetCashBoxName ? ` ➔ ${voucher.targetCashBoxName}` : ''}
+                        </span>
+                      )}
+                      {voucher.categoryLabel && <span><strong>التصنيف:</strong> {voucher.categoryLabel}</span>}
+                      {voucher.createdBy && <span><strong>المستخدم:</strong> {voucher.createdBy}</span>}
+                    </div>
+                  )}
                 </div>
 
                 {/* Financial Summary */}
@@ -418,12 +506,25 @@ _تم إصدار السند إلكترونياً وبشكل موثق_`;
                 <div className="pt-6 grid grid-cols-3 gap-4 text-center text-xs text-slate-700">
                   <div className="space-y-6">
                     <p className="font-bold">أمين الصندوق / المحاسب</p>
-                    <div className="h-6 border-b border-dotted border-slate-400"></div>
+                    <div className="h-6 border-b border-dotted border-slate-400 text-[10px] text-slate-500">{voucher.createdBy || ''}</div>
                   </div>
-                  <div className="space-y-6">
-                    <p className="font-bold">الختم الرسمي</p>
-                    <div className="w-14 h-14 mx-auto rounded-full border border-dashed border-slate-300 flex items-center justify-center text-[9px] text-slate-400">
-                      الختم
+                  <div className="space-y-2">
+                    <p className="font-bold">ختم الاعتماد</p>
+                    <div className={`w-20 h-14 mx-auto rounded-xl border-2 border-dashed flex flex-col items-center justify-center text-[9px] font-black ${
+                      voucher.approvalStatus === 'pending'
+                        ? 'border-amber-400 text-amber-700 bg-amber-50'
+                        : voucher.approvalStatus === 'rejected'
+                        ? 'border-rose-400 text-rose-700 bg-rose-50'
+                        : 'border-emerald-500 text-emerald-700 bg-emerald-50'
+                    }`}>
+                      <span>
+                        {voucher.approvalStatus === 'pending'
+                          ? 'بانتظار الاعتماد'
+                          : voucher.approvalStatus === 'rejected'
+                          ? 'مرفوض'
+                          : 'معتمد رسمياً'}
+                      </span>
+                      {voucher.approvedBy && <span className="text-[8px] truncate max-w-[70px]">{voucher.approvedBy}</span>}
                     </div>
                   </div>
                   <div className="space-y-6">

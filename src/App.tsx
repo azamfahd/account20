@@ -43,6 +43,9 @@ import { ReceiptModal, type SaleReceiptData } from './components/modals/ReceiptM
 import { CustomerStatementPrintModal } from './components/modals/CustomerStatementPrintModal';
 import { ExpensesModal } from './components/modals/ExpensesModal';
 import { CashBoxManagerModal } from './components/modals/CashBoxManagerModal';
+import { VoucherCenterModal } from './components/modals/VoucherCenterModal';
+import { ApprovalInboxModal } from './components/modals/ApprovalInboxModal';
+import { StockTransferModal } from './components/modals/StockTransferModal';
 import { ExcelSyncCenterModal } from './components/modals/ExcelSyncCenterModal';
 import { BackupOptionsModal } from './components/modals/BackupOptionsModal';
 import { SecureBackupModal } from './components/modals/SecureBackupModal';
@@ -53,12 +56,27 @@ import { checkFileModifiedAndSync } from './services/excelSync';
 import { saveFileToDevice, exportHtmlToPdfFile } from './utils/fileSaver';
 import { importAndRepairDatabaseOffline, convertJsonDatabaseToExcel, convertExcelToDatabaseJson, AuditReport } from './services/dataSanitizer';
 import { executeDirectPrint, printCustomerStatementDoc, printSaleReceiptDoc } from './utils/printUtils';
-import { computeEnterpriseCashBoxSummary, getSaleCheckoutCashPaid, getSaleCheckoutCreditRemaining, roundMoney } from './utils/cashBox';
+import {
+  computeEnterpriseCashBoxSummary,
+  getSaleCheckoutCashPaid,
+  getSaleCheckoutCreditRemaining,
+  roundMoney,
+  checkUserSalesCeilingStatus,
+  checkUserRemittanceCeilingStatus,
+  getUserProductStockLimit
+} from './utils/cashBox';
 import { InstallAppModal } from './components/InstallAppModal';
 import { CheckUpdatesModal } from './components/modals/CheckUpdatesModal';
+import { GoogleAccountModal } from './components/modals/GoogleAccountModal';
 import { OwnerDashboardModal } from './components/modals/OwnerDashboardModal';
 import { OwnerSecurityVerificationModal } from './components/modals/OwnerSecurityVerificationModal';
-import { signOutGoogle } from './services/firebase';
+import {
+  signInWithGoogle,
+  signOutGoogle,
+  subscribeToAuth,
+  isSuperOwner,
+  ensureDefaultAppVersionConfig
+} from './services/firebase';
 import { UpdateNotificationBanner } from './components/UpdateNotificationBanner';
 import { BrowserInstallBanner } from './components/BrowserInstallBanner';
 import { checkAppUpdates, applyOTAUpdate, downloadDirectAPK, installDownloadedAPK, getApkDownloadUrl, compareSemver } from './services/updateService';
@@ -122,22 +140,15 @@ import {
   RefreshCcw,
   Lock,
   Key,
-  MinusCircle
+  MinusCircle,
+  Crown,
+  User,
+  ArrowLeftRight,
+  CheckSquare
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { 
-  BarChart, 
-  Bar, 
-  XAxis, 
-  YAxis, 
-  Tooltip, 
-  ResponsiveContainer,
-  CartesianGrid,
-  Cell,
-  LabelList
-} from 'recharts';
 import { App as CapApp } from '@capacitor/app';
-import { db, seedDatabase, ensureDefaultMainCashBox, Product, Customer, Sale, Supplier, CashBox, CashBoxTransfer, AppUser } from './db';
+import { db, seedDatabase, ensureDefaultMainCashBox, Product, Customer, Sale, Supplier, CashBox, CashBoxTransfer, AppUser, AccountingVoucher, StockTransfer, StockAllocation } from './db';
 import { calculateSupplierAndCashBasisMetrics } from './utils/accounting';
 import { 
   generateDeviceID, 
@@ -146,7 +157,11 @@ import {
   initializeLicensingVault, 
   activateLicenseInVault, 
   deactivateLicenseInVault,
-  isSystemLicensingKey 
+  clearWorkspaceEntitlement,
+  isSystemLicensingKey,
+  hashSecretSalted,
+  verifySaltedSecret,
+  type WorkspaceEntitlement
 } from './utils/licensing';
 import { useLiveQuery } from './hooks/useLiveQuery';
 import { 
@@ -160,6 +175,16 @@ import {
   type AppVersionConfig,
   type ActivationRequest
 } from './services/firebase';
+import {
+  publishPrimaryWorkspaceToCloud,
+  syncWorkspaceByGoogleUser,
+  joinWorkspaceAsSubUser,
+  syncPendingWorkspaceQueue,
+  getSavedPrimaryWorkspaceMeta,
+  enqueueWorkspaceSyncOperation,
+  getPendingSyncQueueCount,
+  type CloudWorkspaceMetadata
+} from './services/workspaceCloud';
 
 const EMPTY_LIST: never[] = [];
 
@@ -431,54 +456,75 @@ export default function App() {
 
     const productMap = new Map(products.map(p => [p.id, p]));
 
-    // --- Daily Sales (Last 7 Days) ---
+    // Aggregate sales once in local calendar time for consistent day/month/year accuracy
+    const dailyMap = new Map<string, { total: number; count: number }>();
+    const monthlyMap = new Map<string, { total: number; count: number }>();
+    const yearlyMap = new Map<string, { total: number; count: number }>();
+    const yearsSet = new Set<string>();
+    const now = new Date();
+    const currentYearStr = String(now.getFullYear());
+    yearsSet.add(currentYearStr);
+
+    allSalesForCashBox.forEach(s => {
+      if (!s.created_at) return;
+      const d = new Date(s.created_at);
+      if (isNaN(d.getTime())) return;
+
+      const yyyy = String(d.getFullYear());
+      const mm = String(d.getMonth() + 1).padStart(2, '0');
+      const dd = String(d.getDate()).padStart(2, '0');
+      const dayKey = `${yyyy}-${mm}-${dd}`;
+      const monthKey = `${yyyy}-${mm}`;
+      const amount = Number(s.total_amount || 0);
+
+      yearsSet.add(yyyy);
+
+      const dEntry = dailyMap.get(dayKey) || { total: 0, count: 0 };
+      dEntry.total += amount;
+      dEntry.count += 1;
+      dailyMap.set(dayKey, dEntry);
+
+      const mEntry = monthlyMap.get(monthKey) || { total: 0, count: 0 };
+      mEntry.total += amount;
+      mEntry.count += 1;
+      monthlyMap.set(monthKey, mEntry);
+
+      const yEntry = yearlyMap.get(yyyy) || { total: 0, count: 0 };
+      yEntry.total += amount;
+      yEntry.count += 1;
+      yearlyMap.set(yyyy, yEntry);
+    });
+
+    // --- Daily Sales (Last 7 Local Days) ---
     const last7Days = Array.from({ length: 7 }, (_, i) => {
-      const d = new Date();
-      d.setDate(d.getDate() - i);
-      return d.toISOString().split('T')[0];
+      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+      const yyyy = String(d.getFullYear());
+      const mm = String(d.getMonth() + 1).padStart(2, '0');
+      const dd = String(d.getDate()).padStart(2, '0');
+      return `${yyyy}-${mm}-${dd}`;
     }).reverse();
 
     const dailySalesData = last7Days.map(date => {
-      const dayTotal = allSalesForCashBox
-        .filter(s => s.created_at.startsWith(date))
-        .reduce((sum, s) => sum + s.total_amount, 0);
-      return { date, total: dayTotal };
+      const bucket = dailyMap.get(date);
+      return { date, total: bucket?.total ?? 0, count: bucket?.count ?? 0 };
     });
 
-    // --- Monthly Sales (Last 12 Months) ---
+    // --- Monthly Sales (Last 12 Local Months) ---
     const last12Months = Array.from({ length: 12 }, (_, i) => {
-      const now = new Date();
       const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
       return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
     }).reverse();
 
     const monthlySalesData = last12Months.map(month => {
-      const monthTotal = allSalesForCashBox
-        .filter(s => s.created_at && s.created_at.startsWith(month))
-        .reduce((sum, s) => sum + s.total_amount, 0);
-      return { date: month, total: monthTotal };
+      const bucket = monthlyMap.get(month);
+      return { date: month, total: bucket?.total ?? 0, count: bucket?.count ?? 0 };
     });
 
     // --- Yearly Sales Trend ---
-    const yearsSet = new Set<string>();
-    const currentYearStr = new Date().getFullYear().toString();
-    yearsSet.add(currentYearStr);
-
-    allSalesForCashBox.forEach(s => {
-      if (s.created_at) {
-        const yr = s.created_at.substring(0, 4);
-        if (yr && yr.length === 4) {
-          yearsSet.add(yr);
-        }
-      }
-    });
-
     const sortedYears = Array.from(yearsSet).sort();
     const yearlySalesData = sortedYears.map(year => {
-      const yearTotal = allSalesForCashBox
-        .filter(s => s.created_at && s.created_at.startsWith(year))
-        .reduce((sum, s) => sum + s.total_amount, 0);
-      return { date: year, total: yearTotal };
+      const bucket = yearlyMap.get(year);
+      return { date: year, total: bucket?.total ?? 0, count: bucket?.count ?? 0 };
     });
 
     // --- Top Products ---
@@ -936,34 +982,22 @@ export default function App() {
   const [activationModalOpen, setActivationModalOpen] = useState<boolean>(false);
   const [activationKeyInput, setActivationKeyInput] = useState<string>('');
   const [activationError, setActivationError] = useState<string>('');
-  // Admin key generator states
-  const [generatorDeviceIDInput, setGeneratorDeviceIDInput] = useState<string>('');
-  const [generatorDuration, setGeneratorDuration] = useState<number>(30); // days
-  const [generatedKeyResult, setGeneratedKeyResult] = useState<string>('');
-  const [isDeveloperMode, setIsDeveloperMode] = useState<boolean>(false);
-  const [developerPinInput, setDeveloperPinInput] = useState<string>('');
-  const [developerPinError, setDeveloperPinError] = useState<string>('');
-  const [activeDevTab, setActiveDevTab] = useState<'generator' | 'requests' | 'updates'>('requests');
-  const [devClickCount, setDevClickCount] = useState<number>(0);
-  const [showHiddenAdminInput, setShowHiddenAdminInput] = useState<boolean>(false);
-  const [diagnosticAttempts, setDiagnosticAttempts] = useState<number>(0);
-  const [isDiagnosticLocked, setIsDiagnosticLocked] = useState<boolean>(false);
   
-  // Custom Developer Security PIN States
-  const [showPinChangeModal, setShowPinChangeModal] = useState<boolean>(false);
-  const [newPinInput, setNewPinInput] = useState<string>('');
-  const [confirmNewPinInput, setConfirmNewPinInput] = useState<string>('');
-  const [pinChangeError, setPinChangeError] = useState<string>('');
-  
-  // Cloud Licensing States
+  // Cloud Licensing & Workspace States
   const [requestedRenewalDuration, setRequestedRenewalDuration] = useState<number>(365);
   const [showModalEditDetails, setShowModalEditDetails] = useState<boolean>(false);
   const [cloudRequest, setCloudRequest] = useState<ActivationRequest | null>(null);
   const [isSubmittingRequest, setIsSubmittingRequest] = useState<boolean>(false);
   const [allCloudRequests, setAllCloudRequests] = useState<ActivationRequest[]>([]);
-  const [isManualInput, setIsManualInput] = useState<boolean>(false);
-  const [showAdminLogin, setShowAdminLogin] = useState<boolean>(false);
-  const [requestDurations, setRequestDurations] = useState<Record<string, number>>({});
+  const [workspaceEntitlement, setWorkspaceEntitlement] = useState<WorkspaceEntitlement | null>(null);
+  const [workspaceMeta, setWorkspaceMeta] = useState<CloudWorkspaceMetadata | null>(() => getSavedPrimaryWorkspaceMeta());
+  const [isSyncingWorkspace, setIsSyncingWorkspace] = useState<boolean>(false);
+  const [showWorkspaceJoinPanel, setShowWorkspaceJoinPanel] = useState<boolean>(false);
+  const [workspaceCodeInput, setWorkspaceCodeInput] = useState<string>('');
+  const [subUsernameInput, setSubUsernameInput] = useState<string>('');
+  const [subPasswordInput, setSubPasswordInput] = useState<string>('');
+  const [isJoiningWorkspace, setIsJoiningWorkspace] = useState<boolean>(false);
+  const [joinWorkspaceError, setJoinWorkspaceError] = useState<string>('');
 
   // Secure Password-Protected Encrypted Backup States
   const [showSecureBackupModal, setShowSecureBackupModal] = useState<boolean>(false);
@@ -997,28 +1031,15 @@ export default function App() {
   const [customerHistory, setCustomerHistory] = useState<{ sales: any[], debts: any[] }>({ sales: [], debts: [] });
   const [productHistory, setProductHistory] = useState<any[]>([]);
   const [inventoryHistoryFilter, setInventoryHistoryFilter] = useState<'all' | 'sales' | 'refunds' | 'updates'>('all');
-  const [dailySales, setDailySales] = useState<any[]>([]);
-  const [monthlySalesTrend, setMonthlySalesTrend] = useState<any[]>([]);
-  const [yearlySalesTrend, setYearlySalesTrend] = useState<any[]>([]);
   const [trendMode, setTrendMode] = useState<'daily' | 'monthly' | 'yearly'>('daily');
-  const [topProducts, setTopProducts] = useState<any[]>([]);
 
-  // Synchronize live Dexie queries with state reactively for instant zero-latency updates
+  // Synchronize live Dexie summary with cached state reactively
   useEffect(() => {
     if (liveSummary) {
       setSummary(liveSummary);
       localStorage.setItem('cached_summary', JSON.stringify(liveSummary));
     }
   }, [liveSummary]);
-
-  useEffect(() => {
-    if (liveTrends) {
-      setDailySales(liveTrends.dailySales);
-      setMonthlySalesTrend(liveTrends.monthlySalesTrend);
-      setYearlySalesTrend(liveTrends.yearlySalesTrend);
-      setTopProducts(liveTrends.topProducts);
-    }
-  }, [liveTrends]);
       const [isCartExpanded, setIsCartExpanded] = useState(false);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isCategorySidebarOpen, setIsCategorySidebarOpen] = useState(false);
@@ -1270,6 +1291,10 @@ export default function App() {
 
   const [showPermissionsConfigModal, setShowPermissionsConfigModal] = useState(false);
   const [showCashBoxManagerModal, setShowCashBoxManagerModal] = useState(false);
+  const [showVoucherCenterModal, setShowVoucherCenterModal] = useState(false);
+  const [showApprovalInboxModal, setShowApprovalInboxModal] = useState(false);
+  const [showStockTransferModal, setShowStockTransferModal] = useState(false);
+  const [showGoogleAccountModal, setShowGoogleAccountModal] = useState(false);
   const [cashBoxManagerTab, setCashBoxManagerTab] = useState<'boxes' | 'transfer'>('boxes');
   const [selectedCashBoxId, setSelectedCashBoxId] = useState<number | null>(null);
   const [activeUserId, setActiveUserId] = useState<number | null>(() => {
@@ -1303,6 +1328,9 @@ export default function App() {
   const allCashBoxes = useLiveQuery(() => db.cashBoxes ? db.cashBoxes.toArray() : Promise.resolve([])) ?? EMPTY_LIST;
   const allCashBoxTransfers = useLiveQuery(() => db.cashBoxTransfers ? db.cashBoxTransfers.orderBy('created_at').reverse().toArray() : Promise.resolve([])) ?? EMPTY_LIST;
   const allAppUsers = useLiveQuery(() => db.appUsers ? db.appUsers.toArray() : Promise.resolve([])) ?? EMPTY_LIST;
+  const allVouchers = useLiveQuery(() => db.vouchers ? db.vouchers.orderBy('created_at').reverse().toArray() : Promise.resolve([])) ?? EMPTY_LIST;
+  const allStockTransfers = useLiveQuery(() => db.stockTransfers ? db.stockTransfers.orderBy('created_at').reverse().toArray() : Promise.resolve([])) ?? EMPTY_LIST;
+  const allStockAllocations = useLiveQuery(() => db.stockAllocations ? db.stockAllocations.toArray() : Promise.resolve([])) ?? EMPTY_LIST;
 
   const activeUser = React.useMemo<AppUser | null>(() => {
     if (activeUserId == null) return null;
@@ -1341,6 +1369,7 @@ export default function App() {
       expenses: allExpensesForCashBox,
       cashBoxes: allCashBoxes,
       cashBoxTransfers: allCashBoxTransfers,
+      vouchers: allVouchers,
     });
   }, [
     allSalesForCashBox,
@@ -1354,7 +1383,34 @@ export default function App() {
     allExpensesForCashBox,
     allCashBoxes,
     allCashBoxTransfers,
+    allVouchers,
   ]);
+
+  const pendingApprovalsCount = React.useMemo(() => {
+    const pv = allVouchers.filter(v => v.approval_status === 'pending').length;
+    const pct = allCashBoxTransfers.filter(t => t.approval_status === 'pending').length;
+    const pst = allStockTransfers.filter(s => s.approval_status === 'pending').length;
+    return pv + pct + pst;
+  }, [allVouchers, allCashBoxTransfers, allStockTransfers]);
+
+  const activeUserCycleSalesTotal = React.useMemo(() => {
+    if (!activeUser || activeUser.role === 'admin' || activeUser.id == null) return 0;
+    const boxId = activeUser.assigned_cash_box_id ?? effectiveOperationBoxId;
+    const boxState = enterpriseCashSummary.perBoxStates[boxId] ?? enterpriseCashSummary.consolidatedState;
+    return boxState.currentCycleSales
+      .filter(s => s.user_id === activeUser.id)
+      .reduce((sum, s) => sum + Math.max(0, Number(s.total_amount || 0)), 0);
+  }, [activeUser, effectiveOperationBoxId, enterpriseCashSummary]);
+
+  const posProducts = React.useMemo(() => {
+    if (!activeUser || activeUser.role === 'admin' || !activeUser.offline_stock_only) {
+      return products;
+    }
+    return products.map(p => ({
+      ...p,
+      stock_quantity: getUserProductStockLimit({ user: activeUser, product: p, allocations: allStockAllocations })
+    }));
+  }, [products, activeUser, allStockAllocations]);
 
   const { perBoxStates, consolidatedState: consolidatedCashBoxState } = enterpriseCashSummary;
 
@@ -1497,6 +1553,9 @@ export default function App() {
           cashBoxes: db.cashBoxes ? await db.cashBoxes.toArray() : [],
           cashBoxTransfers: db.cashBoxTransfers ? await db.cashBoxTransfers.toArray() : [],
           appUsers: db.appUsers ? await db.appUsers.toArray() : [],
+          vouchers: db.vouchers ? await db.vouchers.toArray() : [],
+          stockTransfers: db.stockTransfers ? await db.stockTransfers.toArray() : [],
+          stockAllocations: db.stockAllocations ? await db.stockAllocations.toArray() : [],
           inventoryLogs: db.inventoryLogs ? await db.inventoryLogs.toArray() : [],
           settings: safeSettings,
           notes,
@@ -1647,6 +1706,7 @@ export default function App() {
 
       setDeviceID(vaultData.deviceID);
       setActivationDetails(vaultData.activationDetails);
+      setWorkspaceEntitlement(vaultData.workspaceEntitlement);
       setIsActivated(vaultData.isActivated);
       setActivationDaysLeft(vaultData.activationDaysLeft);
 
@@ -1726,17 +1786,45 @@ export default function App() {
     return () => unsubscribe();
   }, [deviceID, activationDetails]);
 
-  // 2. Subscribe to all cloud activation requests when Developer Mode is active
+  // 2. Listen for Google Auth state changes & automatically detect Super Owner or Primary Workspace
   useEffect(() => {
-    if (!isDeveloperMode) return;
+    const unsubscribe = subscribeToAuth(async (user) => {
+      setAuthenticatedUser(user);
+      const isOwner = Boolean(user && isSuperOwner(user.email));
+      setIsSuperOwnerLoggedIn(isOwner);
+
+      if (isOwner) {
+        ensureDefaultAppVersionConfig().catch(() => {});
+      }
+
+      if (user && !isOwner && typeof navigator !== 'undefined' && navigator.onLine) {
+        try {
+          const syncedMeta = await syncWorkspaceByGoogleUser(user.uid);
+          if (syncedMeta) {
+            setWorkspaceMeta(syncedMeta);
+          }
+        } catch (err) {
+          console.warn('Workspace auto-sync skipped:', err);
+        }
+      }
+    });
+    return () => unsubscribe();
+  }, []);
+
+  // 3. Subscribe to all cloud activation requests ONLY when Super Owner is verified via Google Auth
+  useEffect(() => {
+    if (!isSuperOwnerLoggedIn || !authenticatedUser || !isSuperOwner(authenticatedUser.email)) {
+      setAllCloudRequests([]);
+      return;
+    }
     if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-    
+
     const unsubscribe = subscribeToAllActivationRequests((requests) => {
       setAllCloudRequests(requests);
     });
-    
+
     return () => unsubscribe();
-  }, [isDeveloperMode]);
+  }, [isSuperOwnerLoggedIn, authenticatedUser]);
 
   useEffect(() => {
     // 1. Auto-request persistent storage for IndexedDB/Dexie on Android/Desktop
@@ -1760,9 +1848,15 @@ export default function App() {
     window.addEventListener('beforeinstallprompt', handleInstallPrompt);
     
     // 3. Online/Offline indicators
-    const handleOnline = () => {
+    const handleOnline = async () => {
       setIsOnline(true);
       showNotification('تم استعادة الاتصال بالإنترنت 🟢', 'success');
+      try {
+        const res = await syncPendingWorkspaceQueue();
+        if (res.synced > 0) {
+          showNotification(`☁️ تمت مزامنة ${res.synced} عملية أوفلاين إلى مساحة العمل السحابية بنجاح`, 'success');
+        }
+      } catch (_) {}
     };
     const handleOffline = () => {
       setIsOnline(false);
@@ -2060,12 +2154,82 @@ export default function App() {
         setRejectReasonText('');
         return true;
       }
-      if (showAdminLogin) {
-        setShowAdminLogin(false);
+      if (showOwner2FAModal) {
+        setShowOwner2FAModal(false);
         return true;
       }
-      if (showPinChangeModal) {
-        setShowPinChangeModal(false);
+      if (showOwnerModal) {
+        setShowOwnerModal(false);
+        return true;
+      }
+      if (showApprovalInboxModal) {
+        setShowApprovalInboxModal(false);
+        return true;
+      }
+      if (showStockTransferModal) {
+        setShowStockTransferModal(false);
+        return true;
+      }
+      if (showVoucherCenterModal) {
+        setShowVoucherCenterModal(false);
+        return true;
+      }
+      if (showCashBoxManagerModal) {
+        setShowCashBoxManagerModal(false);
+        return true;
+      }
+      if (showExpensesModal) {
+        setShowExpensesModal(false);
+        return true;
+      }
+      if (voucherModalOpen) {
+        setVoucherModalOpen(false);
+        setActiveVoucherData(null);
+        return true;
+      }
+      if (receiptModalOpen) {
+        setReceiptModalOpen(false);
+        setActiveReceiptData(null);
+        return true;
+      }
+      if (statementPrintModalOpen) {
+        setStatementPrintModalOpen(false);
+        setActiveStatementPrintData(null);
+        return true;
+      }
+      if (showApprovalInboxModal) {
+        setShowApprovalInboxModal(false);
+        return true;
+      }
+      if (showStockTransferModal) {
+        setShowStockTransferModal(false);
+        return true;
+      }
+      if (showVoucherCenterModal) {
+        setShowVoucherCenterModal(false);
+        return true;
+      }
+      if (showCashBoxManagerModal) {
+        setShowCashBoxManagerModal(false);
+        return true;
+      }
+      if (showExpensesModal) {
+        setShowExpensesModal(false);
+        return true;
+      }
+      if (voucherModalOpen) {
+        setVoucherModalOpen(false);
+        setActiveVoucherData(null);
+        return true;
+      }
+      if (receiptModalOpen) {
+        setReceiptModalOpen(false);
+        setActiveReceiptData(null);
+        return true;
+      }
+      if (statementPrintModalOpen) {
+        setStatementPrintModalOpen(false);
+        setActiveStatementPrintData(null);
         return true;
       }
       if (showPermissionsConfigModal) {
@@ -2078,10 +2242,6 @@ export default function App() {
       }
       if (showModalEditDetails) {
         setShowModalEditDetails(false);
-        return true;
-      }
-      if (showHiddenAdminInput) {
-        setShowHiddenAdminInput(false);
         return true;
       }
 
@@ -2511,144 +2671,171 @@ export default function App() {
   };
 
   const verifyPinMatches = async (input: string, storedHashOrPlain: string): Promise<boolean> => {
-    if (!storedHashOrPlain) return false;
-    if (isSHA256(storedHashOrPlain)) {
-      const inputHash = await hashPIN(input);
-      return inputHash === storedHashOrPlain;
-    }
-    return input === storedHashOrPlain;
+    return verifySaltedSecret(input, storedHashOrPlain);
   };
 
   const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-  const handleVerifyDeveloperPIN = async () => {
-    // Remove the lock check to maintain the camouflage indefinitely
-    // if (isDiagnosticLocked) { ... }
-
-    const pin = developerPinInput.trim();
-    if (!pin) return;
-
-    // Slow down validation intentionally (2 seconds) to fully eliminate high-speed brute force scripts
-    await sleep(2000);
-
-    const pinHash = await hashPIN(pin);
-    const customChecksum = typeof localStorage !== 'undefined' ? localStorage.getItem('_sys_diag_checksum_v2') : null;
-
-    const correctHashLower = '260d09dc568bb75d644b8b37b1121cad026a6f0ca10ea41963dd0ee9d43d7b11';
-    const correctHashUpper = '0d46e9b09bcdf3be2987d5756defd65b4344b55f281f62b950c738ae67b843e4';
-
-    const isValid = customChecksum 
-      ? (pinHash === customChecksum)
-      : (pinHash === correctHashLower || pinHash === correctHashUpper);
-
-    if (isValid) {
-      setIsDeveloperMode(true);
-      setDeveloperPinError('');
-      setDeveloperPinInput('');
-      setDiagnosticAttempts(0);
-      showNotification('🔓 تم تفعيل بروتوكول التشخيص الكامل والتحقق من النواة بنجاح!', 'success');
-
-      // إذا كان البرنامج غير مفعل حالياً، نقوم بتفعيله كجهاز للمطور مدى الحياة
-      if (!isActivated && deviceID) {
-        const key = generateLicenseKey(deviceID, 9999); // 9999 يعني مدى الحياة
-        const res = activateLicenseInVault(key, false);
-        if (res.success && res.details) {
-          const details = res.details;
-          const existing = await db.settings.where('key').equals('activationDetails').first();
-          if (existing && existing.id) {
-            await db.settings.update(existing.id, { value: details });
-          } else {
-            await db.settings.add({ key: 'activationDetails', value: details });
-          }
-          setActivationDetails(details);
-          setIsActivated(true);
-          showNotification('تم تفعيل جهاز المالك بنجاح مدى الحياة ♾️', 'success');
-        }
-      }
-    } else {
-      // Camouflage: act like it succeeded in syncing a cache, without throwing any error
-      setDeveloperPinError('');
-      setDeveloperPinInput('');
-      showNotification('✅ تمت مزامنة ذاكرة العرض المحلية واسترداد البيانات بنجاح!', 'success');
-    }
-  };
-
-  const handleChangeDeveloperPIN = async (currentPin: string, newPin: string, confirmPin: string): Promise<boolean> => {
-    const customChecksum = typeof localStorage !== 'undefined' ? localStorage.getItem('_sys_diag_checksum_v2') : null;
-    const currentPinHash = await hashPIN(currentPin.trim());
-    const correctHashLower = '260d09dc568bb75d644b8b37b1121cad026a6f0ca10ea41963dd0ee9d43d7b11';
-    const correctHashUpper = '0d46e9b09bcdf3be2987d5756defd65b4344b55f281f62b950c738ae67b843e4';
-    
-    const isCurrentValid = customChecksum 
-      ? (currentPinHash === customChecksum)
-      : (currentPinHash === correctHashLower || currentPinHash === correctHashUpper);
-
-    if (!isCurrentValid) {
-      setPinChangeError('الرمز الحالي غير صحيح. لا يمكنك التعديل.');
-      return false;
-    }
-
-    const trimmedPin = newPin.trim();
-    const trimmedConfirm = confirmPin.trim();
-
-    if (!trimmedPin) {
-      setPinChangeError('يرجى إدخال رمز القفل الجديد');
-      return false;
-    }
-    if (trimmedPin.length < 4) {
-      setPinChangeError('يجب أن يتكون الرمز من 4 خانات على الأقل');
-      return false;
-    }
-    if (trimmedPin !== trimmedConfirm) {
-      setPinChangeError('رمزا القفل الجديدان غير متطابقين!');
-      return false;
-    }
-
-    try {
-      const newHash = await hashPIN(trimmedPin);
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem('_sys_diag_checksum_v2', newHash);
-      }
-      setPinChangeError('');
-      setNewPinInput('');
-      setConfirmNewPinInput('');
-      setShowPinChangeModal(false);
-      showNotification('🔐 تم تحديث وتغيير رمز قفل المالك وشفرة المعايرة بنجاح!', 'success');
-      return true;
-    } catch (err) {
-      console.error(err);
-      setPinChangeError('حدث خطأ أثناء تشفير وحفظ الشفرة الجديدة');
-      return false;
-    }
-  };
-
-  const handleResetDeveloperPIN = async (currentPin: string) => {
-    const customChecksum = typeof localStorage !== 'undefined' ? localStorage.getItem('_sys_diag_checksum_v2') : null;
-    const currentPinHash = await hashPIN(currentPin.trim());
-    const correctHashLower = '260d09dc568bb75d644b8b37b1121cad026a6f0ca10ea41963dd0ee9d43d7b11';
-    const correctHashUpper = '0d46e9b09bcdf3be2987d5756defd65b4344b55f281f62b950c738ae67b843e4';
-    
-    const isCurrentValid = customChecksum 
-      ? (currentPinHash === customChecksum)
-      : (currentPinHash === correctHashLower || currentPinHash === correctHashUpper);
-
-    if (!isCurrentValid) {
-      setPinChangeError('الرمز الحالي غير صحيح للقيام بالاستعادة');
+  const handleOpenOwnerPortal = () => {
+    if (!authenticatedUser || !isSuperOwnerLoggedIn || !isSuperOwner(authenticatedUser.email)) {
+      showNotification('هذه اللوحة محصورة بحساب مالك النظام المعتمد عبر Google.', 'error');
       return;
     }
-
-    try {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.removeItem('_sys_diag_checksum_v2');
-      }
-      setShowPinChangeModal(false);
-      setPinChangeError('');
-      setNewPinInput('');
-      setConfirmNewPinInput('');
-      showNotification('🔄 تم استرجاع رمز قفل المالك وشفرة المعايرة الافتراضية بنجاح', 'success');
-    } catch (err) {
-      console.error(err);
+    const is2fa = typeof sessionStorage !== 'undefined' && sessionStorage.getItem('owner_2fa_verified') === 'true';
+    if (!is2fa) {
+      setShowOwner2FAModal(true);
+    } else {
+      setShowOwnerModal(true);
     }
+  };
+
+  const handleGoogleSignIn = async () => {
+    try {
+      const { user, isOwner } = await signInWithGoogle();
+      setAuthenticatedUser(user);
+      setIsSuperOwnerLoggedIn(isOwner);
+      if (isOwner) {
+        showNotification('👑 أهلاً بك مالك النظام! جاري فتح لوحة إدارة البرنامج السحابية الخاصة بك...', 'success');
+        const is2fa = typeof sessionStorage !== 'undefined' && sessionStorage.getItem('owner_2fa_verified') === 'true';
+        if (is2fa) {
+          setShowOwnerModal(true);
+        } else {
+          setShowOwner2FAModal(true);
+        }
+      } else {
+        showNotification(`☁️ تم ربط حساب Google بنجاح: ${user.email}`, 'success');
+        if (activationDetails?.licenseKey) {
+          const vAlloc = await db.stockAllocations?.toArray().catch(() => []);
+          const meta = await publishPrimaryWorkspaceToCloud({
+            deviceID,
+            licenseKey: activationDetails.licenseKey,
+            subscriptionExpiresAt: activationDetails.expiresAt,
+            storeName,
+            ownerUid: user.uid,
+            ownerEmail: user.email || '',
+            ownerDisplayName: user.displayName || '',
+            cashBoxes: allCashBoxes,
+            appUsers: allAppUsers,
+            products,
+            customers,
+            stockAllocations: vAlloc || []
+          }).catch(() => null);
+          if (meta) {
+            setWorkspaceMeta(meta);
+            showNotification(`☁️ تم نشر مساحة عمل المتجر (${meta.workspaceCode}) على السحابة بنجاح!`, 'success');
+          }
+        }
+      }
+    } catch (err: any) {
+      showNotification(err?.message || 'تعذر تسجيل الدخول عبر Google، تأكد من الاتصال بالإنترنت.', 'error');
+    }
+  };
+
+  const handleGoogleSignOut = async () => {
+    await signOutGoogle();
+    setAuthenticatedUser(null);
+    setIsSuperOwnerLoggedIn(false);
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.removeItem('owner_2fa_verified');
+    }
+    showNotification('تم تسجيل الخروج من حساب Google بنجاح.', 'success');
+  };
+
+  const handleSyncWorkspaceNow = async () => {
+    if (!authenticatedUser) {
+      await handleGoogleSignIn();
+      return;
+    }
+    if (!activationDetails?.licenseKey) {
+      showNotification('يجب تفعيل الجهاز بترخيص ساري لإنشاء ومزامنة مساحة العمل الرئيسية.', 'error');
+      return;
+    }
+    setIsSyncingWorkspace(true);
+    try {
+      const [allocs, vouchersList, stockTrList] = await Promise.all([
+        db.stockAllocations?.toArray() ?? Promise.resolve([]),
+        db.vouchers?.toArray() ?? Promise.resolve([]),
+        db.stockTransfers?.toArray() ?? Promise.resolve([])
+      ]);
+      const meta = await publishPrimaryWorkspaceToCloud({
+        deviceID,
+        licenseKey: activationDetails.licenseKey,
+        subscriptionExpiresAt: activationDetails.expiresAt,
+        storeName,
+        ownerUid: authenticatedUser.uid,
+        ownerEmail: authenticatedUser.email || '',
+        ownerDisplayName: authenticatedUser.displayName || '',
+        cashBoxes: allCashBoxes,
+        appUsers: allAppUsers,
+        products,
+        customers,
+        stockAllocations: allocs,
+        vouchers: vouchersList,
+        cashBoxTransfers: allCashBoxTransfers,
+        stockTransfers: stockTrList
+      });
+      await syncPendingWorkspaceQueue();
+      setWorkspaceMeta(meta);
+      showNotification(`☁️ تمت مزامنة مساحة العمل (${meta.workspaceCode}) وفريق العمل بنجاح!`, 'success');
+    } catch (err: any) {
+      showNotification(err?.message || 'حدث خطأ أثناء مزامنة مساحة العمل السحابية', 'error');
+    } finally {
+      setIsSyncingWorkspace(false);
+    }
+  };
+
+  const handleJoinWorkspace = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    setJoinWorkspaceError('');
+    if (!workspaceCodeInput.trim() || !subUsernameInput.trim() || !subPasswordInput.trim()) {
+      setJoinWorkspaceError('يرجى إدخال رمز مساحة العمل واسم المستخدم وكلمة المرور');
+      return;
+    }
+    setIsJoiningWorkspace(true);
+    try {
+      const { entitlement, localUser } = await joinWorkspaceAsSubUser({
+        workspaceCode: workspaceCodeInput.trim(),
+        username: subUsernameInput.trim(),
+        password: subPasswordInput.trim()
+      });
+      setWorkspaceEntitlement(entitlement);
+      setIsActivated(true);
+      if (entitlement.storeName) {
+        await updateStoreName(entitlement.storeName);
+      }
+      setSessionActiveUser(localUser);
+      if (localUser.assigned_cash_box_id != null) {
+        setSelectedCashBoxId(localUser.assigned_cash_box_id);
+      }
+      setIsAppLocked(false);
+      if (typeof sessionStorage !== 'undefined') {
+        sessionStorage.setItem('session_app_unlocked', 'true');
+      }
+      setShowWorkspaceJoinPanel(false);
+      setSubPasswordInput('');
+      showNotification(`🚀 تم الربط بنجاح بمساحة عمل "${entitlement.storeName}" كـ ${localUser.name}!`, 'success');
+    } catch (err: any) {
+      setJoinWorkspaceError(err?.message || 'تعذر الارتباط بمساحة العمل، تأكد من البيانات والإنترنت.');
+    } finally {
+      setIsJoiningWorkspace(false);
+    }
+  };
+
+  const handleDisconnectWorkspace = async () => {
+    setConfirmAction({
+      title: 'فصل الارتباط السحابي بمساحة العمل',
+      message: 'هل تريد فصل ارتباط هذا الجهاز الفرعي بمساحة العمل السحابية؟ سيتطلب ذلك إعادة الدخول أو تفعيل الجهاز.',
+      onConfirm: async () => {
+        await clearWorkspaceEntitlement();
+        setWorkspaceEntitlement(null);
+        setSessionActiveUser(null);
+        const vault = await initializeLicensingVault();
+        setIsActivated(vault.isActivated);
+        setActivationDaysLeft(vault.activationDaysLeft);
+        setConfirmAction(null);
+        showNotification('تم فصل الارتباط السحابي بنجاح.', 'success');
+      }
+    });
   };
 
   const handleDeactivateApp = async () => {
@@ -2719,16 +2906,6 @@ export default function App() {
         setConfirmAction(null);
       }
     });
-  };
-
-  const handleGenerateLicense = () => {
-    if (!generatorDeviceIDInput) {
-      showNotification('الرجاء إدخال معرف جهاز العميل أولاً!', 'error');
-      return;
-    }
-    const key = generateLicenseKey(generatorDeviceIDInput, generatorDuration);
-    setGeneratedKeyResult(key);
-    showNotification('تم توليد مفتاح التفعيل بنجاح!', 'success');
   };
 
   const applyCurrencyRounding = (price: number): number => {
@@ -3046,14 +3223,29 @@ export default function App() {
     const { paymentAmount, paymentNotes, showReceiptVoucher } = data;
     if (!showPaymentModal || !showPaymentModal.id) return;
     const amount = Number(paymentAmount);
-    
+
+    const activeBoxState = enterpriseCashSummary.perBoxStates[effectiveOperationBoxId] ?? cashBoxState;
+    const remitCheck = checkUserRemittanceCeilingStatus({
+      user: activeUser,
+      currentBoxBalance: activeBoxState.expectedCashInDrawerNow,
+      newAmount: amount,
+      cashBoxes: allCashBoxes,
+    });
+    if (!remitCheck.allowed) {
+      showNotification(`تم تجاوز سقف التوريد المسموح للصندوق (${formatPrice(remitCheck.ceiling || 0)}). يرجى توريد أو تحويل المبالغ أولاً.`, 'error');
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const voucherNumber = `REC-${Date.now().toString().slice(-6)}`;
+
     try {
       let updatedCustomer: Customer | undefined;
       let prevBal = 0;
       let newBal = 0;
 
-      // Update local DB
-      await db.transaction('rw', [db.customers, db.debts, db.sales, db.saleItems, db.products, db.suppliers], async () => {
+      // Update local DB & auto-register official linked AccountingVoucher (no double-counting via affects_cash_box_directly: false)
+      await db.transaction('rw', [db.customers, db.debts, db.sales, db.saleItems, db.products, db.suppliers, db.vouchers], async () => {
         const targetCustomer = await db.customers.get(showPaymentModal.id!);
         if (targetCustomer) {
           prevBal = Number(targetCustomer.balance || 0);
@@ -3070,11 +3262,11 @@ export default function App() {
         const paymentAutoNote = `[سداد وتخفيض مديونية]: الدين السابق: ${formatPrice(prevBal)} | المبلغ المسدد: ${formatPrice(amount)} -> إجمالي الدين المتبقي الجديد: ${formatPrice(newBal)}`;
         const fullPaymentNotes = paymentNotes.trim() ? `${paymentAutoNote} | ملاحظة: ${paymentNotes.trim()}` : paymentAutoNote;
 
-        await db.debts.add({
+        const debtId = await db.debts.add({
           customer_id: showPaymentModal.id!,
           amount: amount,
           type: 'payment',
-          created_at: new Date().toISOString(),
+          created_at: nowIso,
           previous_balance: prevBal,
           new_balance: newBal,
           notes: fullPaymentNotes,
@@ -3082,8 +3274,51 @@ export default function App() {
           user_id: activeUser?.id,
           user_name: activeUser?.name || 'المدير العام',
         });
+
+        await db.vouchers.add({
+          voucher_number: voucherNumber,
+          voucher_type: 'receipt',
+          target_type: 'customer',
+          party_name: updatedCustomer?.name || showPaymentModal.name,
+          party_id: showPaymentModal.id!,
+          party_phone: updatedCustomer?.phone || showPaymentModal.phone || '',
+          amount,
+          cash_box_id: effectiveOperationBoxId,
+          payment_method: 'cash',
+          notes: fullPaymentNotes,
+          user_id: activeUser?.id,
+          user_name: activeUser?.name || 'المدير العام',
+          approval_status: 'approved',
+          approved_by: activeUser?.name || 'المدير العام',
+          approved_at: nowIso,
+          affects_cash_box_directly: false,
+          source_table: 'debts',
+          source_id: debtId as number,
+          created_at: nowIso,
+        });
       });
-      
+
+      const targetWsId = workspaceEntitlement?.workspaceId || workspaceMeta?.workspaceId;
+      if (targetWsId) {
+        enqueueWorkspaceSyncOperation({
+          workspaceId: targetWsId,
+          collectionName: 'vouchers',
+          docId: voucherNumber,
+          payload: {
+            voucher_number: voucherNumber,
+            voucher_type: 'receipt',
+            target_type: 'customer',
+            party_name: updatedCustomer?.name || showPaymentModal.name,
+            amount,
+            cash_box_id: effectiveOperationBoxId,
+            user_id: activeUser?.id ?? null,
+            user_name: activeUser?.name || 'المدير العام',
+            approval_status: 'approved',
+            created_at: nowIso
+          }
+        });
+      }
+
       const oldBalance = showPaymentModal.balance;
       const isCleared = updatedCustomer && oldBalance > 0 && updatedCustomer.balance === 0;
       const isCreditIncreased = updatedCustomer && updatedCustomer.balance < 0;
@@ -3101,7 +3336,7 @@ export default function App() {
         notifMsg = `تم استلام الدفعة بنجاح! المتبقي المستحق على الزبون: ${formatPrice(updatedCustomer?.balance || 0)}`;
       }
       showNotification(notifMsg, 'success');
-      
+
       if (updatedCustomer) {
         if (showCustomerDetails && showCustomerDetails.id === updatedCustomer.id) {
           await fetchCustomerHistory(updatedCustomer);
@@ -3111,15 +3346,20 @@ export default function App() {
         if (showReceiptVoucher) {
           setActiveVoucherData({
             type: 'receipt',
-            voucherNumber: `REC-${Date.now().toString().slice(-6)}`,
-            date: new Date().toISOString(),
+            voucherNumber,
+            date: nowIso,
             partyName: showPaymentModal.name,
             partyPhone: showPaymentModal.phone || '',
             amount: amount,
             previousBalance: oldBalance,
             newBalance: updatedCustomer.balance,
             notes: paymentNotes?.trim() || 'سداد دفعة نقدية لحساب الزبون',
-            paymentMethod: 'cash'
+            paymentMethod: 'cash',
+            categoryLabel: 'تحصيل من عميل',
+            cashBoxName: allCashBoxes.find(b => b.id === effectiveOperationBoxId)?.name || 'الصندوق الرئيسي',
+            createdBy: activeUser?.name || 'المدير العام',
+            approvalStatus: 'approved',
+            approvedBy: activeUser?.name || 'المدير العام'
           });
           setVoucherModalOpen(true);
         }
@@ -3301,6 +3541,9 @@ export default function App() {
     name: string;
     code?: string;
     opening_balance: number;
+    sales_ceiling?: number | null;
+    remittance_ceiling?: number | null;
+    require_approval_above?: number | null;
     notes?: string;
   }): Promise<boolean> => {
     const trimmed = payload.name.trim();
@@ -3320,6 +3563,9 @@ export default function App() {
         code: payload.code?.trim() || undefined,
         box_type: 'sub',
         opening_balance: Math.max(0, Number(payload.opening_balance) || 0),
+        sales_ceiling: payload.sales_ceiling ?? null,
+        remittance_ceiling: payload.remittance_ceiling ?? null,
+        require_approval_above: payload.require_approval_above ?? null,
         is_default: false,
         is_active: true,
         notes: payload.notes?.trim() || undefined,
@@ -3336,7 +3582,7 @@ export default function App() {
 
   const handleUpdateCashBox = async (
     id: number,
-    updates: Partial<Pick<CashBox, 'name' | 'code' | 'opening_balance' | 'is_active' | 'notes'>>
+    updates: Partial<Pick<CashBox, 'name' | 'code' | 'opening_balance' | 'sales_ceiling' | 'remittance_ceiling' | 'require_approval_above' | 'is_active' | 'notes'>>
   ): Promise<boolean> => {
     try {
       const existing = await db.cashBoxes.get(id);
@@ -3372,6 +3618,7 @@ export default function App() {
         allSaleRefunds.some((r) => r.cash_box_id === id) ||
         allExpensesForCashBox.some((e) => e.cash_box_id === id) ||
         allCashBoxTransfers.some((t) => t.from_cash_box_id === id || t.to_cash_box_id === id) ||
+        allVouchers.some((v) => v.cash_box_id === id || v.target_cash_box_id === id) ||
         allAppUsers.some((u) => u.assigned_cash_box_id === id);
 
       if (hasUsage) {
@@ -3412,19 +3659,80 @@ export default function App() {
       showNotification('يمكنك التحويل من صندوقك المخصص فقط', 'error');
       return false;
     }
+
+    const fromBox = allCashBoxes.find((b) => b.id === payload.from_cash_box_id);
+    const fromName = fromBox?.name || '';
+    const toName = allCashBoxes.find((b) => b.id === payload.to_cash_box_id)?.name || '';
+    const isNonAdmin = Boolean(activeUser && activeUser.role !== 'admin');
+    const needsApproval =
+      isNonAdmin &&
+      (activeUser?.require_approval_for_transfers !== false ||
+        (fromBox?.require_approval_above != null && fromBox.require_approval_above > 0 && amt > fromBox.require_approval_above));
+    const approvalStatus: 'approved' | 'pending' = needsApproval ? 'pending' : 'approved';
+    const nowIso = new Date().toISOString();
+    const voucherNum = `TRF-${Date.now().toString().slice(-6)}`;
+
     try {
-      await db.cashBoxTransfers.add({
-        from_cash_box_id: payload.from_cash_box_id,
-        to_cash_box_id: payload.to_cash_box_id,
-        amount: amt,
-        notes: payload.notes?.trim() || undefined,
-        created_by: activeUser?.name || 'المدير العام',
-        user_id: activeUser?.id,
-        created_at: new Date().toISOString(),
+      await db.transaction('rw', [db.cashBoxTransfers, db.vouchers], async () => {
+        const transferId = await db.cashBoxTransfers.add({
+          from_cash_box_id: payload.from_cash_box_id,
+          to_cash_box_id: payload.to_cash_box_id,
+          amount: amt,
+          notes: payload.notes?.trim() || undefined,
+          created_by: activeUser?.name || 'المدير العام',
+          user_id: activeUser?.id,
+          voucher_number: voucherNum,
+          approval_status: approvalStatus,
+          approved_by: approvalStatus === 'approved' ? (activeUser?.name || 'المدير العام') : undefined,
+          approved_at: approvalStatus === 'approved' ? nowIso : undefined,
+          created_at: nowIso,
+        });
+
+        await db.vouchers.add({
+          voucher_number: voucherNum,
+          voucher_type: 'payment',
+          target_type: 'cash_box',
+          party_name: `تحويل من (${fromName}) إلى (${toName})`,
+          amount: amt,
+          cash_box_id: payload.from_cash_box_id,
+          target_cash_box_id: payload.to_cash_box_id,
+          payment_method: 'transfer',
+          notes: payload.notes?.trim() || 'تحويل نقدي بين الصناديق',
+          user_id: activeUser?.id,
+          user_name: activeUser?.name || 'المدير العام',
+          approval_status: approvalStatus,
+          approved_by: approvalStatus === 'approved' ? (activeUser?.name || 'المدير العام') : undefined,
+          approved_at: approvalStatus === 'approved' ? nowIso : undefined,
+          affects_cash_box_directly: false,
+          source_table: 'cashBoxTransfers',
+          source_id: transferId as number,
+          created_at: nowIso,
+        });
       });
-      const fromName = allCashBoxes.find((b) => b.id === payload.from_cash_box_id)?.name || '';
-      const toName = allCashBoxes.find((b) => b.id === payload.to_cash_box_id)?.name || '';
-      showNotification(`تم تحويل ${formatPrice(amt)} من (${fromName}) إلى (${toName}) بنجاح`, 'success');
+
+      const targetWsId = workspaceEntitlement?.workspaceId || workspaceMeta?.workspaceId;
+      if (targetWsId) {
+        enqueueWorkspaceSyncOperation({
+          workspaceId: targetWsId,
+          collectionName: 'cash_box_transfers',
+          docId: voucherNum,
+          payload: {
+            voucher_number: voucherNum,
+            from_cash_box_id: payload.from_cash_box_id,
+            to_cash_box_id: payload.to_cash_box_id,
+            amount: amt,
+            approval_status: approvalStatus,
+            user_name: activeUser?.name || 'المدير العام',
+            created_at: nowIso
+          }
+        });
+      }
+
+      if (approvalStatus === 'pending') {
+        showNotification(`تم رفع طلب تحويل ${formatPrice(amt)} إلى مركز الاعتمادات بانتظار موافقة المدير ⏳`, 'success');
+      } else {
+        showNotification(`تم تحويل ${formatPrice(amt)} من (${fromName}) إلى (${toName}) بنجاح`, 'success');
+      }
       return true;
     } catch (err) {
       console.error('Failed to transfer between cash boxes:', err);
@@ -3448,18 +3756,35 @@ export default function App() {
 
   const handleAddUser = async (payload: {
     name: string;
+    username?: string;
     role: 'admin' | 'cashier';
     pin: string;
+    password?: string;
     assigned_cash_box_id: number | null;
     can_switch_cash_box: boolean;
     can_transfer_between_boxes: boolean;
     can_settle_cash_box: boolean;
+    assigned_sales_ceiling?: number | null;
+    assigned_remittance_ceiling?: number | null;
+    offline_stock_only?: boolean;
+    require_approval_for_vouchers?: boolean;
+    require_approval_for_transfers?: boolean;
   }): Promise<boolean> => {
     const trimmedName = payload.name.trim();
     const trimmedPin = payload.pin.trim();
+    const cleanUsername = payload.username?.trim().toLowerCase() || undefined;
+    const rawPassword = (payload.password || trimmedPin).trim();
+
     if (!trimmedName || trimmedPin.length < 4) {
       showNotification('يرجى إدخال اسم المستخدم ورمز مرور من 4 خانات على الأقل', 'error');
       return false;
+    }
+    if (cleanUsername) {
+      const dupUsername = allAppUsers.some(u => (u.username || '').trim().toLowerCase() === cleanUsername);
+      if (dupUsername) {
+        showNotification('اسم المستخدم السحابي مسجل مسبقاً لموظف آخر، يرجى اختيار اسم مختلف', 'error');
+        return false;
+      }
     }
     const unique = await isPinUniqueAcrossAccounts(trimmedPin);
     if (!unique) {
@@ -3467,15 +3792,23 @@ export default function App() {
       return false;
     }
     try {
-      const pinHash = await hashPIN(trimmedPin);
+      const pinHash = await hashSecretSalted(trimmedPin);
+      const passwordHash = await hashSecretSalted(rawPassword);
       await db.appUsers.add({
         name: trimmedName,
+        username: cleanUsername,
         role: payload.role,
         pin_hash: pinHash,
+        password_hash: passwordHash,
         assigned_cash_box_id: payload.assigned_cash_box_id,
         can_switch_cash_box: payload.role === 'admin' ? true : payload.can_switch_cash_box,
         can_transfer_between_boxes: payload.role === 'admin' ? true : payload.can_transfer_between_boxes,
         can_settle_cash_box: payload.role === 'admin' ? true : payload.can_settle_cash_box,
+        assigned_sales_ceiling: payload.role === 'admin' ? null : (payload.assigned_sales_ceiling ?? null),
+        assigned_remittance_ceiling: payload.role === 'admin' ? null : (payload.assigned_remittance_ceiling ?? null),
+        offline_stock_only: payload.role === 'admin' ? false : !!payload.offline_stock_only,
+        require_approval_for_vouchers: payload.role === 'admin' ? false : payload.require_approval_for_vouchers !== false,
+        require_approval_for_transfers: payload.role === 'admin' ? false : payload.require_approval_for_transfers !== false,
         is_active: true,
         created_at: new Date().toISOString(),
       });
@@ -3490,13 +3823,23 @@ export default function App() {
 
   const handleUpdateUser = async (
     id: number,
-    updates: Partial<AppUser> & { newPin?: string }
+    updates: Partial<AppUser> & { newPin?: string; newPassword?: string }
   ): Promise<boolean> => {
     try {
       const existing = await db.appUsers.get(id);
       if (!existing) return false;
       const patch: Partial<AppUser> = { ...updates };
       delete (patch as any).newPin;
+      delete (patch as any).newPassword;
+
+      if (patch.username !== undefined) {
+        const cleanU = (patch.username || '').trim().toLowerCase();
+        patch.username = cleanU || undefined;
+        if (cleanU && allAppUsers.some(u => u.id !== id && (u.username || '').trim().toLowerCase() === cleanU)) {
+          showNotification('اسم المستخدم السحابي مسجل مسبقاً لموظف آخر', 'error');
+          return false;
+        }
+      }
 
       if (updates.newPin && updates.newPin.trim().length > 0) {
         const trimmedPin = updates.newPin.trim();
@@ -3509,7 +3852,16 @@ export default function App() {
           showNotification('رمز الدخول مستخدم مسبقاً في حساب آخر، اختر رمزاً مختلفاً', 'error');
           return false;
         }
-        patch.pin_hash = await hashPIN(trimmedPin);
+        patch.pin_hash = await hashSecretSalted(trimmedPin);
+      }
+
+      if (updates.newPassword && updates.newPassword.trim().length > 0) {
+        const trimmedPwd = updates.newPassword.trim();
+        if (trimmedPwd.length < 4) {
+          showNotification('كلمة المرور السحابية يجب أن تكون 4 خانات على الأقل', 'error');
+          return false;
+        }
+        patch.password_hash = await hashSecretSalted(trimmedPwd);
       }
 
       await db.appUsers.update(id, patch);
@@ -3550,6 +3902,534 @@ export default function App() {
     } else {
       setSessionActiveUser(null);
       showNotification('تم التبديل إلى حساب المدير العام', 'success');
+    }
+  };
+
+  // --- Enterprise Accounting Vouchers, Approvals & Stock Transfer Handlers ---
+  const handleCreateVoucher = async (payload: {
+    voucher_type: 'receipt' | 'payment';
+    target_type: 'customer' | 'supplier' | 'cash_box' | 'salary' | 'expense' | 'other';
+    party_name: string;
+    party_id?: number | null;
+    party_phone?: string;
+    amount: number;
+    cash_box_id: number;
+    target_cash_box_id?: number | null;
+    payment_method: 'cash' | 'transfer' | 'network';
+    notes?: string;
+  }): Promise<boolean> => {
+    const amt = roundMoney(Number(payload.amount) || 0);
+    if (amt <= 0) {
+      showNotification('يجب إدخال مبلغ سند صحيح أكبر من صفر', 'error');
+      return false;
+    }
+    const opBoxId = lockedCashBoxId ?? payload.cash_box_id ?? effectiveOperationBoxId;
+    const opBox = allCashBoxes.find(b => b.id === opBoxId);
+    const isNonAdmin = Boolean(activeUser && activeUser.role !== 'admin');
+
+    if (payload.voucher_type === 'receipt' && isNonAdmin) {
+      const boxState = enterpriseCashSummary.perBoxStates[opBoxId] ?? cashBoxState;
+      const remitCheck = checkUserRemittanceCeilingStatus({
+        user: activeUser,
+        currentBoxBalance: boxState.expectedCashInDrawerNow,
+        newAmount: amt,
+        cashBoxes: allCashBoxes,
+      });
+      if (!remitCheck.allowed) {
+        showNotification(`تم بلوغ سقف العهدة النقدية للصندوق (${formatPrice(remitCheck.ceiling || 0)})، يرجى التوريد أولاً.`, 'error');
+        return false;
+      }
+    }
+
+    const needsApproval =
+      isNonAdmin &&
+      (activeUser?.require_approval_for_vouchers !== false ||
+        (opBox?.require_approval_above != null && opBox.require_approval_above > 0 && amt > opBox.require_approval_above));
+    const approvalStatus: 'approved' | 'pending' = needsApproval ? 'pending' : 'approved';
+    const nowIso = new Date().toISOString();
+    const voucherNumber = `${payload.voucher_type === 'receipt' ? 'REC' : 'PAY'}-${Date.now().toString().slice(-6)}`;
+
+    try {
+      await db.transaction(
+        'rw',
+        [db.vouchers, db.customers, db.debts, db.suppliers, db.supplierPayments, db.sales, db.saleItems, db.products],
+        async () => {
+          let affectsDirectly = payload.target_type !== 'customer' && payload.target_type !== 'supplier';
+          let sourceTable: AccountingVoucher['source_table'] =
+            payload.target_type === 'customer'
+              ? 'debts'
+              : payload.target_type === 'supplier'
+              ? 'supplierPayments'
+              : 'standalone';
+          let sourceId: number | undefined;
+
+          if (approvalStatus === 'approved') {
+            if (payload.target_type === 'customer' && payload.party_id != null) {
+              const cust = await db.customers.get(payload.party_id);
+              if (cust) {
+                const prevBal = Number(cust.balance || 0);
+                const newBal = payload.voucher_type === 'receipt'
+                  ? applyCurrencyRounding(prevBal - amt)
+                  : applyCurrencyRounding(prevBal + amt);
+                await db.customers.update(cust.id!, { balance: newBal });
+                if (payload.voucher_type === 'receipt') {
+                  await releaseSupplierDuesOnCustomerDebtReduction(cust.id!, prevBal, amt);
+                }
+                const debtId = await db.debts.add({
+                  customer_id: cust.id!,
+                  amount: amt,
+                  type: payload.voucher_type === 'receipt' ? 'payment' : 'purchase',
+                  created_at: nowIso,
+                  previous_balance: prevBal,
+                  new_balance: newBal,
+                  notes: `[سند #${voucherNumber}] ${payload.notes || payload.party_name}`,
+                  cash_box_id: opBoxId,
+                  user_id: activeUser?.id,
+                  user_name: activeUser?.name || 'المدير العام',
+                });
+                sourceId = debtId as number;
+                affectsDirectly = false;
+              } else {
+                affectsDirectly = true;
+                sourceTable = 'standalone';
+              }
+            } else if (payload.target_type === 'supplier' && payload.party_id != null) {
+              const supp = await db.suppliers.get(payload.party_id);
+              if (supp) {
+                const payId = await db.supplierPayments.add({
+                  supplier_id: supp.id!,
+                  amount: amt,
+                  payment_date: nowIso,
+                  notes: `[سند #${voucherNumber}] ${payload.notes || payload.party_name}`,
+                  cash_box_id: opBoxId,
+                  user_id: activeUser?.id,
+                  user_name: activeUser?.name || 'المدير العام',
+                });
+                await db.suppliers.update(supp.id!, {
+                  balance: applyCurrencyRounding(Number(supp.balance || 0) - amt),
+                });
+                sourceId = payId as number;
+                affectsDirectly = false;
+              } else {
+                affectsDirectly = true;
+                sourceTable = 'standalone';
+              }
+            }
+          }
+
+          await db.vouchers.add({
+            voucher_number: voucherNumber,
+            voucher_type: payload.voucher_type,
+            target_type: payload.target_type,
+            party_name: payload.party_name.trim(),
+            party_id: payload.party_id ?? null,
+            party_phone: payload.party_phone || '',
+            amount: amt,
+            cash_box_id: opBoxId,
+            target_cash_box_id: payload.target_cash_box_id ?? null,
+            payment_method: payload.payment_method,
+            notes: payload.notes?.trim() || undefined,
+            user_id: activeUser?.id,
+            user_name: activeUser?.name || 'المدير العام',
+            approval_status: approvalStatus,
+            approved_by: approvalStatus === 'approved' ? (activeUser?.name || 'المدير العام') : undefined,
+            approved_at: approvalStatus === 'approved' ? nowIso : undefined,
+            affects_cash_box_directly: affectsDirectly,
+            source_table: sourceTable,
+            source_id: sourceId,
+            created_at: nowIso,
+          });
+        }
+      );
+
+      const targetWsId = workspaceEntitlement?.workspaceId || workspaceMeta?.workspaceId;
+      if (targetWsId) {
+        enqueueWorkspaceSyncOperation({
+          workspaceId: targetWsId,
+          collectionName: 'vouchers',
+          docId: voucherNumber,
+          payload: {
+            voucher_number: voucherNumber,
+            voucher_type: payload.voucher_type,
+            target_type: payload.target_type,
+            party_name: payload.party_name.trim(),
+            amount: amt,
+            cash_box_id: opBoxId,
+            target_cash_box_id: payload.target_cash_box_id ?? null,
+            approval_status: approvalStatus,
+            user_name: activeUser?.name || 'المدير العام',
+            created_at: nowIso
+          }
+        });
+      }
+
+      if (approvalStatus === 'pending') {
+        showNotification(`تم تسجيل السند #${voucherNumber} وإرساله للاعتماد من المدير/المالك ⏳`, 'success');
+      } else {
+        showNotification(`تم إصدار وترحيل السند #${voucherNumber} بنجاح ✅`, 'success');
+      }
+      return true;
+    } catch (err) {
+      console.error('Failed to create voucher:', err);
+      showNotification('حدث خطأ أثناء إصدار السند المالي', 'error');
+      return false;
+    }
+  };
+
+  const handleApproveVoucher = async (v: AccountingVoucher) => {
+    if (!v.id) return;
+    if (activeUser && activeUser.role !== 'admin') {
+      showNotification('اعتماد السندات محصور بالمدير أو المالك فقط', 'error');
+      return;
+    }
+    const approverName = activeUser?.name || 'المدير العام';
+    const nowIso = new Date().toISOString();
+
+    try {
+      await db.transaction(
+        'rw',
+        [db.vouchers, db.customers, db.debts, db.suppliers, db.supplierPayments, db.sales, db.saleItems, db.products],
+        async () => {
+          const fresh = await db.vouchers.get(v.id!);
+          if (!fresh || fresh.approval_status !== 'pending') return;
+
+          let affectsDirectly = fresh.target_type !== 'customer' && fresh.target_type !== 'supplier';
+          let sourceTable = fresh.source_table || 'standalone';
+          let sourceId = fresh.source_id;
+
+          if (fresh.target_type === 'customer' && fresh.party_id != null) {
+            const cust = await db.customers.get(fresh.party_id);
+            if (cust) {
+              const prevBal = Number(cust.balance || 0);
+              const newBal = fresh.voucher_type === 'receipt'
+                ? applyCurrencyRounding(prevBal - fresh.amount)
+                : applyCurrencyRounding(prevBal + fresh.amount);
+              await db.customers.update(cust.id!, { balance: newBal });
+              if (fresh.voucher_type === 'receipt') {
+                await releaseSupplierDuesOnCustomerDebtReduction(cust.id!, prevBal, fresh.amount);
+              }
+              sourceId = (await db.debts.add({
+                customer_id: cust.id!,
+                amount: fresh.amount,
+                type: fresh.voucher_type === 'receipt' ? 'payment' : 'purchase',
+                created_at: nowIso,
+                previous_balance: prevBal,
+                new_balance: newBal,
+                notes: `[اعتماد سند #${fresh.voucher_number}] ${fresh.notes || fresh.party_name}`,
+                cash_box_id: fresh.cash_box_id,
+                user_id: fresh.user_id,
+                user_name: fresh.user_name,
+              })) as number;
+              affectsDirectly = false;
+              sourceTable = 'debts';
+            } else {
+              affectsDirectly = true;
+              sourceTable = 'standalone';
+            }
+          } else if (fresh.target_type === 'supplier' && fresh.party_id != null) {
+            const supp = await db.suppliers.get(fresh.party_id);
+            if (supp) {
+              sourceId = (await db.supplierPayments.add({
+                supplier_id: supp.id!,
+                amount: fresh.amount,
+                payment_date: nowIso,
+                notes: `[اعتماد سند #${fresh.voucher_number}] ${fresh.notes || fresh.party_name}`,
+                cash_box_id: fresh.cash_box_id,
+                user_id: fresh.user_id,
+                user_name: fresh.user_name,
+              })) as number;
+              await db.suppliers.update(supp.id!, {
+                balance: applyCurrencyRounding(Number(supp.balance || 0) - fresh.amount),
+              });
+              affectsDirectly = false;
+              sourceTable = 'supplierPayments';
+            } else {
+              affectsDirectly = true;
+              sourceTable = 'standalone';
+            }
+          }
+
+          await db.vouchers.update(fresh.id!, {
+            approval_status: 'approved',
+            approved_by: approverName,
+            approved_at: nowIso,
+            affects_cash_box_directly: affectsDirectly,
+            source_table: sourceTable,
+            source_id: sourceId,
+          });
+        }
+      );
+      showNotification(`تم اعتماد وترحيل السند #${v.voucher_number} بنجاح ✅`, 'success');
+    } catch (err) {
+      console.error('Failed to approve voucher:', err);
+      showNotification('فشل اعتماد السند المالي', 'error');
+    }
+  };
+
+  const handleRejectVoucher = async (v: AccountingVoucher, reason: string) => {
+    if (!v.id) return;
+    if (activeUser && activeUser.role !== 'admin') {
+      showNotification('رفض السندات محصور بالمدير أو المالك فقط', 'error');
+      return;
+    }
+    const approverName = activeUser?.name || 'المدير العام';
+    try {
+      await db.vouchers.update(v.id, {
+        approval_status: 'rejected',
+        approved_by: approverName,
+        approved_at: new Date().toISOString(),
+        rejection_reason: reason.trim() || 'مرفوض من الإدارة',
+      });
+      showNotification(`تم رفض السند #${v.voucher_number}`, 'success');
+    } catch (err) {
+      console.error('Failed to reject voucher:', err);
+      showNotification('فشل رفض السند', 'error');
+    }
+  };
+
+  const handleApproveCashTransfer = async (transfer: CashBoxTransfer) => {
+    if (!transfer.id) return;
+    if (activeUser && activeUser.role !== 'admin') {
+      showNotification('اعتماد التحويلات النقدية محصور بالمدير أو المالك فقط', 'error');
+      return;
+    }
+    const approverName = activeUser?.name || 'المدير العام';
+    const nowIso = new Date().toISOString();
+    try {
+      await db.transaction('rw', [db.cashBoxTransfers, db.vouchers], async () => {
+        await db.cashBoxTransfers.update(transfer.id!, {
+          approval_status: 'approved',
+          approved_by: approverName,
+          approved_at: nowIso,
+        });
+        const linkedVoucher = await db.vouchers
+          .filter(v => v.source_table === 'cashBoxTransfers' && v.source_id === transfer.id)
+          .first();
+        if (linkedVoucher?.id) {
+          await db.vouchers.update(linkedVoucher.id, {
+            approval_status: 'approved',
+            approved_by: approverName,
+            approved_at: nowIso,
+          });
+        }
+      });
+      showNotification(`تم اعتماد التحويل النقدي (${formatPrice(transfer.amount)}) وتحديث الصناديق ✅`, 'success');
+    } catch (err) {
+      console.error('Failed to approve cash transfer:', err);
+      showNotification('تعذر اعتماد التحويل النقدي', 'error');
+    }
+  };
+
+  const handleRejectCashTransfer = async (transfer: CashBoxTransfer, reason: string) => {
+    if (!transfer.id) return;
+    if (activeUser && activeUser.role !== 'admin') {
+      showNotification('رفض التحويلات النقدية محصور بالمدير أو المالك فقط', 'error');
+      return;
+    }
+    const approverName = activeUser?.name || 'المدير العام';
+    const nowIso = new Date().toISOString();
+    try {
+      await db.transaction('rw', [db.cashBoxTransfers, db.vouchers], async () => {
+        await db.cashBoxTransfers.update(transfer.id!, {
+          approval_status: 'rejected',
+          approved_by: approverName,
+          approved_at: nowIso,
+          rejection_reason: reason.trim() || 'مرفوض من الإدارة',
+        });
+        const linkedVoucher = await db.vouchers
+          .filter(v => v.source_table === 'cashBoxTransfers' && v.source_id === transfer.id)
+          .first();
+        if (linkedVoucher?.id) {
+          await db.vouchers.update(linkedVoucher.id, {
+            approval_status: 'rejected',
+            approved_by: approverName,
+            approved_at: nowIso,
+            rejection_reason: reason.trim() || 'مرفوض من الإدارة',
+          });
+        }
+      });
+      showNotification('تم رفض طلب التحويل النقدي', 'success');
+    } catch (err) {
+      console.error('Failed to reject cash transfer:', err);
+      showNotification('تعذر رفض التحويل النقدي', 'error');
+    }
+  };
+
+  const applyApprovedStockTransferAtomic = async (transfer: StockTransfer) => {
+    const nowIso = new Date().toISOString();
+    await db.transaction('rw', [db.products, db.stockAllocations, db.inventoryLogs, db.stockTransfers], async () => {
+      const prod = await db.products.get(transfer.product_id);
+      if (!prod) throw new Error('المنتج غير موجود في قاعدة البيانات');
+
+      if (transfer.from_location === 'main_warehouse' && transfer.to_user_id != null) {
+        if (prod.stock_quantity < transfer.quantity) {
+          throw new Error(`الكمية المتوفرة في المستودع الرئيسي (${prod.stock_quantity}) أقل من المطلوب (${transfer.quantity})`);
+        }
+        await db.products.update(prod.id!, {
+          stock_quantity: prod.stock_quantity - transfer.quantity,
+        });
+        await db.inventoryLogs.add({
+          product_id: prod.id!,
+          change_amount: -transfer.quantity,
+          reason: `stock_transfer_out:${transfer.to_user_name || transfer.to_user_id}`,
+          created_at: nowIso,
+        });
+
+        const existingAlloc = await db.stockAllocations
+          .filter(a => a.user_id === transfer.to_user_id && a.product_id === prod.id!)
+          .first();
+        if (existingAlloc?.id) {
+          await db.stockAllocations.update(existingAlloc.id, {
+            allocated_quantity: existingAlloc.allocated_quantity + transfer.quantity,
+            user_name: transfer.to_user_name || existingAlloc.user_name,
+            product_name: prod.name,
+            updated_at: nowIso,
+          });
+        } else {
+          await db.stockAllocations.add({
+            user_id: transfer.to_user_id,
+            user_name: transfer.to_user_name,
+            product_id: prod.id!,
+            product_name: prod.name,
+            allocated_quantity: transfer.quantity,
+            updated_at: nowIso,
+          });
+        }
+      } else if (transfer.from_location === 'user_quota' && transfer.from_user_id != null) {
+        const existingAlloc = await db.stockAllocations
+          .filter(a => a.user_id === transfer.from_user_id && a.product_id === prod.id!)
+          .first();
+        if (!existingAlloc || existingAlloc.allocated_quantity < transfer.quantity) {
+          throw new Error('الكمية المتبقية في عهدة الموزع غير كافية لإرجاعها');
+        }
+        await db.stockAllocations.update(existingAlloc.id!, {
+          allocated_quantity: existingAlloc.allocated_quantity - transfer.quantity,
+          updated_at: nowIso,
+        });
+        await db.products.update(prod.id!, {
+          stock_quantity: prod.stock_quantity + transfer.quantity,
+        });
+        await db.inventoryLogs.add({
+          product_id: prod.id!,
+          change_amount: transfer.quantity,
+          reason: `stock_transfer_return:${transfer.to_user_name || transfer.from_user_id}`,
+          created_at: nowIso,
+        });
+      }
+    });
+  };
+
+  const handleCreateStockTransfer = async (payload: {
+    direction: 'to_user' | 'return_to_main';
+    product_id: number;
+    user_id: number;
+    quantity: number;
+    notes?: string;
+  }): Promise<boolean> => {
+    const prod = products.find(p => p.id === payload.product_id);
+    const targetUser = allAppUsers.find(u => u.id === payload.user_id);
+    if (!prod || !targetUser) {
+      showNotification('بيانات الصنف أو الموزع غير مكتملة', 'error');
+      return false;
+    }
+    const qty = Number(payload.quantity);
+    if (!qty || qty <= 0) {
+      showNotification('يرجى إدخال كمية صحيحة', 'error');
+      return false;
+    }
+
+    const isNonAdmin = Boolean(activeUser && activeUser.role !== 'admin');
+    const needsApproval = isNonAdmin && activeUser?.require_approval_for_transfers !== false;
+    const approvalStatus: 'approved' | 'pending' = needsApproval ? 'pending' : 'approved';
+    const nowIso = new Date().toISOString();
+    const transferNumber = `STK-${Date.now().toString().slice(-6)}`;
+
+    const record: StockTransfer = {
+      transfer_number: transferNumber,
+      product_id: prod.id!,
+      product_name: prod.name,
+      quantity: qty,
+      from_location: payload.direction === 'to_user' ? 'main_warehouse' : 'user_quota',
+      to_location: payload.direction === 'to_user' ? 'user_quota' : 'main_warehouse',
+      from_user_id: payload.direction === 'return_to_main' ? targetUser.id! : null,
+      to_user_id: payload.direction === 'to_user' ? targetUser.id! : null,
+      to_user_name: targetUser.name,
+      notes: payload.notes?.trim() || undefined,
+      requested_by: activeUser?.name || 'المدير العام',
+      user_id: activeUser?.id,
+      approval_status: approvalStatus,
+      approved_by: approvalStatus === 'approved' ? (activeUser?.name || 'المدير العام') : undefined,
+      approved_at: approvalStatus === 'approved' ? nowIso : undefined,
+      created_at: nowIso,
+    };
+
+    try {
+      if (approvalStatus === 'approved') {
+        await applyApprovedStockTransferAtomic(record);
+      }
+      await db.stockTransfers.add(record);
+
+      const targetWsId = workspaceEntitlement?.workspaceId || workspaceMeta?.workspaceId;
+      if (targetWsId) {
+        enqueueWorkspaceSyncOperation({
+          workspaceId: targetWsId,
+          collectionName: 'stock_transfers',
+          docId: transferNumber,
+          payload: record
+        });
+      }
+
+      if (approvalStatus === 'pending') {
+        showNotification(`تم إرسال طلب التحويل المخزني #${transferNumber} بانتظار اعتماد المدير ⏳`, 'success');
+      } else {
+        showNotification(`تم تنفيذ التحويل المخزني #${transferNumber} وتحديث الحصص بنجاح ✅`, 'success');
+      }
+      return true;
+    } catch (err: any) {
+      showNotification(err?.message || 'فشل تنفيذ التحويل المخزني', 'error');
+      return false;
+    }
+  };
+
+  const handleApproveStockTransfer = async (transfer: StockTransfer) => {
+    if (!transfer.id) return;
+    if (activeUser && activeUser.role !== 'admin') {
+      showNotification('اعتماد التحويلات المخزنية محصور بالمدير أو المالك فقط', 'error');
+      return;
+    }
+    const approverName = activeUser?.name || 'المدير العام';
+    try {
+      const fresh = await db.stockTransfers.get(transfer.id);
+      if (!fresh || fresh.approval_status !== 'pending') return;
+      await applyApprovedStockTransferAtomic(fresh);
+      await db.stockTransfers.update(fresh.id!, {
+        approval_status: 'approved',
+        approved_by: approverName,
+        approved_at: new Date().toISOString(),
+      });
+      showNotification(`تم اعتماد التحويل المخزني #${transfer.transfer_number} وتحديث العهدة ✅`, 'success');
+    } catch (err: any) {
+      showNotification(err?.message || 'فشل اعتماد التحويل المخزني', 'error');
+    }
+  };
+
+  const handleRejectStockTransfer = async (transfer: StockTransfer, reason: string) => {
+    if (!transfer.id) return;
+    if (activeUser && activeUser.role !== 'admin') {
+      showNotification('رفض التحويلات المخزنية محصور بالمدير أو المالك فقط', 'error');
+      return;
+    }
+    try {
+      await db.stockTransfers.update(transfer.id, {
+        approval_status: 'rejected',
+        approved_by: activeUser?.name || 'المدير العام',
+        approved_at: new Date().toISOString(),
+        rejection_reason: reason.trim() || 'مرفوض من الإدارة',
+      });
+      showNotification(`تم رفض التحويل المخزني #${transfer.transfer_number}`, 'success');
+    } catch (err) {
+      console.error('Failed to reject stock transfer:', err);
+      showNotification('تعذر رفض التحويل المخزني', 'error');
     }
   };
 
@@ -4404,6 +5284,9 @@ export default function App() {
         cashBoxes: db.cashBoxes ? await db.cashBoxes.toArray() : [],
         cashBoxTransfers: db.cashBoxTransfers ? await db.cashBoxTransfers.toArray() : [],
         appUsers: db.appUsers ? await db.appUsers.toArray() : [],
+        vouchers: db.vouchers ? await db.vouchers.toArray() : [],
+        stockTransfers: db.stockTransfers ? await db.stockTransfers.toArray() : [],
+        stockAllocations: db.stockAllocations ? await db.stockAllocations.toArray() : [],
         aiConversations: db.aiConversations ? await db.aiConversations.toArray() : [],
         aiMessages: db.aiMessages ? await db.aiMessages.toArray() : [],
         knowledgeDocuments: db.knowledgeDocuments ? await db.knowledgeDocuments.toArray() : [],
@@ -5103,29 +5986,73 @@ export default function App() {
     const { supplierPaymentAmount, supplierPaymentNotes, showVoucher } = data;
     if (!showSupplierPaymentModal || !supplierPaymentAmount) return;
     const amount = Number(supplierPaymentAmount);
-    
+    const nowIso = new Date().toISOString();
+    const voucherNumber = `PAY-${Date.now().toString().slice(-6)}`;
+    const prevBal = showSupplierPaymentModal.balance;
+    const newBal = prevBal - amount;
+    const supplierName = showSupplierPaymentModal.name;
+    const supplierPhone = showSupplierPaymentModal.phone || '';
+
     try {
-      await db.transaction('rw', [db.suppliers, db.supplierPayments], async () => {
-        await db.supplierPayments.add({
+      await db.transaction('rw', [db.suppliers, db.supplierPayments, db.vouchers], async () => {
+        const payId = await db.supplierPayments.add({
           supplier_id: showSupplierPaymentModal.id!,
           amount,
-          payment_date: new Date().toISOString(),
+          payment_date: nowIso,
           notes: supplierPaymentNotes,
           cash_box_id: effectiveOperationBoxId,
           user_id: activeUser?.id,
           user_name: activeUser?.name || 'المدير العام',
         });
-        
+
         await db.suppliers.update(showSupplierPaymentModal.id!, {
-          balance: showSupplierPaymentModal.balance - amount
+          balance: newBal
+        });
+
+        await db.vouchers.add({
+          voucher_number: voucherNumber,
+          voucher_type: 'payment',
+          target_type: 'supplier',
+          party_name: supplierName,
+          party_id: showSupplierPaymentModal.id!,
+          party_phone: supplierPhone,
+          amount,
+          cash_box_id: effectiveOperationBoxId,
+          payment_method: 'cash',
+          notes: supplierPaymentNotes?.trim() || 'سداد دفعة نقدية للمورد',
+          user_id: activeUser?.id,
+          user_name: activeUser?.name || 'المدير العام',
+          approval_status: 'approved',
+          approved_by: activeUser?.name || 'المدير العام',
+          approved_at: nowIso,
+          affects_cash_box_directly: false,
+          source_table: 'supplierPayments',
+          source_id: payId as number,
+          created_at: nowIso,
         });
       });
-      
+
+      const targetWsId = workspaceEntitlement?.workspaceId || workspaceMeta?.workspaceId;
+      if (targetWsId) {
+        enqueueWorkspaceSyncOperation({
+          workspaceId: targetWsId,
+          collectionName: 'vouchers',
+          docId: voucherNumber,
+          payload: {
+            voucher_number: voucherNumber,
+            voucher_type: 'payment',
+            target_type: 'supplier',
+            party_name: supplierName,
+            amount,
+            cash_box_id: effectiveOperationBoxId,
+            approval_status: 'approved',
+            user_name: activeUser?.name || 'المدير العام',
+            created_at: nowIso
+          }
+        });
+      }
+
       showNotification('تم تسجيل الدفعة بنجاح', 'success');
-      const prevBal = showSupplierPaymentModal.balance;
-      const newBal = prevBal - amount;
-      const supplierName = showSupplierPaymentModal.name;
-      const supplierPhone = showSupplierPaymentModal.phone || '';
 
       setShowSupplierPaymentModal(null);
       if (showSupplierDetails && showSupplierDetails.id === showSupplierPaymentModal.id) {
@@ -5136,15 +6063,20 @@ export default function App() {
       if (showVoucher) {
         setActiveVoucherData({
           type: 'payment',
-          voucherNumber: `PAY-${Date.now().toString().slice(-6)}`,
-          date: new Date().toISOString(),
+          voucherNumber,
+          date: nowIso,
           partyName: supplierName,
           partyPhone: supplierPhone,
           amount: amount,
           previousBalance: prevBal,
           newBalance: newBal,
           notes: supplierPaymentNotes?.trim() || 'سداد دفعة نقدية للمورد',
-          paymentMethod: 'cash'
+          paymentMethod: 'cash',
+          categoryLabel: 'دفعة لمورد',
+          cashBoxName: allCashBoxes.find(b => b.id === effectiveOperationBoxId)?.name || 'الصندوق الرئيسي',
+          createdBy: activeUser?.name || 'المدير العام',
+          approvalStatus: 'approved',
+          approvedBy: activeUser?.name || 'المدير العام'
         });
         setVoucherModalOpen(true);
       }
@@ -5255,11 +6187,16 @@ export default function App() {
       showNotification(`تم تسجيل الباركود: ${code}`);
     } else if (scannerMode === 'pos') {
       const trimmedCode = code.trim();
-      const product = products.find(p => p.barcode && p.barcode.trim() === trimmedCode);
+      const product = posProducts.find(p => p.barcode && p.barcode.trim() === trimmedCode);
       if (product) {
         if (product.stock_quantity <= 0) {
           playBeep?.();
           setIsScannerOpen(false); // Close the scanner to stop background feed and focus user guidance
+          if (activeUser?.offline_stock_only) {
+            showNotification(`لا توجد حصة متوفرة لك من "${product.name}" في عهدة الموزع`, 'error');
+            setScannedProductInfo(product);
+            return;
+          }
           showNotification(`تنبيه: المنتج "${product.name}" غير متوفر في المخزون`, 'error');
           setScannedProductInfo(product);
           setConfirmAction({
@@ -5300,7 +6237,7 @@ export default function App() {
                         const existing = prevCart.find(item => item.product_id === product.id);
                         if (existing) {
                           if (existing.quantity + 1 > product.stock_quantity) {
-                            showNotification('لا يمكن إضافة كمية أكبر من المتوفر في المخزون', 'error');
+                            showNotification('لا يمكن إضافة كمية أكبر من المتوفر في العهدة/المخزون', 'error');
                             return prevCart;
                           }
                           return prevCart.map(item =>
@@ -5353,27 +6290,39 @@ export default function App() {
     if (navigator.vibrate) {
       navigator.vibrate(30);
     }
-    if (product.stock_quantity <= 0) {
-      showNotification('عذراً، هذا المنتج غير متوفر في المخزون', 'error');
+    const rawProduct = products.find(p => p.id === product.id) ?? product;
+    const maxLimit = getUserProductStockLimit({
+      user: activeUser,
+      product: rawProduct,
+      allocations: allStockAllocations
+    });
+
+    if (maxLimit <= 0) {
+      showNotification(
+        activeUser?.offline_stock_only
+          ? `لا توجد كمية متوفرة لك من "${product.name}" في عهدة الموزع`
+          : 'عذراً، هذا المنتج غير متوفر في المخزون',
+        'error'
+      );
       return;
     }
 
     setCart(prevCart => {
       const existing = prevCart.find(item => item.product_id === product.id);
       if (existing) {
-        if (existing.quantity + quantity > product.stock_quantity) {
-          showNotification('لا يمكن إضافة كمية أكبر من المتوفر في المخزون', 'error');
+        if (existing.quantity + quantity > maxLimit) {
+          showNotification('لا يمكن إضافة كمية أكبر من المتوفر في العهدة/المخزون', 'error');
           return prevCart;
         }
         return prevCart.map(item => 
-          item.product_id === product.id ? { ...item, quantity: item.quantity + quantity } : item
+          item.product_id === product.id ? { ...item, quantity: item.quantity + quantity, max_stock: maxLimit } : item
         );
       } else {
-        if (quantity > product.stock_quantity) {
-          showNotification('لا يمكن إضافة كمية أكبر من المتوفر في المخزون', 'error');
+        if (quantity > maxLimit) {
+          showNotification('لا يمكن إضافة كمية أكبر من المتوفر في العهدة/المخزون', 'error');
           return prevCart;
         }
-        return [...prevCart, { product_id: product.id, name: product.name, price: applyCurrencyRounding(product.sale_price), quantity: quantity, base_quantity: quantity, max_stock: product.stock_quantity, unit: product.unit }];
+        return [...prevCart, { product_id: product.id, name: product.name, price: applyCurrencyRounding(product.sale_price), quantity: quantity, base_quantity: quantity, max_stock: maxLimit, unit: product.unit }];
       }
     });
   };
@@ -5382,15 +6331,21 @@ export default function App() {
     if (navigator.vibrate) {
       navigator.vibrate(30);
     }
+    const rawProduct = products.find(p => p.id === productId);
+    const maxAllowed = rawProduct
+      ? getUserProductStockLimit({ user: activeUser, product: rawProduct, allocations: allStockAllocations })
+      : null;
+
     setCart(cart.map(item => {
       if (item.product_id === productId) {
         const newQty = item.quantity + delta;
         if (newQty <= 0) return item;
-        if (newQty > item.max_stock) {
-          showNotification('لا يمكن تجاوز الكمية المتوفرة', 'error');
+        const cap = maxAllowed !== null ? maxAllowed : item.max_stock;
+        if (newQty > cap) {
+          showNotification('لا يمكن تجاوز الكمية المتوفرة في العهدة/المخزون', 'error');
           return item;
         }
-        return { ...item, quantity: newQty };
+        return { ...item, quantity: newQty, max_stock: cap };
       }
       return item;
     }).filter(Boolean));
@@ -5523,6 +6478,45 @@ export default function App() {
       remaining = 0;
     }
 
+    // Enforce Enterprise Ceilings (Sales Ceiling & Remittance Cash Custody Ceiling) & Offline Stock Quota
+    const salesCheck = checkUserSalesCeilingStatus({
+      user: activeUser,
+      userCurrentCycleSalesTotal: activeUserCycleSalesTotal,
+      newSaleAmount: total,
+      cashBoxes: allCashBoxes,
+    });
+    if (!salesCheck.allowed) {
+      showNotification(`تجاوزت سقف المبيعات المسموح (${formatPrice(salesCheck.ceiling || 0)}). المتبقي من السقف: ${formatPrice(salesCheck.remaining || 0)}`, 'error');
+      return;
+    }
+
+    const opBoxState = enterpriseCashSummary.perBoxStates[effectiveOperationBoxId] ?? cashBoxState;
+    const remitCheck = checkUserRemittanceCeilingStatus({
+      user: activeUser,
+      currentBoxBalance: opBoxState.expectedCashInDrawerNow,
+      newAmount: actualPaid,
+      cashBoxes: allCashBoxes,
+    });
+    if (!remitCheck.allowed) {
+      showNotification(`تجاوزت سقف العهدة النقدية للصندوق (${formatPrice(remitCheck.ceiling || 0)}). يرجى التوريد أو التحويل للصندوق الرئيسي أولاً.`, 'error');
+      return;
+    }
+
+    for (const item of cart) {
+      const prodObj = products.find(p => p.id === item.product_id);
+      if (prodObj) {
+        const allowedQty = getUserProductStockLimit({
+          user: activeUser,
+          product: prodObj,
+          allocations: allStockAllocations,
+        });
+        if (item.quantity > allowedQty) {
+          showNotification(`الكمية المطلوبة من "${item.name}" (${item.quantity}) تتجاوز حصتك المتوفرة (${allowedQty})`, 'error');
+          return;
+        }
+      }
+    }
+
     const effectivePaymentType: 'cash' | 'debt' = remaining > 0 ? 'debt' : 'cash';
 
     // Determine payment status
@@ -5588,8 +6582,11 @@ export default function App() {
       ? Math.min(1, Math.max(0, collectedAtCheckout / total))
       : 1;
 
+    const nowIso = new Date().toISOString();
+    let createdSaleId: number | undefined;
+
     try {
-      await db.transaction('rw', [db.sales, db.saleItems, db.products, db.inventoryLogs, db.customers, db.debts, db.suppliers], async () => {
+      await db.transaction('rw', [db.sales, db.saleItems, db.products, db.inventoryLogs, db.customers, db.debts, db.suppliers, db.stockAllocations], async () => {
         const saleId = await db.sales.add({
           customer_id: selectedCustomer,
           total_amount: total,
@@ -5599,7 +6596,7 @@ export default function App() {
           payment_type: effectivePaymentType,
           previous_balance: previousBalance,
           new_balance: newCustomerBalance,
-          created_at: new Date().toISOString(),
+          created_at: nowIso,
           notes: fullNotes,
           cash_basis_tracking: true,
           collected_amount: Number(collectedAtCheckout.toFixed(2)),
@@ -5607,6 +6604,7 @@ export default function App() {
           user_id: activeUser?.id,
           user_name: activeUser?.name || 'المدير العام',
         });
+        createdSaleId = saleId as number;
 
         for (const item of cart) {
           await db.saleItems.add({
@@ -5618,15 +6616,34 @@ export default function App() {
 
           const product = await db.products.get(item.product_id);
           if (product) {
-            await db.products.update(item.product_id, {
-              stock_quantity: product.stock_quantity - item.quantity
-            });
-            await db.inventoryLogs.add({
-              product_id: item.product_id,
-              change_amount: -item.quantity,
-              reason: 'sale',
-              created_at: new Date().toISOString()
-            });
+            if (activeUser?.offline_stock_only && activeUser.id != null) {
+              // Deduct from user's pre-allocated offline stock quota (main warehouse was already deducted on allocation)
+              const existingAlloc = await db.stockAllocations
+                .filter(a => a.user_id === activeUser.id && a.product_id === item.product_id)
+                .first();
+              if (existingAlloc?.id) {
+                await db.stockAllocations.update(existingAlloc.id, {
+                  allocated_quantity: Math.max(0, existingAlloc.allocated_quantity - item.quantity),
+                  updated_at: nowIso,
+                });
+              }
+              await db.inventoryLogs.add({
+                product_id: item.product_id,
+                change_amount: -item.quantity,
+                reason: `sale_quota:${activeUser.name}`,
+                created_at: nowIso
+              });
+            } else {
+              await db.products.update(item.product_id, {
+                stock_quantity: product.stock_quantity - item.quantity
+              });
+              await db.inventoryLogs.add({
+                product_id: item.product_id,
+                change_amount: -item.quantity,
+                reason: 'sale',
+                created_at: nowIso
+              });
+            }
 
             // Release supplier cost proportionally to collected cash (100% for cash sales, 0% for unpaid credit sales until repaid)
             if (product.supplier_id && supplierReleaseRatio > 0) {
@@ -5653,7 +6670,7 @@ export default function App() {
               sale_id: saleId as number,
               amount: remaining,
               type: 'purchase',
-              created_at: new Date().toISOString(),
+              created_at: nowIso,
               previous_balance: previousBalance,
               new_balance: newCustomerBalance,
               notes: fullNotes,
@@ -5667,7 +6684,7 @@ export default function App() {
               sale_id: saleId as number,
               amount: Math.abs(remaining),
               type: 'payment',
-              created_at: new Date().toISOString(),
+              created_at: nowIso,
               previous_balance: previousBalance,
               new_balance: newCustomerBalance,
               notes: `فائض دفع الفاتورة #${saleId}: تم قيد ${formatPrice(Math.abs(remaining))} كرصيد دائن لصالح العميل | ${fullNotes}`,
@@ -5678,6 +6695,26 @@ export default function App() {
           }
         }
       });
+
+      const targetWsId = workspaceEntitlement?.workspaceId || workspaceMeta?.workspaceId;
+      if (targetWsId && createdSaleId != null) {
+        enqueueWorkspaceSyncOperation({
+          workspaceId: targetWsId,
+          collectionName: 'sync_ledger',
+          docId: `sale_${createdSaleId}_${Date.now()}`,
+          payload: {
+            kind: 'sale',
+            sale_id: createdSaleId,
+            total_amount: total,
+            paid_amount: actualPaid,
+            remaining_amount: remaining,
+            cash_box_id: effectiveOperationBoxId,
+            user_id: activeUser?.id ?? null,
+            user_name: activeUser?.name || 'المدير العام',
+            created_at: nowIso
+          }
+        });
+      }
 
       if (paymentStatus === 'partial') {
         showNotification(`تم حفظ الفاتورة دفع جزئي (سدد ${formatPrice(actualPaid)} والمتبقي دَيْن ${formatPrice(remaining)})`, 'success');
@@ -5998,52 +7035,127 @@ export default function App() {
             </div>
           </div>
 
-          {/* Admin / Owner Portal Bypass */}
-          <div className="pt-2.5 border-t border-slate-800/40 text-center">
-            {showAdminLogin ? (
-              <div className="bg-slate-950/80 p-4 border border-slate-800/60 rounded-2xl space-y-3 mt-1 text-right">
-                <label className="text-xs font-bold text-slate-300 block">كود منفذ المعايرة والتشخيص الذاتي (Port Sync Code):</label>
-                <div className="flex gap-2">
-                  <input 
-                    type="password"
-                    value={developerPinInput}
-                    onChange={(e) => {
-                      setDeveloperPinInput(e.target.value);
-                      setDeveloperPinError('');
+          {/* الارتباط السحابي لموظف / موزع بدون ترخيص + حساب Google اختياري */}
+          <div className="pt-3 border-t border-slate-800/60 space-y-3">
+            {showWorkspaceJoinPanel ? (
+              <form onSubmit={handleJoinWorkspace} className="bg-slate-950/90 p-4 border border-indigo-500/40 rounded-2xl space-y-3 text-right">
+                <div className="flex items-center justify-between">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowWorkspaceJoinPanel(false);
+                      setJoinWorkspaceError('');
                     }}
-                    placeholder="أدخل رمز الاستجابة للنبضة (Sync Pulse Code)..."
-                    className="flex-1 p-2 bg-slate-900 text-white font-mono placeholder-slate-600 rounded-xl border border-slate-800 focus:border-indigo-500 outline-none text-center text-xs"
-                  />
-                  <button 
-                    onClick={handleVerifyDeveloperPIN}
-                    className="px-4 py-2 bg-slate-800 hover:bg-slate-750 border border-slate-700 rounded-xl text-xs font-bold text-slate-200 transition-all cursor-pointer whitespace-nowrap"
+                    className="text-[10px] text-slate-400 hover:text-white cursor-pointer"
                   >
-                    مزامنة ⚙️
+                    إلغاء ✕
                   </button>
+                  <p className="text-xs font-black text-indigo-300">🔗 ربط جهاز موظف بمساحة عمل مفعّلة</p>
                 </div>
-                {developerPinError && (
-                  <p className="text-[10px] text-amber-500/90 font-bold leading-relaxed">{developerPinError}</p>
+                <input
+                  type="text"
+                  value={workspaceCodeInput}
+                  onChange={(e) => setWorkspaceCodeInput(e.target.value.toUpperCase())}
+                  placeholder="رمز مساحة العمل (مثال: WS-8F2K9A)"
+                  className="w-full p-2.5 bg-slate-900 text-white font-mono rounded-xl border border-slate-800 focus:border-indigo-500 outline-none text-xs text-center uppercase"
+                />
+                <input
+                  type="text"
+                  value={subUsernameInput}
+                  onChange={(e) => setSubUsernameInput(e.target.value)}
+                  placeholder="اسم المستخدم الممنوح من المدير"
+                  className="w-full p-2.5 bg-slate-900 text-white rounded-xl border border-slate-800 focus:border-indigo-500 outline-none text-xs text-right"
+                />
+                <input
+                  type="password"
+                  value={subPasswordInput}
+                  onChange={(e) => setSubPasswordInput(e.target.value)}
+                  placeholder="كلمة المرور الخاصة بالموظف"
+                  className="w-full p-2.5 bg-slate-900 text-white rounded-xl border border-slate-800 focus:border-indigo-500 outline-none text-xs text-right"
+                />
+                {joinWorkspaceError && (
+                  <p className="text-[11px] text-rose-400 font-bold">{joinWorkspaceError}</p>
                 )}
-                <button 
-                  onClick={() => {
-                    setShowAdminLogin(false);
-                    setDeveloperPinError('');
-                  }}
-                  className="text-[10px] text-slate-500 hover:text-slate-300 block mx-auto mt-1"
+                <button
+                  type="submit"
+                  disabled={isJoiningWorkspace}
+                  className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white rounded-xl text-xs font-black transition-all cursor-pointer"
                 >
-                  إغلاق منفذ التشخيص
+                  {isJoiningWorkspace ? 'جاري التحقق وتنزيل الصلاحيات والحصة...' : 'تأكيد الارتباط السحابي وتشغيل الحساب ✅'}
                 </button>
-              </div>
+              </form>
             ) : (
-              <button 
-                onClick={() => setShowAdminLogin(true)}
-                className="text-[11px] text-slate-500 hover:text-slate-400 font-bold transition-all cursor-pointer inline-flex items-center gap-1"
-              >
-                <span>⚙️ تهيئة واجهة معايرة الاتصال (Diag Port)</span>
-              </button>
+              <div className="flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowWorkspaceJoinPanel(true)}
+                  className="w-full py-2.5 px-4 bg-indigo-950/70 hover:bg-indigo-900/80 border border-indigo-500/40 rounded-xl text-xs font-black text-indigo-200 transition-all cursor-pointer"
+                >
+                  🔗 الارتباط بمساحة عمل مفعّلة (دخول موظف / موزع)
+                </button>
+                <div className="flex items-center gap-2">
+                  {!authenticatedUser ? (
+                    <button
+                      type="button"
+                      onClick={handleGoogleSignIn}
+                      className="flex-1 py-2.5 px-4 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-xl text-xs font-bold text-slate-200 transition-all cursor-pointer flex items-center justify-center gap-2"
+                    >
+                      <Cloud className="w-3.5 h-3.5 text-sky-400" />
+                      <span>المتابعة عبر حساب Google ☁️</span>
+                    </button>
+                  ) : (
+                    <>
+                      {isSuperOwnerLoggedIn && isSuperOwner(authenticatedUser.email) && (
+                        <button
+                          type="button"
+                          onClick={handleOpenOwnerPortal}
+                          className="flex-1 py-2.5 px-4 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 rounded-xl text-xs font-black shadow-lg transition-all cursor-pointer flex items-center justify-center gap-1.5"
+                        >
+                          <Crown className="w-4 h-4" />
+                          <span>لوحة تحكم المالك 👑</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleGoogleSignOut}
+                        className="px-3 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-bold cursor-pointer"
+                      >
+                        خروج ({authenticatedUser.email?.split('@')[0]})
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
             )}
           </div>
         </div>
+
+        <OwnerSecurityVerificationModal
+          isOpen={showOwner2FAModal}
+          onClose={() => setShowOwner2FAModal(false)}
+          currentUser={authenticatedUser}
+          onSuccess={() => setShowOwnerModal(true)}
+          showNotification={showNotification}
+        />
+        <OwnerDashboardModal
+          isOpen={showOwnerModal}
+          onClose={() => setShowOwnerModal(false)}
+          currentUser={authenticatedUser}
+          allCloudRequests={allCloudRequests}
+          onApproveRequest={(req, dur) => handleApproveCloudRequest(req, dur)}
+          onRejectRequest={(devId, sName) => handleRejectCloudRequest(devId, sName)}
+          onDeleteRequest={(devId) => handleDeleteCloudRequest(devId)}
+          onSignOut={handleGoogleSignOut}
+          showNotification={showNotification}
+          onVersionPublished={(newConfig) => {
+            setRemoteAppConfig(newConfig);
+            if (newConfig.latestVersion && newConfig.latestVersion !== currentAppVersion) {
+              setHasPendingUpdate(true);
+              setUpdateBannerMessage(newConfig.updateMessage || 'يتوفر تحديث جديد للنظام.');
+              setShowUpdateBanner(true);
+            }
+          }}
+        />
       </div>
     );
   }
@@ -6205,6 +7317,82 @@ export default function App() {
               badgeColor="red"
             />
             <SidebarButton 
+              active={showVoucherCenterModal} 
+              onClick={() => { setShowVoucherCenterModal(true); setIsSidebarOpen(false); }} 
+              icon={<FileText className="text-indigo-600" />} 
+              label="سندات القبض والصرف" 
+              badge={allVouchers.length > 0 ? `${allVouchers.length}` : undefined}
+              badgeColor="emerald"
+            />
+            <SidebarButton 
+              active={showApprovalInboxModal} 
+              onClick={() => { setShowApprovalInboxModal(true); setIsSidebarOpen(false); }} 
+              icon={<ShieldCheck className="text-amber-600" />} 
+              label="مركز الاعتمادات والموافقات" 
+              badge={pendingApprovalsCount > 0 ? `${pendingApprovalsCount} معلق` : undefined}
+              badgeColor="amber"
+            />
+            <SidebarButton 
+              active={showStockTransferModal} 
+              onClick={() => { setShowStockTransferModal(true); setIsSidebarOpen(false); }} 
+              icon={<Package className="text-cyan-600" />} 
+              label="التحويل المخزني والحصص" 
+              badge={allStockTransfers.filter(t => t.approval_status === 'pending').length > 0 ? `${allStockTransfers.filter(t => t.approval_status === 'pending').length}` : undefined}
+              badgeColor="violet"
+            />
+            <SidebarButton 
+              active={showPermissionsConfigModal} 
+              onClick={() => {
+                verifyAdminPermission('security_settings', () => {
+                  setIsPermissionsPreUnlocked(true);
+                  setShowPermissionsConfigModal(true);
+                  setIsSidebarOpen(false);
+                }, '🛡️ إدارة الفريق والصلاحيات والصناديق');
+              }} 
+              icon={<Users className="text-indigo-500" />} 
+              label="الفريق والصلاحيات والصناديق" 
+              badge={allAppUsers.filter(u => u.is_active).length > 0 ? `${allAppUsers.filter(u => u.is_active).length}` : undefined}
+              badgeColor="violet"
+            />
+            <SidebarButton 
+              active={showVoucherCenterModal} 
+              onClick={() => { setShowVoucherCenterModal(true); setIsSidebarOpen(false); }} 
+              icon={<FileText className="text-indigo-600" />} 
+              label="سندات القبض والصرف" 
+              badge={allVouchers.length > 0 ? `${allVouchers.length}` : undefined}
+              badgeColor="emerald"
+            />
+            <SidebarButton 
+              active={showApprovalInboxModal} 
+              onClick={() => { setShowApprovalInboxModal(true); setIsSidebarOpen(false); }} 
+              icon={<ShieldCheck className="text-amber-600" />} 
+              label="مركز الاعتمادات والموافقات" 
+              badge={pendingApprovalsCount > 0 ? `${pendingApprovalsCount} معلق` : undefined}
+              badgeColor="amber"
+            />
+            <SidebarButton 
+              active={showStockTransferModal} 
+              onClick={() => { setShowStockTransferModal(true); setIsSidebarOpen(false); }} 
+              icon={<Package className="text-cyan-600" />} 
+              label="التحويل المخزني والحصص" 
+              badge={allStockTransfers.filter(t => t.approval_status === 'pending').length > 0 ? `${allStockTransfers.filter(t => t.approval_status === 'pending').length}` : undefined}
+              badgeColor="violet"
+            />
+            <SidebarButton 
+              active={showPermissionsConfigModal} 
+              onClick={() => {
+                verifyAdminPermission('security_settings', () => {
+                  setIsPermissionsPreUnlocked(true);
+                  setShowPermissionsConfigModal(true);
+                  setIsSidebarOpen(false);
+                }, '🛡️ إدارة الفريق والصلاحيات والصناديق');
+              }} 
+              icon={<Users className="text-indigo-500" />} 
+              label="الفريق والصلاحيات والصناديق" 
+              badge={allAppUsers.filter(u => u.is_active).length > 0 ? `${allAppUsers.filter(u => u.is_active).length}` : undefined}
+              badgeColor="violet"
+            />
+            <SidebarButton 
               active={showExcelSyncModal} 
               onClick={() => { setShowExcelSyncModal(true); setIsSidebarOpen(false); }} 
               icon={<FileSpreadsheet className="text-emerald-500" />} 
@@ -6237,6 +7425,19 @@ export default function App() {
               badge={hasPendingUpdate ? "إصدار جديد" : undefined}
               badgeColor={hasPendingUpdate ? "red" : "emerald"}
             />
+            {authenticatedUser && isSuperOwnerLoggedIn && isSuperOwner(authenticatedUser.email) && (
+              <SidebarButton
+                active={showOwnerModal}
+                onClick={() => {
+                  setIsSidebarOpen(false);
+                  handleOpenOwnerPortal();
+                }}
+                icon={<Crown className="w-4 h-4 text-amber-500" />}
+                label="لوحة تحكم المالك 👑"
+                badge="المالك"
+                badgeColor="amber"
+              />
+            )}
           </div>
 
         </nav>
@@ -6543,6 +7744,36 @@ export default function App() {
                 )}
               </button>
             )}
+            {authenticatedUser && isSuperOwnerLoggedIn && isSuperOwner(authenticatedUser.email) && (
+              <button
+                type="button"
+                onClick={handleOpenOwnerPortal}
+                className="px-2.5 py-1.5 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-white rounded-xl shadow-sm transition-all cursor-pointer flex items-center gap-1 text-[11px] font-black"
+                title="لوحة تحكم وإدارة مالك البرنامج"
+              >
+                <Crown className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden sm:inline">لوحة المالك</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowGoogleAccountModal(true)}
+              className={`px-2.5 py-1.5 rounded-xl border transition-all cursor-pointer flex items-center gap-1.5 text-[11px] font-black ${
+                authenticatedUser
+                  ? 'bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border-indigo-200 shadow-xs'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200/80'
+              }`}
+              title={authenticatedUser ? `متصل كـ ${authenticatedUser.email} (اضغط لإدارة الحساب ومساحة العمل)` : 'تسجيل الدخول بحساب Google ومساحة العمل'}
+            >
+              {authenticatedUser?.photoURL ? (
+                <img src={authenticatedUser.photoURL} alt="Google" className="w-4 h-4 rounded-full border border-indigo-300 object-cover" />
+              ) : (
+                <User className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+              )}
+              <span className="hidden sm:inline">
+                {authenticatedUser ? (authenticatedUser.displayName ? authenticatedUser.displayName.split(' ')[0] : 'حسابي') : 'Google'}
+              </span>
+            </button>
             <div className="w-10 h-10 bg-emerald-100 rounded-xl flex items-center justify-center">
               <TrendingUp className="text-emerald-600 w-5 h-5" />
             </div>
@@ -6551,6 +7782,33 @@ export default function App() {
       </header>
 
       <main className="p-4 max-w-lg mx-auto pb-10">
+        {authenticatedUser && isSuperOwnerLoggedIn && isSuperOwner(authenticatedUser.email) && (
+          <div className="mb-4 bg-gradient-to-r from-slate-900 via-slate-800 to-amber-950 border border-amber-500/40 rounded-2xl p-3.5 text-white shadow-lg flex flex-wrap items-center justify-between gap-2.5 text-right">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-400/40 flex items-center justify-center shrink-0">
+                <Crown className="w-5 h-5 text-amber-400" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-black text-amber-300 flex items-center gap-1.5">
+                  <span>وضع المالك العام مفعل</span>
+                  {allCloudRequests.filter(r => r.status === 'pending').length > 0 && (
+                    <span className="px-1.5 py-0.5 bg-rose-500 text-white rounded-md text-[10px]">
+                      {allCloudRequests.filter(r => r.status === 'pending').length} طلب معلق
+                    </span>
+                  )}
+                </p>
+                <p className="text-[10px] text-slate-300 truncate">{authenticatedUser.email}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleOpenOwnerPortal}
+              className="px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-xl text-[11px] font-black transition-all cursor-pointer shrink-0"
+            >
+              إدارة المستخدمين والتفعيلات والسحابة 👑
+            </button>
+          </div>
+        )}
         {false ? null : (
           <>
             {/* 1. Free Trial Banner */}
@@ -6660,12 +7918,16 @@ export default function App() {
               setShowSupplierSummaryModal={setShowSupplierSummaryModal}
               setShowExpensesModal={setShowExpensesModal}
               setShowExcelSyncModal={setShowExcelSyncModal}
+              onOpenVoucherCenter={() => setShowVoucherCenterModal(true)}
+              onOpenApprovalInbox={() => setShowApprovalInboxModal(true)}
+              onOpenStockTransfers={() => setShowStockTransferModal(true)}
+              pendingApprovalsCount={pendingApprovalsCount}
               trendMode={trendMode}
               setTrendMode={setTrendMode}
-              dailySales={dailySales}
-              monthlySalesTrend={monthlySalesTrend}
-              yearlySalesTrend={yearlySalesTrend}
-              topProducts={topProducts}
+              dailySales={liveTrends?.dailySales ?? EMPTY_LIST}
+              monthlySalesTrend={liveTrends?.monthlySalesTrend ?? EMPTY_LIST}
+              yearlySalesTrend={liveTrends?.yearlySalesTrend ?? EMPTY_LIST}
+              topProducts={liveTrends?.topProducts ?? EMPTY_LIST}
             />
           )}
 
@@ -6685,7 +7947,7 @@ export default function App() {
               setIsCategorySidebarOpen={setIsCategorySidebarOpen}
               selectedCategory={selectedCategory}
               setSelectedCategory={setSelectedCategory}
-              products={products}
+              products={posProducts}
               fetchProductHistory={fetchProductHistory}
               cart={cart}
               setCart={setCart}
@@ -6811,6 +8073,10 @@ export default function App() {
                   setShowCashBoxManagerModal(true);
                 }
               }}
+              onOpenVoucherCenter={() => setShowVoucherCenterModal(true)}
+              onOpenApprovalInbox={() => setShowApprovalInboxModal(true)}
+              onOpenStockTransfers={() => setShowStockTransferModal(true)}
+              pendingApprovalsCount={pendingApprovalsCount}
               boxOpeningBalance={boxOpeningBalance}
               currentCycleIncomingTransfersTotal={currentCycleIncomingTransfersTotal}
               currentCycleOutgoingTransfersTotal={currentCycleOutgoingTransfersTotal}
@@ -6890,6 +8156,11 @@ export default function App() {
                 permissionsEnabled={permissionsEnabled}
                 appLockEnabled={appLockEnabled}
                 updateAppLockEnabled={updateAppLockEnabled}
+                onLockScreenNow={() => {
+                  sessionStorage.removeItem('session_app_unlocked');
+                  localStorage.removeItem('temp_reload_unlock');
+                  setIsAppLocked(true);
+                }}
                 protectedActions={protectedActions}
                 setIsPermissionsPreUnlocked={setIsPermissionsPreUnlocked}
                 verifyAdminPermission={verifyAdminPermission}
@@ -6908,13 +8179,19 @@ export default function App() {
                 deferredPrompt={deferredPrompt}
                 handleInstall={handleInstall}
                 requestGlobalCameraPermission={requestGlobalCameraPermission}
-                setDevClickCount={setDevClickCount}
-                setShowHiddenAdminInput={setShowHiddenAdminInput}
                 showNotification={showNotification}
                 deviceID={deviceID}
                 isActivated={isActivated}
                 trialDaysLeft={trialDaysLeft}
                 activationDetails={activationDetails}
+                workspaceEntitlement={workspaceEntitlement}
+                workspaceMeta={workspaceMeta}
+                authenticatedUser={authenticatedUser}
+                isSyncingWorkspace={isSyncingWorkspace}
+                onGoogleSignIn={handleGoogleSignIn}
+                onGoogleSignOut={handleGoogleSignOut}
+                onSyncWorkspaceNow={handleSyncWorkspaceNow}
+                onDisconnectWorkspace={handleDisconnectWorkspace}
                 activationKeyInput={activationKeyInput}
                 setActivationKeyInput={setActivationKeyInput}
                 activationError={activationError}
@@ -6925,70 +8202,11 @@ export default function App() {
                 isSubmittingRequest={isSubmittingRequest}
                 handleRequestCloudActivation={handleRequestCloudActivation}
                 handleDeactivateApp={handleDeactivateApp}
-                showHiddenAdminInput={showHiddenAdminInput}
-                isDeveloperMode={isDeveloperMode}
-                setIsDeveloperMode={setIsDeveloperMode}
-                developerPinInput={developerPinInput}
-                setDeveloperPinInput={setDeveloperPinInput}
-                developerPinError={developerPinError}
-                setDeveloperPinError={setDeveloperPinError}
-                handleVerifyDeveloperPIN={handleVerifyDeveloperPIN}
-                activeDevTab={activeDevTab}
-                setActiveDevTab={setActiveDevTab}
-                allCloudRequests={allCloudRequests}
-                requestDurations={requestDurations}
-                setRequestDurations={setRequestDurations}
-                handleRejectCloudRequest={handleRejectCloudRequest}
-                handleApproveCloudRequest={handleApproveCloudRequest}
-                generatedKeyResult={generatedKeyResult}
-                generatorDeviceIDInput={generatorDeviceIDInput}
-                setGeneratorDeviceIDInput={setGeneratorDeviceIDInput}
-                generatorDuration={generatorDuration}
-                setGeneratorDuration={setGeneratorDuration}
-                handleGenerateLicense={handleGenerateLicense}
-                showPinChangeModal={showPinChangeModal}
-                setShowPinChangeModal={setShowPinChangeModal}
-                newPinInput={newPinInput}
-                setNewPinInput={setNewPinInput}
-                confirmNewPinInput={confirmNewPinInput}
-                setConfirmNewPinInput={setConfirmNewPinInput}
-                pinChangeError={pinChangeError}
-                setPinChangeError={setPinChangeError}
-                handleChangeDeveloperPIN={handleChangeDeveloperPIN}
-                handleResetDeveloperPIN={handleResetDeveloperPIN}
                 onOpenExcelSyncCenter={() => setShowExcelSyncModal(true)}
                 onOpenSecureExport={() => setShowSecureBackupModal(true)}
                 onOpenCheckUpdatesModal={() => setShowCheckUpdatesModal(true)}
-                onOpenOwnerModal={() => {
-                  const is2fa = typeof sessionStorage !== 'undefined' && sessionStorage.getItem('owner_2fa_verified') === 'true';
-                  if (!is2fa) {
-                    setShowOwner2FAModal(true);
-                  } else {
-                    setShowOwnerModal(true);
-                  }
-                }}
                 currentAppVersion={currentAppVersion}
                 latestCloudVersion={remoteAppConfig?.latestVersion}
-                onApplyUpdateNow={handleUpdateAppNow}
-                onVersionPublished={(newConfig) => {
-                  setRemoteAppConfig(newConfig);
-                  if (newConfig.latestVersion && newConfig.latestVersion !== currentAppVersion) {
-                    setHasPendingUpdate(true);
-                    setUpdateBannerMessage(newConfig.updateMessage || 'يتوفر تحديث جديد للنظام.');
-                    setShowUpdateBanner(true);
-                  }
-                }}
-                onTriggerTestBanner={() => {
-                  setRemoteAppConfig(prev => ({
-                    latestVersion: prev?.latestVersion || '1.0.6',
-                    apkUrl: prev?.apkUrl || 'https://github.com/azamfahd/account20/releases/download/latest-v2/app-release.apk',
-                    updateMessage: prev?.updateMessage || '🎉 تجربة إشعار التحديث: النظام متصل بنجاح بالسحابة وجاهز لاستقبال التحديثات!',
-                    mandatory: false,
-                    updatedAt: new Date().toISOString()
-                  }));
-                  setUpdateBannerMessage('🎉 تجربة إشعار التحديث: النظام متصل بالسحابة بنجاح واستقبال التنبيهات يعمل 100%!');
-                  setShowUpdateBanner(true);
-                }}
               />
             </Suspense>
           )}
@@ -7807,6 +9025,7 @@ export default function App() {
               initialTab={cashBoxManagerTab}
               onClose={() => setShowCashBoxManagerModal(false)}
               cashBoxes={allCashBoxes}
+              cashBoxTransfers={allCashBoxTransfers}
               perBoxStates={perBoxStates}
               appUsers={allAppUsers}
               activeUser={activeUser}
@@ -7817,6 +9036,63 @@ export default function App() {
               onTransferBetweenBoxes={handleTransferBetweenBoxes}
               formatPrice={formatPrice}
               currency={currency}
+            />
+          )}
+
+          {showVoucherCenterModal && (
+            <VoucherCenterModal
+              key="modal-voucher-center"
+              isOpen={showVoucherCenterModal}
+              onClose={() => setShowVoucherCenterModal(false)}
+              vouchers={allVouchers}
+              cashBoxes={allCashBoxes}
+              customers={customers}
+              suppliers={suppliers}
+              appUsers={allAppUsers}
+              activeUser={activeUser}
+              lockedCashBoxId={lockedCashBoxId}
+              defaultCashBoxId={effectiveOperationBoxId}
+              currency={currency}
+              formatPrice={formatPrice}
+              onCreateVoucher={handleCreateVoucher}
+              onPrintVoucher={(voucherData) => {
+                setActiveVoucherData(voucherData);
+                setVoucherModalOpen(true);
+              }}
+            />
+          )}
+
+          {showApprovalInboxModal && (
+            <ApprovalInboxModal
+              key="modal-approval-inbox"
+              isOpen={showApprovalInboxModal}
+              onClose={() => setShowApprovalInboxModal(false)}
+              vouchers={allVouchers}
+              cashBoxTransfers={allCashBoxTransfers}
+              stockTransfers={allStockTransfers}
+              cashBoxes={allCashBoxes}
+              activeUser={activeUser}
+              formatPrice={formatPrice}
+              onApproveVoucher={handleApproveVoucher}
+              onRejectVoucher={handleRejectVoucher}
+              onApproveCashTransfer={handleApproveCashTransfer}
+              onRejectCashTransfer={handleRejectCashTransfer}
+              onApproveStockTransfer={handleApproveStockTransfer}
+              onRejectStockTransfer={handleRejectStockTransfer}
+            />
+          )}
+
+          {showStockTransferModal && (
+            <StockTransferModal
+              key="modal-stock-transfer"
+              isOpen={showStockTransferModal}
+              onClose={() => setShowStockTransferModal(false)}
+              products={products}
+              appUsers={allAppUsers}
+              stockAllocations={allStockAllocations}
+              stockTransfers={allStockTransfers}
+              activeUser={activeUser}
+              onCreateStockTransfer={handleCreateStockTransfer}
             />
           )}
 
@@ -7883,6 +9159,12 @@ export default function App() {
               appUsers={allAppUsers}
               cashBoxes={allCashBoxes}
               activeUser={activeUser}
+              workspaceCode={workspaceMeta?.workspaceCode}
+              onSyncWorkspace={handleSyncWorkspaceNow}
+              onOpenStockTransfers={() => {
+                setShowPermissionsConfigModal(false);
+                setShowStockTransferModal(true);
+              }}
               onAddUser={handleAddUser}
               onUpdateUser={handleUpdateUser}
               onDeleteUser={handleDeleteUser}
@@ -8118,13 +9400,33 @@ export default function App() {
           }}
         />
 
+        {/* نافذة إدارة حساب Google ومساحة العمل */}
+        <GoogleAccountModal
+          key="global-google-account-modal"
+          isOpen={showGoogleAccountModal}
+          onClose={() => setShowGoogleAccountModal(false)}
+          authenticatedUser={authenticatedUser}
+          isSuperOwnerLoggedIn={isSuperOwnerLoggedIn}
+          isSuperOwner={isSuperOwner}
+          onGoogleSignIn={handleGoogleSignIn}
+          onGoogleSignOut={handleGoogleSignOut}
+          onSyncWorkspaceNow={handleSyncWorkspaceNow}
+          isSyncingWorkspace={isSyncingWorkspace}
+          handleOpenOwnerPortal={() => {
+            setShowGoogleAccountModal(false);
+            handleOpenOwnerPortal();
+          }}
+          workspaceMeta={workspaceMeta}
+          workspaceEntitlement={workspaceEntitlement}
+          showNotification={showNotification}
+        />
+
         {/* التحقق الأمني الثنائي الإضافي للمالك (2FA / PIN) */}
         <OwnerSecurityVerificationModal
           isOpen={showOwner2FAModal}
           onClose={() => setShowOwner2FAModal(false)}
           currentUser={authenticatedUser}
           onSuccess={() => {
-            setIsDeveloperMode(true);
             setShowOwnerModal(true);
           }}
           showNotification={showNotification}
@@ -8139,12 +9441,7 @@ export default function App() {
           onApproveRequest={(req, dur) => handleApproveCloudRequest(req, dur)}
           onRejectRequest={(devId, sName) => handleRejectCloudRequest(devId, sName)}
           onDeleteRequest={(devId) => handleDeleteCloudRequest(devId)}
-          onSignOut={async () => {
-            await signOutGoogle();
-            setAuthenticatedUser(null);
-            setIsSuperOwnerLoggedIn(false);
-            showNotification('تم تسجيل الخروج من حساب المالك.', 'success');
-          }}
+          onSignOut={handleGoogleSignOut}
           showNotification={showNotification}
           onVersionPublished={(newConfig) => {
             setRemoteAppConfig(newConfig);

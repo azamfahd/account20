@@ -1,14 +1,133 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /activation_requests/{deviceId} {
-      allow read, write: if true;
+    function isSignedIn() {
+      return request.auth != null;
     }
-    match /app_config/{document=**} {
-      allow read, write: if true;
+
+    function isOwner() {
+      return isSignedIn()
+        && request.auth.token.email == 'azamfahd25@gmail.com'
+        && request.auth.token.email_verified == true;
     }
+
+    function isWorkspaceOwner(workspaceId) {
+      return isOwner() || (
+        isSignedIn()
+        && exists(/databases/$(database)/documents/workspaces/$(workspaceId))
+        && get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerUid == request.auth.uid
+      );
+    }
+
+    // Application global version configuration: public read, Owner-only write
+    match /app_config/{docId} {
+      allow read: if true;
+      allow write: if isOwner();
+    }
+
+    // Google user profiles: user manages own profile without elevating isOwner
     match /user_profiles/{userId} {
-      allow read, write: if true;
+      allow read: if isOwner() || (isSignedIn() && request.auth.uid == userId);
+      allow create, update: if isSignedIn()
+        && request.auth.uid == userId
+        && (!('isOwner' in request.resource.data) || request.resource.data.isOwner == isOwner())
+        && (!('role' in request.resource.data) || request.resource.data.role == (isOwner() ? 'owner' : 'user'));
+      allow delete: if isOwner();
+    }
+
+    // Device activation requests: single doc lookup by deviceId for client, listing & approval strictly Owner-only
+    match /activation_requests/{deviceId} {
+      allow get: if true;
+      allow list: if isOwner();
+      allow create: if request.resource.data.deviceId == deviceId
+        && request.resource.data.status == 'pending'
+        && !('licenseKey' in request.resource.data);
+      allow update: if isOwner() || (
+        resource.data.deviceId == deviceId
+        && resource.data.status == 'pending'
+        && request.resource.data.status == 'pending'
+        && !('licenseKey' in request.resource.data)
+      );
+      allow delete: if isOwner();
+    }
+
+    // Public workspace lookup pointer keyed by short workspaceCode (no secrets stored here)
+    match /workspace_directory/{workspaceCode} {
+      allow get: if true;
+      allow list: if isOwner();
+      allow create, update: if isSignedIn()
+        && request.resource.data.workspaceId is string
+        && request.resource.data.ownerUid == request.auth.uid;
+      allow delete: if isOwner() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+    }
+
+    // Subscriber activated workspace and subcollections
+    match /workspaces/{workspaceId} {
+      allow get: if isWorkspaceOwner(workspaceId) || (
+        resource.data.isActive == true
+      );
+      allow list: if isOwner() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+      allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isWorkspaceOwner(workspaceId);
+      allow delete: if isOwner() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+
+      // Sub-users: prevent storing plaintext passwords or plaintext PINs
+      match /sub_users/{subUserId} {
+        allow read: if isWorkspaceOwner(workspaceId) || (
+          exists(/databases/$(database)/documents/workspaces/$(workspaceId))
+          && get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.isActive == true
+        );
+        allow create, update: if isWorkspaceOwner(workspaceId)
+          && !('password' in request.resource.data)
+          && !('pin' in request.resource.data);
+        allow delete: if isWorkspaceOwner(workspaceId);
+      }
+
+      match /cash_boxes/{boxId} {
+        allow read: if isWorkspaceOwner(workspaceId) || (
+          exists(/databases/$(database)/documents/workspaces/$(workspaceId))
+          && get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.isActive == true
+        );
+        allow write: if isWorkspaceOwner(workspaceId);
+      }
+
+      match /stock_allocations/{allocId} {
+        allow read: if isWorkspaceOwner(workspaceId) || (
+          exists(/databases/$(database)/documents/workspaces/$(workspaceId))
+          && get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.isActive == true
+        );
+        allow write: if isWorkspaceOwner(workspaceId);
+      }
+
+      match /products_snapshot/{productId} {
+        allow read: if isWorkspaceOwner(workspaceId) || (
+          exists(/databases/$(database)/documents/workspaces/$(workspaceId))
+          && get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.isActive == true
+        );
+        allow write: if isWorkspaceOwner(workspaceId);
+      }
+
+      match /customers_snapshot/{customerId} {
+        allow read: if isWorkspaceOwner(workspaceId) || (
+          exists(/databases/$(database)/documents/workspaces/$(workspaceId))
+          && get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.isActive == true
+        );
+        allow write: if isWorkspaceOwner(workspaceId);
+      }
+
+      // Vouchers, transfers & offline ledger pushes from verified active workspace devices
+      match /{ledgerCol}/{docId} {
+        allow read: if isWorkspaceOwner(workspaceId) || (
+          ledgerCol in ['vouchers', 'cash_box_transfers', 'stock_transfers', 'sync_ledger']
+          && exists(/databases/$(database)/documents/workspaces/$(workspaceId))
+          && get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.isActive == true
+        );
+        allow write: if isWorkspaceOwner(workspaceId) || (
+          ledgerCol in ['vouchers', 'cash_box_transfers', 'stock_transfers', 'sync_ledger']
+          && exists(/databases/$(database)/documents/workspaces/$(workspaceId))
+          && get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.isActive == true
+        );
+      }
     }
   }
 }

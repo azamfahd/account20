@@ -215,6 +215,11 @@ export interface CashBox {
   is_default?: boolean;
   is_active: boolean;
   notes?: string;
+  assigned_user_id?: number | null;
+  sales_ceiling?: number | null;
+  remittance_ceiling?: number | null;
+  require_approval_above?: number | null;
+  cloud_id?: string;
   created_at: string;
 }
 
@@ -226,20 +231,93 @@ export interface CashBoxTransfer {
   notes?: string;
   created_by?: string;
   user_id?: number;
+  voucher_number?: string;
+  approval_status?: 'approved' | 'pending' | 'rejected';
+  approved_by?: string;
+  approved_at?: string;
+  rejection_reason?: string;
+  cloud_id?: string;
   created_at: string;
 }
 
 export interface AppUser {
   id?: number;
   name: string;
+  username?: string;
   role: 'admin' | 'cashier';
   pin_hash: string;
+  password_hash?: string;
   assigned_cash_box_id: number | null;
   can_switch_cash_box?: boolean;
   can_transfer_between_boxes?: boolean;
   can_settle_cash_box?: boolean;
+  assigned_sales_ceiling?: number | null;
+  assigned_remittance_ceiling?: number | null;
+  offline_stock_only?: boolean;
+  require_approval_for_vouchers?: boolean;
+  require_approval_for_transfers?: boolean;
+  workspace_id?: string;
+  cloud_id?: string;
   is_active: boolean;
   created_at: string;
+}
+
+export interface AccountingVoucher {
+  id?: number;
+  voucher_number: string;
+  voucher_type: 'receipt' | 'payment';
+  target_type: 'customer' | 'supplier' | 'cash_box' | 'salary' | 'expense' | 'other';
+  party_name: string;
+  party_id?: number | null;
+  party_phone?: string;
+  amount: number;
+  cash_box_id: number;
+  target_cash_box_id?: number | null;
+  payment_method?: 'cash' | 'transfer' | 'network';
+  notes?: string;
+  user_id?: number;
+  user_name?: string;
+  approval_status: 'approved' | 'pending' | 'rejected';
+  approved_by?: string;
+  approved_at?: string;
+  rejection_reason?: string;
+  affects_cash_box_directly?: boolean;
+  source_table?: 'debts' | 'supplierPayments' | 'cashBoxTransfers' | 'standalone';
+  source_id?: number;
+  created_at: string;
+  cloud_id?: string;
+}
+
+export interface StockTransfer {
+  id?: number;
+  transfer_number: string;
+  product_id: number;
+  product_name: string;
+  quantity: number;
+  from_location: 'main_warehouse' | 'user_quota';
+  to_location: 'user_quota' | 'main_warehouse' | 'branch';
+  from_user_id?: number | null;
+  to_user_id?: number | null;
+  to_user_name?: string;
+  notes?: string;
+  requested_by?: string;
+  user_id?: number;
+  approval_status: 'approved' | 'pending' | 'rejected';
+  approved_by?: string;
+  approved_at?: string;
+  rejection_reason?: string;
+  created_at: string;
+  cloud_id?: string;
+}
+
+export interface StockAllocation {
+  id?: number;
+  user_id: number;
+  user_name?: string;
+  product_id: number;
+  product_name?: string;
+  allocated_quantity: number;
+  updated_at: string;
 }
 
 export interface AIConversationRecord {
@@ -333,6 +411,9 @@ export class GroceryDatabase extends Dexie {
   cashBoxes!: Table<CashBox>;
   cashBoxTransfers!: Table<CashBoxTransfer>;
   appUsers!: Table<AppUser>;
+  vouchers!: Table<AccountingVoucher>;
+  stockTransfers!: Table<StockTransfer>;
+  stockAllocations!: Table<StockAllocation>;
 
   constructor() {
     super('GroceryDB');
@@ -588,6 +669,35 @@ export class GroceryDatabase extends Dexie {
       cashBoxes: '++id, box_type, is_default, is_active, created_at',
       cashBoxTransfers: '++id, from_cash_box_id, to_cash_box_id, created_at',
       appUsers: '++id, name, role, assigned_cash_box_id, is_active'
+    });
+    this.version(20).stores({
+      products: '++id, name, category, stock_quantity, barcode, supplier_id, expiration_date',
+      customers: '++id, name, phone',
+      sales: '++id, customer_id, created_at, payment_type, cash_box_id, user_id',
+      saleItems: '++id, sale_id, product_id',
+      debts: '++id, customer_id, sale_id, created_at, type, cash_box_id',
+      inventoryLogs: '++id, product_id, created_at',
+      settings: '++id, key',
+      sync_queue: '++id, table, timestamp',
+      notes: '++id, created_at, reminder_date, is_completed',
+      salesSettlements: '++id, created_at, cash_box_id',
+      cashWithdrawals: '++id, created_at, is_repaid, cash_box_id',
+      suppliers: '++id, name, phone',
+      supplierPayments: '++id, supplier_id, payment_date, cash_box_id',
+      aiConversations: 'id, createdAt, updatedAt',
+      aiMessages: 'id, conversationId, timestamp, role',
+      knowledgeDocuments: '++id, title, category, *tags, createdAt',
+      documentChunks: '++id, documentId, chunkIndex, *tags, createdAt',
+      aiFeedback: '++id, messageId, rating, timestamp',
+      aiTrainingData: '++id, query, expectedIntent, expectedEntities',
+      expenses: '++id, category, date, created_at, payment_method, cash_box_id',
+      saleRefunds: '++id, sale_id, customer_id, refunded_at, sale_created_at, cash_box_id',
+      cashBoxes: '++id, box_type, is_default, is_active, assigned_user_id, created_at',
+      cashBoxTransfers: '++id, from_cash_box_id, to_cash_box_id, approval_status, created_at',
+      appUsers: '++id, name, username, role, assigned_cash_box_id, is_active',
+      vouchers: '++id, voucher_number, voucher_type, target_type, cash_box_id, target_cash_box_id, user_id, approval_status, created_at',
+      stockTransfers: '++id, product_id, from_location, to_location, to_user_id, approval_status, created_at',
+      stockAllocations: '++id, [user_id+product_id], user_id, product_id, updated_at'
     });
   }
 }

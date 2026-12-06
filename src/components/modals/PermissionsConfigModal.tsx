@@ -22,10 +22,14 @@ import {
   Edit2,
   Trash2,
   Power,
-  LogIn
+  LogIn,
+  Copy,
+  Cloud,
+  Package
 } from 'lucide-react';
 import { Button } from '../ui/Button';
 import type { AppUser, CashBox } from '../../db';
+import { verifySaltedSecret } from '../../utils/licensing';
 
 export interface PermissionsConfigModalProps {
   showPermissionsConfigModal: boolean;
@@ -43,16 +47,26 @@ export interface PermissionsConfigModalProps {
   appUsers?: AppUser[];
   cashBoxes?: CashBox[];
   activeUser?: AppUser | null;
+  workspaceCode?: string;
+  onSyncWorkspace?: () => void;
+  onOpenStockTransfers?: () => void;
   onAddUser?: (payload: {
     name: string;
+    username?: string;
     role: 'admin' | 'cashier';
     pin: string;
+    password?: string;
     assigned_cash_box_id: number | null;
     can_switch_cash_box: boolean;
     can_transfer_between_boxes: boolean;
     can_settle_cash_box: boolean;
+    assigned_sales_ceiling?: number | null;
+    assigned_remittance_ceiling?: number | null;
+    offline_stock_only?: boolean;
+    require_approval_for_vouchers?: boolean;
+    require_approval_for_transfers?: boolean;
   }) => Promise<boolean>;
-  onUpdateUser?: (id: number, updates: Partial<AppUser> & { newPin?: string }) => Promise<boolean>;
+  onUpdateUser?: (id: number, updates: Partial<AppUser> & { newPin?: string; newPassword?: string }) => Promise<boolean>;
   onDeleteUser?: (id: number) => Promise<boolean>;
   onSwitchActiveUser?: (user: AppUser | null) => void;
 }
@@ -120,6 +134,9 @@ export const PermissionsConfigModal: React.FC<PermissionsConfigModalProps> = ({
   appUsers = [],
   cashBoxes = [],
   activeUser = null,
+  workspaceCode,
+  onSyncWorkspace,
+  onOpenStockTransfers,
   onAddUser,
   onUpdateUser,
   onDeleteUser,
@@ -142,23 +159,37 @@ export const PermissionsConfigModal: React.FC<PermissionsConfigModalProps> = ({
   // Multi-user CRUD form state
   const [editingUserId, setEditingUserId] = useState<number | null>(null);
   const [userName, setUserName] = useState('');
+  const [userUsername, setUserUsername] = useState('');
   const [userRole, setUserRole] = useState<'admin' | 'cashier'>('cashier');
   const [userPin, setUserPin] = useState('');
+  const [userPassword, setUserPassword] = useState('');
   const [assignedBoxId, setAssignedBoxId] = useState<string>('');
   const [canSwitchBox, setCanSwitchBox] = useState(false);
   const [canTransferBoxes, setCanTransferBoxes] = useState(true);
   const [canSettleBox, setCanSettleBox] = useState(true);
+  const [salesCeiling, setSalesCeiling] = useState('');
+  const [remittanceCeiling, setRemittanceCeiling] = useState('');
+  const [offlineStockOnly, setOfflineStockOnly] = useState(false);
+  const [requireApprovalVouchers, setRequireApprovalVouchers] = useState(true);
+  const [requireApprovalTransfers, setRequireApprovalTransfers] = useState(true);
   const [userFormError, setUserFormError] = useState('');
 
   const resetUserForm = () => {
     setEditingUserId(null);
     setUserName('');
+    setUserUsername('');
     setUserRole('cashier');
     setUserPin('');
+    setUserPassword('');
     setAssignedBoxId(cashBoxes[0]?.id ? String(cashBoxes[0].id) : '');
     setCanSwitchBox(false);
     setCanTransferBoxes(true);
     setCanSettleBox(true);
+    setSalesCeiling('');
+    setRemittanceCeiling('');
+    setOfflineStockOnly(false);
+    setRequireApprovalVouchers(true);
+    setRequireApprovalTransfers(true);
     setUserFormError('');
   };
 
@@ -175,16 +206,7 @@ export const PermissionsConfigModal: React.FC<PermissionsConfigModalProps> = ({
   }, [showPermissionsConfigModal, cashBoxes]);
 
   const verifyPinMatches = async (inputPin: string, storedPinHashOrPlain: string): Promise<boolean> => {
-    if (!storedPinHashOrPlain) return false;
-    const isSHA256 = typeof storedPinHashOrPlain === 'string' && /^[a-f0-9]{64}$/i.test(storedPinHashOrPlain);
-    if (isSHA256) {
-      const msgBuffer = new TextEncoder().encode(inputPin.trim());
-      const hashBuffer = await window.crypto.subtle.digest('SHA-256', msgBuffer);
-      const hashArray = Array.from(new Uint8Array(hashBuffer));
-      const inputHash = hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
-      return inputHash === storedPinHashOrPlain;
-    }
-    return inputPin.trim() === storedPinHashOrPlain.trim();
+    return verifySaltedSecret(inputPin, storedPinHashOrPlain);
   };
 
   const handleVerifyCurrentPin = async () => {
@@ -409,6 +431,11 @@ export const PermissionsConfigModal: React.FC<PermissionsConfigModalProps> = ({
                                 <Vault className="w-2.5 h-2.5 text-indigo-600" />
                                 {boxName}
                               </span>
+                              {u.username && (
+                                <span className="text-[9px] font-mono font-bold px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200">
+                                  @{u.username}
+                                </span>
+                              )}
                               {isCurrent && (
                                 <span className="text-[9px] font-black px-2 py-0.5 rounded-full bg-emerald-600 text-white">
                                   نشط الآن
@@ -419,8 +446,18 @@ export const PermissionsConfigModal: React.FC<PermissionsConfigModalProps> = ({
                               <span>{u.can_switch_cash_box ? '✓ تبديل الصناديق' : '🔒 مقيد بصندوقه'}</span>
                               <span>•</span>
                               <span>{u.can_transfer_between_boxes !== false ? '✓ تحويل نقدي' : '✕ بلا تحويل'}</span>
-                              <span>•</span>
-                              <span>{u.can_settle_cash_box !== false ? '✓ تسوية صندوقه' : '🔒 تسوية برمز المدير'}</span>
+                              {u.assigned_sales_ceiling != null && (
+                                <>
+                                  <span>•</span>
+                                  <span className="text-indigo-600">سقف البيع: {u.assigned_sales_ceiling}</span>
+                                </>
+                              )}
+                              {u.offline_stock_only && (
+                                <>
+                                  <span>•</span>
+                                  <span className="text-amber-700">📦 بيع من الحصة فقط</span>
+                                </>
+                              )}
                             </div>
                           </div>
 
@@ -436,17 +473,38 @@ export const PermissionsConfigModal: React.FC<PermissionsConfigModalProps> = ({
                                 <span>تفعيل</span>
                               </button>
                             )}
+                            {workspaceCode && u.username && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const msg = `بيانات الارتباط السحابي بمساحة العمل:\nرمز المساحة: ${workspaceCode}\nاسم المستخدم: ${u.username}\nكلمة المرور / الرمز: (استخدم كلمة المرور المخصصة لك من المدير)`;
+                                  navigator.clipboard.writeText(msg);
+                                  showNotification('📋 تم نسخ بيانات دخول الموظف لإرسالها له!', 'success');
+                                }}
+                                className="p-1.5 bg-sky-50 hover:bg-sky-100 text-sky-700 rounded-xl border border-sky-200 cursor-pointer"
+                                title="نسخ بيانات الربط السحابي للموظف"
+                              >
+                                <Copy className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => {
                                 setEditingUserId(u.id ?? null);
                                 setUserName(u.name);
+                                setUserUsername(u.username || '');
                                 setUserRole(u.role);
                                 setUserPin('');
+                                setUserPassword('');
                                 setAssignedBoxId(u.assigned_cash_box_id ? String(u.assigned_cash_box_id) : '');
                                 setCanSwitchBox(Boolean(u.can_switch_cash_box));
                                 setCanTransferBoxes(u.can_transfer_between_boxes !== false);
                                 setCanSettleBox(u.can_settle_cash_box !== false);
+                                setSalesCeiling(u.assigned_sales_ceiling != null ? String(u.assigned_sales_ceiling) : '');
+                                setRemittanceCeiling(u.assigned_remittance_ceiling != null ? String(u.assigned_remittance_ceiling) : '');
+                                setOfflineStockOnly(Boolean(u.offline_stock_only));
+                                setRequireApprovalVouchers(u.require_approval_for_vouchers !== false);
+                                setRequireApprovalTransfers(u.require_approval_for_transfers !== false);
                                 setUserFormError('');
                               }}
                               className="p-1.5 bg-slate-100 hover:bg-indigo-50 text-slate-600 hover:text-indigo-700 rounded-xl border border-slate-200 cursor-pointer"
@@ -486,6 +544,41 @@ export const PermissionsConfigModal: React.FC<PermissionsConfigModalProps> = ({
                 )}
               </div>
 
+              {(workspaceCode || onSyncWorkspace || onOpenStockTransfers) && (
+                <div className="bg-sky-50/70 border border-sky-200 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-right">
+                    <span className="text-[10px] font-black text-sky-700 block">
+                      {workspaceCode ? `رمز مساحة العمل للموظفين: ${workspaceCode}` : 'مساحة العمل السحابية والحصص'}
+                    </span>
+                    <span className="text-[10px] text-slate-500 font-bold">
+                      بعد إضافة الموظف وتخصيص صندوقه وحصته اضغط مزامنة لربط جهازه فوراً
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {onOpenStockTransfers && (
+                      <button
+                        type="button"
+                        onClick={onOpenStockTransfers}
+                        className="px-2.5 py-1.5 bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-xl text-[10px] font-black flex items-center gap-1 cursor-pointer"
+                      >
+                        <Package className="w-3.5 h-3.5" />
+                        <span>حصص البضاعة</span>
+                      </button>
+                    )}
+                    {onSyncWorkspace && (
+                      <button
+                        type="button"
+                        onClick={onSyncWorkspace}
+                        className="px-2.5 py-1.5 bg-sky-600 hover:bg-sky-700 text-white rounded-xl text-[10px] font-black flex items-center gap-1 cursor-pointer"
+                      >
+                        <Cloud className="w-3.5 h-3.5" />
+                        <span>مزامنة للسحابة</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {/* Add / Edit User Form */}
               <form
                 onSubmit={async (e) => {
@@ -495,31 +588,49 @@ export const PermissionsConfigModal: React.FC<PermissionsConfigModalProps> = ({
                     setUserFormError('يرجى إدخال اسم المستخدم');
                     return;
                   }
-                  if (editingUserId === null && userPin.trim().length < 2) {
-                    setUserFormError('يرجى إدخال رمز دخول من خانتين على الأقل للمستخدم الجديد');
+                  if (editingUserId === null && userPin.trim().length < 2 && userPassword.trim().length < 4) {
+                    setUserFormError('يرجى إدخال رمز دخول (PIN) أو كلمة مرور من 4 خانات للمستخدم الجديد');
                     return;
                   }
                   const parsedBoxId = assignedBoxId ? Number(assignedBoxId) : null;
+                  const parsedSalesCeiling = salesCeiling.trim() ? Number(salesCeiling) : null;
+                  const parsedRemittanceCeiling = remittanceCeiling.trim() ? Number(remittanceCeiling) : null;
+
                   if (editingUserId !== null && onUpdateUser) {
                     const ok = await onUpdateUser(editingUserId, {
                       name: userName.trim(),
+                      username: userUsername.trim() ? userUsername.trim().toLowerCase() : undefined,
                       role: userRole,
                       assigned_cash_box_id: parsedBoxId,
                       can_switch_cash_box: userRole === 'admin' ? true : canSwitchBox,
                       can_transfer_between_boxes: userRole === 'admin' ? true : canTransferBoxes,
                       can_settle_cash_box: userRole === 'admin' ? true : canSettleBox,
+                      assigned_sales_ceiling: userRole === 'admin' ? null : parsedSalesCeiling,
+                      assigned_remittance_ceiling: userRole === 'admin' ? null : parsedRemittanceCeiling,
+                      offline_stock_only: userRole === 'admin' ? false : offlineStockOnly,
+                      require_approval_for_vouchers: userRole === 'admin' ? false : requireApprovalVouchers,
+                      require_approval_for_transfers: userRole === 'admin' ? false : requireApprovalTransfers,
                       ...(userPin.trim() ? { newPin: userPin.trim() } : {}),
+                      ...(userPassword.trim() ? { newPassword: userPassword.trim() } : {}),
                     });
                     if (ok) resetUserForm();
                   } else {
+                    const resolvedPin = userPin.trim() || userPassword.trim();
                     const ok = await onAddUser({
                       name: userName.trim(),
+                      username: userUsername.trim() ? userUsername.trim().toLowerCase() : undefined,
                       role: userRole,
-                      pin: userPin.trim(),
+                      pin: resolvedPin,
+                      password: userPassword.trim() || resolvedPin,
                       assigned_cash_box_id: parsedBoxId,
                       can_switch_cash_box: userRole === 'admin' ? true : canSwitchBox,
                       can_transfer_between_boxes: userRole === 'admin' ? true : canTransferBoxes,
                       can_settle_cash_box: userRole === 'admin' ? true : canSettleBox,
+                      assigned_sales_ceiling: userRole === 'admin' ? null : parsedSalesCeiling,
+                      assigned_remittance_ceiling: userRole === 'admin' ? null : parsedRemittanceCeiling,
+                      offline_stock_only: userRole === 'admin' ? false : offlineStockOnly,
+                      require_approval_for_vouchers: userRole === 'admin' ? false : requireApprovalVouchers,
+                      require_approval_for_transfers: userRole === 'admin' ? false : requireApprovalTransfers,
                     });
                     if (ok) resetUserForm();
                   }
@@ -529,7 +640,7 @@ export const PermissionsConfigModal: React.FC<PermissionsConfigModalProps> = ({
                 <div className="flex justify-between items-center">
                   <h4 className="text-xs font-black text-slate-800 flex items-center gap-1.5">
                     <UserPlus className="w-4 h-4 text-indigo-600" />
-                    {editingUserId ? 'تعديل بيانات وصلاحية المستخدم' : 'إضافة مستخدم وتخصيص صندوقه'}
+                    {editingUserId ? 'تعديل بيانات وصلاحية المستخدم' : 'إضافة مستخدم وتخصيص صندوقه وحصته'}
                   </h4>
                   {editingUserId && (
                     <button
@@ -549,8 +660,18 @@ export const PermissionsConfigModal: React.FC<PermissionsConfigModalProps> = ({
                       type="text"
                       value={userName}
                       onChange={e => setUserName(e.target.value)}
-                      placeholder="مثال: أحمد - كاشير الفترة المسائية"
+                      placeholder="مثال: أحمد - موزع قطاع 1"
                       className="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-xs font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-black text-slate-600 block">اسم الدخول السحابي (Username)</label>
+                    <input
+                      type="text"
+                      value={userUsername}
+                      onChange={e => setUserUsername(e.target.value)}
+                      placeholder="مثال: ahmad_1"
+                      className="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-xs font-mono font-bold text-left dir-ltr focus:outline-none focus:ring-2 focus:ring-indigo-500"
                     />
                   </div>
                   <div className="space-y-1">
@@ -560,22 +681,9 @@ export const PermissionsConfigModal: React.FC<PermissionsConfigModalProps> = ({
                       onChange={e => setUserRole(e.target.value as 'admin' | 'cashier')}
                       className="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-xs font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500"
                     >
-                      <option value="cashier">كاشير (مقيد بصلاحياته وصندوقه)</option>
+                      <option value="cashier">كاشير / موزع (مقيد بصلاحياته وصندوقه)</option>
                       <option value="admin">مدير مساعد (صلاحية كاملة)</option>
                     </select>
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-[10px] font-black text-slate-600 block">
-                      {editingUserId ? 'رمز دخول جديد (اتركه فارغاً للإبقاء على الحالي)' : 'رمز الدخول الخاص (PIN) *'}
-                    </label>
-                    <input
-                      type="password"
-                      maxLength={32}
-                      value={userPin}
-                      onChange={e => setUserPin(e.target.value)}
-                      placeholder="مثال: 2244"
-                      className="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-xs font-mono font-black text-center focus:outline-none focus:ring-2 focus:ring-indigo-500 dir-ltr"
-                    />
                   </div>
                   <div className="space-y-1">
                     <label className="text-[10px] font-black text-slate-600 block">الصندوق المخصص للمستخدم</label>
@@ -592,10 +700,89 @@ export const PermissionsConfigModal: React.FC<PermissionsConfigModalProps> = ({
                       ))}
                     </select>
                   </div>
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-black text-slate-600 block">
+                      {editingUserId ? 'رمز دخول PIN جديد (اتركه فارغاً للإبقاء)' : 'رمز الدخول السريع (PIN)'}
+                    </label>
+                    <input
+                      type="password"
+                      maxLength={32}
+                      value={userPin}
+                      onChange={e => setUserPin(e.target.value)}
+                      placeholder="مثال: 2244"
+                      className="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-xs font-mono font-black text-center focus:outline-none focus:ring-2 focus:ring-indigo-500 dir-ltr"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-black text-slate-600 block">
+                      {editingUserId ? 'كلمة مرور سحابية جديدة (اختياري)' : 'كلمة المرور للربط السحابي'}
+                    </label>
+                    <input
+                      type="password"
+                      maxLength={48}
+                      value={userPassword}
+                      onChange={e => setUserPassword(e.target.value)}
+                      placeholder="تُحفظ مشفرة بتجزئة مملّحة"
+                      className="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-xs font-mono font-black text-center focus:outline-none focus:ring-2 focus:ring-indigo-500 dir-ltr"
+                    />
+                  </div>
                 </div>
 
                 {userRole === 'cashier' && (
-                  <div className="bg-white p-3 rounded-xl border border-slate-200 space-y-2 text-[11px] font-bold text-slate-700">
+                  <div className="bg-white p-3 rounded-xl border border-slate-200 space-y-2.5 text-[11px] font-bold text-slate-700">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pb-1 border-b border-slate-100">
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-black text-slate-600 block">سقف البيع الأقصى للدورة (اختياري)</label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="any"
+                          value={salesCeiling}
+                          onChange={e => setSalesCeiling(e.target.value)}
+                          placeholder="بلا سقف"
+                          className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-bold"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-black text-slate-600 block">سقف التوريد / عهدة الصندوق (اختياري)</label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="any"
+                          value={remittanceCeiling}
+                          onChange={e => setRemittanceCeiling(e.target.value)}
+                          placeholder="بلا سقف"
+                          className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-bold"
+                        />
+                      </div>
+                    </div>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={offlineStockOnly}
+                        onChange={e => setOfflineStockOnly(e.target.checked)}
+                        className="rounded border-slate-300 text-indigo-600 w-4 h-4"
+                      />
+                      <span>📦 دعم البيع أوفلاين من الحصة المخزنية المسندة للموزع فقط</span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={requireApprovalVouchers}
+                        onChange={e => setRequireApprovalVouchers(e.target.checked)}
+                        className="rounded border-slate-300 text-indigo-600 w-4 h-4"
+                      />
+                      <span>⏳ السندات (القبض والصرف) تتطلب اعتماد المدير قبل الترحيل</span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={requireApprovalTransfers}
+                        onChange={e => setRequireApprovalTransfers(e.target.checked)}
+                        className="rounded border-slate-300 text-indigo-600 w-4 h-4"
+                      />
+                      <span>⏳ التحويلات المالية والمخزنية تتطلب اعتماد المدير قبل التنفيذ</span>
+                    </label>
                     <label className="flex items-center gap-2 cursor-pointer">
                       <input
                         type="checkbox"

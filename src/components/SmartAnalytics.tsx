@@ -2430,16 +2430,6 @@ export default function SmartAnalytics
                           }
                         }}
                       >
-                        <defs>
-                          <linearGradient id="colorSalesModern" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="5%" stopColor="#6366f1" stopOpacity={0.24}/>
-                            <stop offset="95%" stopColor="#6366f1" stopOpacity={0.01}/>
-                          </linearGradient>
-                          <linearGradient id="colorProfitModern" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="5%" stopColor="#10b981" stopOpacity={0.28}/>
-                            <stop offset="95%" stopColor="#10b981" stopOpacity={0.01}/>
-                          </linearGradient>
-                        </defs>
                         <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
                         <XAxis 
                           dataKey="dateStr" 
@@ -2479,10 +2469,11 @@ export default function SmartAnalytics
                           name="totalAmount" 
                           stroke="#6366f1" 
                           strokeWidth={2.5} 
-                          fillOpacity={1} 
-                          fill="url(#colorSalesModern)" 
+                          fillOpacity={0.14} 
+                          fill="#6366f1" 
+                          dot={{ r: 3.5, fill: '#6366f1', stroke: '#ffffff', strokeWidth: 1.5 }}
                           activeDot={{ r: 5, fill: '#6366f1', stroke: '#ffffff', strokeWidth: 2 }}
-                          animationDuration={300} 
+                          isAnimationActive={false} 
                         />
                         <Area 
                           type="monotone" 
@@ -2490,10 +2481,11 @@ export default function SmartAnalytics
                           name="profit" 
                           stroke="#10b981" 
                           strokeWidth={2.5} 
-                          fillOpacity={1} 
-                          fill="url(#colorProfitModern)" 
+                          fillOpacity={0.16} 
+                          fill="#10b981" 
+                          dot={{ r: 3.5, fill: '#10b981', stroke: '#ffffff', strokeWidth: 1.5 }}
                           activeDot={{ r: 5, fill: '#10b981', stroke: '#ffffff', strokeWidth: 2 }}
-                          animationDuration={300} 
+                          isAnimationActive={false} 
                         />
                       </AreaChart>
                     ) : (
@@ -2550,7 +2542,8 @@ export default function SmartAnalytics
                           fill="#6366f1" 
                           radius={[6, 6, 0, 0]} 
                           maxBarSize={32}
-                          animationDuration={300} 
+                          minPointSize={4}
+                          isAnimationActive={false} 
                         />
                         <Bar 
                           dataKey="profit" 
@@ -2558,7 +2551,8 @@ export default function SmartAnalytics
                           fill="#10b981" 
                           radius={[6, 6, 0, 0]} 
                           maxBarSize={32}
-                          animationDuration={300} 
+                          minPointSize={4}
+                          isAnimationActive={false} 
                         />
                       </BarChart>
                     )}
@@ -2776,16 +2770,6 @@ export default function SmartAnalytics
                             }
                           }}
                         >
-                          <defs>
-                            <linearGradient id="colorMoneyInModern" x1="0" y1="0" x2="0" y2="1">
-                              <stop offset="5%" stopColor="#0284c7" stopOpacity={0.24}/>
-                              <stop offset="95%" stopColor="#0284c7" stopOpacity={0.01}/>
-                            </linearGradient>
-                            <linearGradient id="colorMoneyOutModern" x1="0" y1="0" x2="0" y2="1">
-                              <stop offset="5%" stopColor="#f43f5e" stopOpacity={0.24}/>
-                              <stop offset="95%" stopColor="#f43f5e" stopOpacity={0.01}/>
-                            </linearGradient>
-                          </defs>
                           <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
                           <XAxis 
                             dataKey="dateStr" 
@@ -2825,10 +2809,10 @@ export default function SmartAnalytics
                             name="moneyIn" 
                             stroke="#0284c7" 
                             strokeWidth={2.2} 
-                            fillOpacity={1} 
-                            fill="url(#colorMoneyInModern)" 
+                            fillOpacity={0.14} 
+                            fill="#0284c7" 
                             activeDot={{ r: 4.5, fill: '#0284c7', stroke: '#fff', strokeWidth: 1.5 }}
-                            animationDuration={250} 
+                            isAnimationActive={false} 
                           />
                           <Area 
                             type="monotone" 
@@ -2836,10 +2820,10 @@ export default function SmartAnalytics
                             name="moneyOut" 
                             stroke="#f43f5e" 
                             strokeWidth={2.2} 
-                            fillOpacity={1} 
-                            fill="url(#colorMoneyOutModern)" 
+                            fillOpacity={0.14} 
+                            fill="#f43f5e" 
                             activeDot={{ r: 4.5, fill: '#f43f5e', stroke: '#fff', strokeWidth: 1.5 }}
-                            animationDuration={250} 
+                            isAnimationActive={false} 
                           />
                           <Line 
                             type="monotone" 
@@ -2849,7 +2833,7 @@ export default function SmartAnalytics
                             strokeWidth={2} 
                             strokeDasharray="4 4"
                             dot={{ r: 2.5, fill: '#10b981' }}
-                            animationDuration={250} 
+                            isAnimationActive={false} 
                           />
                         </AreaChart>
                       ) : (
@@ -2898,7 +2882,7 @@ export default function SmartAnalytics
                             name="صافي حركة اليوم" 
                             radius={[5, 5, 0, 0]} 
                             maxBarSize={28}
-                            animationDuration={250}
+                            isAnimationActive={false}
                           >
                             {unifiedCashflowTimeline.map((entry, index) => (
                               <Cell 

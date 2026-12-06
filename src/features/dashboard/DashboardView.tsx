@@ -20,11 +20,85 @@ import {
   ChevronLeft,
   Settings,
   Lock,
-  Unlock
+  Unlock,
+  Activity,
+  Calendar,
+  Receipt,
+  ShieldCheck,
+  X
 } from 'lucide-react';
-import { ResponsiveContainer, BarChart, CartesianGrid, XAxis, YAxis, Tooltip, Bar, Cell, LabelList } from 'recharts';
+import {
+  ResponsiveContainer,
+  BarChart,
+  AreaChart,
+  Area,
+  CartesianGrid,
+  XAxis,
+  YAxis,
+  Tooltip,
+  Bar,
+  Cell,
+  LabelList,
+  ReferenceLine
+} from 'recharts';
 import { getProductMinStockAlert } from '../../utils/accounting';
 import { Card } from '../../components/ui/Card';
+
+interface TrendDatum {
+  date: string;
+  total: number;
+  count?: number;
+}
+
+const parseLocalCalendarDate = (dateStr: string): Date | null => {
+  if (!dateStr) return null;
+  const parts = dateStr.split('-').map(Number);
+  if (parts.length === 3 && parts.every(n => !Number.isNaN(n))) {
+    return new Date(parts[0], parts[1] - 1, parts[2]);
+  }
+  if (parts.length === 2 && parts.every(n => !Number.isNaN(n))) {
+    return new Date(parts[0], parts[1] - 1, 1);
+  }
+  const fallback = new Date(dateStr);
+  return isNaN(fallback.getTime()) ? null : fallback;
+};
+
+const formatTrendShortLabel = (val: string, mode: 'daily' | 'monthly' | 'yearly'): string => {
+  if (!val) return '';
+  if (mode === 'daily') {
+    const d = parseLocalCalendarDate(val);
+    return d ? d.toLocaleDateString('ar-SA', { weekday: 'short' }) : val;
+  }
+  if (mode === 'monthly') {
+    const [y, m] = val.split('-');
+    return y && m ? `${m}/${y.slice(2)}` : val;
+  }
+  return val;
+};
+
+const formatTrendFullLabel = (val: string, mode: 'daily' | 'monthly' | 'yearly'): string => {
+  if (!val) return '';
+  if (mode === 'daily') {
+    const d = parseLocalCalendarDate(val);
+    return d ? d.toLocaleDateString('ar-SA', { weekday: 'long', day: 'numeric', month: 'long' }) : val;
+  }
+  if (mode === 'monthly') {
+    const d = parseLocalCalendarDate(val);
+    const [y, m] = val.split('-');
+    const monthName = d ? d.toLocaleDateString('ar-SA', { month: 'long', year: 'numeric' }) : val;
+    return `${monthName} (${m}/${y})`;
+  }
+  return `السنة المالية ${val}`;
+};
+
+const formatCompactMetric = (value: number): string => {
+  const num = Number(value || 0);
+  if (num === 0) return '0';
+  const abs = Math.abs(num);
+  if (abs >= 1_000_000) return `${(num / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  if (abs >= 1_000) return `${(num / 1_000).toFixed(1).replace(/\.0$/, '')}K`;
+  return String(Math.round(num));
+};
 
 interface DashboardViewProps {
   summary: {
@@ -64,11 +138,15 @@ interface DashboardViewProps {
   setShowSupplierSummaryModal: (show: boolean) => void;
   setShowExpensesModal?: (show: boolean) => void;
   setShowExcelSyncModal?: (show: boolean) => void;
+  onOpenVoucherCenter?: () => void;
+  onOpenApprovalInbox?: () => void;
+  onOpenStockTransfers?: () => void;
+  pendingApprovalsCount?: number;
   trendMode: 'daily' | 'monthly' | 'yearly';
   setTrendMode: (mode: 'daily' | 'monthly' | 'yearly') => void;
-  dailySales: any[];
-  monthlySalesTrend: any[];
-  yearlySalesTrend: any[];
+  dailySales: TrendDatum[];
+  monthlySalesTrend: TrendDatum[];
+  yearlySalesTrend: TrendDatum[];
   topProducts: any[];
 }
 
@@ -92,6 +170,10 @@ const DashboardViewComponent: React.FC<DashboardViewProps> = ({
   setShowSupplierSummaryModal,
   setShowExpensesModal,
   setShowExcelSyncModal,
+  onOpenVoucherCenter,
+  onOpenApprovalInbox,
+  onOpenStockTransfers,
+  pendingApprovalsCount = 0,
   trendMode,
   setTrendMode,
   dailySales,
@@ -100,6 +182,8 @@ const DashboardViewComponent: React.FC<DashboardViewProps> = ({
   topProducts,
 }) => {
   const [unlockedSections, setUnlockedSections] = useState<Record<string, boolean>>({});
+  const [chartStyle, setChartStyle] = useState<'bar' | 'area'>('bar');
+  const [selectedPeriodDate, setSelectedPeriodDate] = useState<string | null>(null);
 
   const isStatsHidden = Boolean(permissionsEnabled && protectedActions?.hide_dashboard_stats && !unlockedSections['stats']);
   const isChartsHidden = Boolean(permissionsEnabled && protectedActions?.hide_dashboard_charts && !unlockedSections['charts']);
@@ -349,6 +433,52 @@ const DashboardViewComponent: React.FC<DashboardViewProps> = ({
             <span className="font-black text-[9px] sm:text-[10px] text-slate-950 group-hover:text-slate-950 transition-colors text-center">الإعدادات</span>
           </motion.button>
         </div>
+
+        {(onOpenVoucherCenter || onOpenApprovalInbox || onOpenStockTransfers) && (
+          <div className="grid grid-cols-3 gap-1.5 sm:gap-2 pt-1">
+            {onOpenVoucherCenter && (
+              <motion.button
+                whileHover={{ y: -1 }}
+                whileTap={{ scale: 0.97 }}
+                type="button"
+                onClick={onOpenVoucherCenter}
+                className="px-2.5 py-2 rounded-xl bg-teal-50/90 hover:bg-teal-100 border border-teal-200 border-b-[2.5px] border-b-teal-400 flex items-center justify-center gap-1.5 cursor-pointer transition-all"
+              >
+                <Receipt className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+                <span className="font-black text-[10px] sm:text-[11px] text-teal-950 truncate">سندات القبض والصرف</span>
+              </motion.button>
+            )}
+            {onOpenApprovalInbox && (
+              <motion.button
+                whileHover={{ y: -1 }}
+                whileTap={{ scale: 0.97 }}
+                type="button"
+                onClick={onOpenApprovalInbox}
+                className="px-2.5 py-2 rounded-xl bg-amber-50/90 hover:bg-amber-100 border border-amber-200 border-b-[2.5px] border-b-amber-400 flex items-center justify-center gap-1.5 cursor-pointer transition-all relative"
+              >
+                <ShieldCheck className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                <span className="font-black text-[10px] sm:text-[11px] text-amber-950 truncate">مركز الاعتمادات</span>
+                {pendingApprovalsCount > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full bg-rose-600 text-white text-[9px] font-black animate-pulse">
+                    {pendingApprovalsCount}
+                  </span>
+                )}
+              </motion.button>
+            )}
+            {onOpenStockTransfers && (
+              <motion.button
+                whileHover={{ y: -1 }}
+                whileTap={{ scale: 0.97 }}
+                type="button"
+                onClick={onOpenStockTransfers}
+                className="px-2.5 py-2 rounded-xl bg-indigo-50/90 hover:bg-indigo-100 border border-indigo-200 border-b-[2.5px] border-b-indigo-400 flex items-center justify-center gap-1.5 cursor-pointer transition-all"
+              >
+                <Package className="w-3.5 h-3.5 text-indigo-700 shrink-0" />
+                <span className="font-black text-[10px] sm:text-[11px] text-indigo-950 truncate">التحويل المخزني والحصص</span>
+              </motion.button>
+            )}
+          </div>
+        )}
       </div>
 
       {isStatsHidden && (
@@ -595,184 +725,464 @@ const DashboardViewComponent: React.FC<DashboardViewProps> = ({
         </motion.div>
       )}
 
-      <Card className="p-6 h-96 rounded-3xl shadow-xs border border-indigo-200 bg-gradient-to-br from-white via-indigo-50/30 to-violet-50/20 flex flex-col relative overflow-hidden">
-        <div className="absolute -top-10 -left-10 w-32 h-32 bg-indigo-500/5 rounded-full blur-2xl pointer-events-none" />
-        <div className="absolute top-1/2 right-1/4 w-40 h-40 bg-violet-500/5 rounded-full blur-3xl pointer-events-none" />
-        
-        {/* Header Section */}
-        <div className="flex flex-col gap-4 sm:flex-row sm:justify-between sm:items-center mb-4 relative z-10">
-          <div className="flex flex-col gap-1">
-            <div className="flex items-center gap-2">
-              <div className="p-2 bg-indigo-100 text-indigo-700 rounded-2xl shadow-2xs border border-indigo-200">
-                <TrendingUp className="w-4.5 h-4.5" />
-              </div>
-              <h3 className="font-black text-base sm:text-lg text-slate-900 tracking-tight">تحليل ومتابعة المبيعات</h3>
-              <div className="flex items-center gap-1.5 bg-emerald-100 text-emerald-800 text-xs font-black px-2.5 py-1 rounded-full border border-emerald-200 animate-pulse">
-                <span className="w-2 h-2 rounded-full bg-emerald-600" />
-                تحديث فوري مباشر
-              </div>
-            </div>
-            {(() => {
-              const chartData = trendMode === 'daily' ? dailySales : trendMode === 'monthly' ? monthlySalesTrend : yearlySalesTrend;
-              const totalInPeriod = chartData.reduce((sum: number, d: any) => sum + (d.total || 0), 0);
-              const maxVal = Math.max(...chartData.map((d: any) => d.total || 0), 0);
-              return (
-                <div className="flex items-center gap-3 text-xs font-black text-slate-600 mt-1">
-                  <div>إجمالي مبيعات الفترة: <span className="text-slate-900 font-black">{formatPrice(totalInPeriod)}</span></div>
-                  <div className="w-1.5 h-1.5 rounded-full bg-slate-400" />
-                  <div>أعلى قيمة: <span className="text-indigo-700 font-black">{formatPrice(maxVal)}</span></div>
+      {(() => {
+        const rawChartData = trendMode === 'daily' ? dailySales : trendMode === 'monthly' ? monthlySalesTrend : yearlySalesTrend;
+        const chartData: TrendDatum[] = Array.isArray(rawChartData) ? rawChartData : [];
+        const totalInPeriod = chartData.reduce((sum, d) => sum + Number(d.total || 0), 0);
+        const totalInvoices = chartData.reduce((sum, d) => sum + Number(d.count || 0), 0);
+        const avgInPeriod = chartData.length > 0 ? totalInPeriod / chartData.length : 0;
+        const maxVal = Math.max(...chartData.map(d => Number(d.total || 0)), 0);
+        const peakEntry = chartData.find(d => Number(d.total || 0) === maxVal && maxVal > 0) || null;
+        const selectedEntry = selectedPeriodDate ? chartData.find(d => d.date === selectedPeriodDate) || null : null;
+
+        return (
+          <Card className="p-4 sm:p-6 rounded-3xl shadow-sm border border-slate-200/90 bg-white flex flex-col gap-4 relative overflow-hidden">
+            {/* Subtle top accent bar */}
+            <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-indigo-600 via-violet-500 to-emerald-500" />
+
+            {/* Header Section */}
+            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 pt-1">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 bg-indigo-600 text-white rounded-2xl shadow-sm shadow-indigo-500/25 shrink-0">
+                  <TrendingUp className="w-5 h-5" />
                 </div>
-              );
-            })()}
-          </div>
-
-          <div className="flex bg-slate-200/80 backdrop-blur-sm p-1 rounded-full gap-1 border border-slate-300 shadow-2xs self-start sm:self-auto">
-            <button 
-              onClick={() => setTrendMode('daily')}
-              className={`px-3.5 py-1.5 rounded-full text-xs font-black transition-all duration-300 ${trendMode === 'daily' ? 'bg-indigo-600 text-white shadow-md shadow-indigo-500/30' : 'text-slate-700 hover:text-slate-900'}`}
-            >
-              الأيام (7 أيام)
-            </button>
-            <button 
-              onClick={() => setTrendMode('monthly')}
-              className={`px-3.5 py-1.5 rounded-full text-xs font-black transition-all duration-300 ${trendMode === 'monthly' ? 'bg-indigo-600 text-white shadow-md shadow-indigo-500/30' : 'text-slate-700 hover:text-slate-900'}`}
-            >
-              الأشهر (12)
-            </button>
-            <button 
-              onClick={() => setTrendMode('yearly')}
-              className={`px-3.5 py-1.5 rounded-full text-xs font-black transition-all duration-300 ${trendMode === 'yearly' ? 'bg-indigo-600 text-white shadow-md shadow-indigo-500/30' : 'text-slate-700 hover:text-slate-900'}`}
-            >
-              السنوات
-            </button>
-          </div>
-        </div>
-
-        {/* Chart View */}
-        <div className="flex-1 min-h-0 relative z-10">
-          {isChartsHidden ? (
-            <div className="h-full flex flex-col items-center justify-center text-center p-4 space-y-3 bg-slate-900/5 rounded-2xl border border-slate-200/80">
-              <div className="p-3 bg-indigo-100 text-indigo-700 rounded-2xl border border-indigo-200 shadow-2xs">
-                <BarChart3 className="w-7 h-7" />
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h3 className="font-black text-base sm:text-lg text-slate-900 tracking-tight">
+                      تحليل ومتابعة المبيعات
+                    </h3>
+                    <span className="inline-flex items-center gap-1.5 bg-emerald-50 text-emerald-700 text-[10px] font-black px-2 py-0.5 rounded-full border border-emerald-200">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                      مباشر
+                    </span>
+                  </div>
+                  <p className="text-[11px] font-bold text-slate-500 mt-0.5">
+                    {trendMode === 'daily'
+                      ? 'توزيع المبيعات خلال آخر 7 أيام'
+                      : trendMode === 'monthly'
+                      ? 'الأداء الشهري المتصل لآخر 12 شهراً'
+                      : 'المقارنة السنوية لحركة المبيعات'}
+                  </p>
+                </div>
               </div>
-              <div className="space-y-1">
-                <h4 className="font-black text-sm text-slate-900">المخططات والرسوم البيانية محجوبة 🔒</h4>
-                <p className="text-xs text-slate-500 font-bold max-w-sm">تم حجب رسم متابعة حركة المبيعات بالصفحة الرئيسية لحماية خصوصية المحل</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => handleUnlockSection('charts', 'hide_dashboard_charts', '🔑 عرض المخططات والرسوم البيانية')}
-                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-black rounded-xl text-xs transition-all cursor-pointer shadow-md flex items-center gap-1.5"
-              >
-                <Unlock className="w-4 h-4" />
-                <span>عرض الرسوم البيانية برمز المدير 🔓</span>
-              </button>
-            </div>
-          ) : (
-            (() => {
-            const chartData = trendMode === 'daily' ? dailySales : trendMode === 'monthly' ? monthlySalesTrend : yearlySalesTrend;
-            const maxVal = Math.max(...chartData.map((d: any) => d.total || 0), 1);
-            return (
-              <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
-                <BarChart data={chartData} margin={{ top: 20, right: 10, left: 10, bottom: 0 }}>
-                  <defs>
-                    <linearGradient id="colorHigh" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#10b981" stopOpacity={0.95}/>
-                      <stop offset="60%" stopColor="#059669" stopOpacity={0.75}/>
-                      <stop offset="100%" stopColor="#34d399" stopOpacity={0.2}/>
-                    </linearGradient>
-                    <linearGradient id="colorMid" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#6366f1" stopOpacity={0.95}/>
-                      <stop offset="60%" stopColor="#8b5cf6" stopOpacity={0.7}/>
-                      <stop offset="100%" stopColor="#a855f7" stopOpacity={0.15}/>
-                    </linearGradient>
-                    <linearGradient id="colorLow" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#94a3b8" stopOpacity={0.85}/>
-                      <stop offset="60%" stopColor="#cbd5e1" stopOpacity={0.5}/>
-                      <stop offset="100%" stopColor="#e2e8f0" stopOpacity={0.1}/>
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid strokeDasharray="4 4" vertical={false} stroke="#cbd5e1" strokeOpacity={0.8} />
-                  <XAxis 
-                    dataKey="date" 
-                    axisLine={false} 
-                    tickLine={false} 
-                    tick={{ fontSize: 11, fill: '#334155', fontWeight: 900 }}
-                    tickFormatter={(val) => {
-                      if (trendMode === 'daily') {
-                        return new Date(val).toLocaleDateString('ar-SA', { weekday: 'short' });
-                      } else if (trendMode === 'monthly') {
-                        const [y, m] = val.split('-');
-                        return `${m}/${y.slice(2)}`;
-                      } else {
-                        return `سنة ${val}`;
-                      }
+
+              {/* Toolbar Controls: Timeframe + Chart Style */}
+              <div className="flex flex-wrap items-center gap-2 self-start lg:self-auto">
+                <div className="flex bg-slate-100 p-1 rounded-2xl gap-1 border border-slate-200/80">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTrendMode('daily');
+                      setSelectedPeriodDate(null);
                     }}
-                  />
-                  <YAxis hide />
-                  <Tooltip 
-                    cursor={{ fill: 'rgba(99, 102, 241, 0.06)', radius: 12 }}
-                    contentStyle={{ 
-                      direction: 'rtl',
-                      textAlign: 'right',
-                      borderRadius: '16px', 
-                      border: '1px solid #cbd5e1', 
-                      boxShadow: '0 20px 25px -5px rgb(99 102 241 / 0.15)', 
-                      padding: '12px 16px',
-                      backgroundColor: '#ffffff',
-                      fontWeight: '900',
-                      fontSize: '12px'
-                    }}
-                    labelFormatter={(val) => {
-                      if (trendMode === 'daily') {
-                        return new Date(val).toLocaleDateString('ar-SA', { dateStyle: 'full' });
-                      } else if (trendMode === 'monthly') {
-                        return `شهر ${val}`;
-                      } else {
-                        return `سنة ${val}`;
-                      }
-                    }}
-                    formatter={(value: number) => [formatPrice(value), 'إجمالي المبيعات']}
-                  />
-                  <Bar 
-                    dataKey="total" 
-                    radius={[10, 10, 4, 4]} 
-                    barSize={trendMode === 'monthly' ? 22 : 30}
-                    animationDuration={250}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
+                      trendMode === 'daily'
+                        ? 'bg-indigo-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
+                    }`}
                   >
-                    {chartData.map((entry: any, index: number) => {
-                      const ratio = (entry.total || 0) / maxVal;
-                      let gradientId = 'colorLow';
-                      if (ratio >= 0.7) {
-                        gradientId = 'colorHigh';
-                      } else if (ratio >= 0.3) {
-                        gradientId = 'colorMid';
-                      }
-                      return <Cell key={`cell-${index}`} fill={`url(#${gradientId})`} />;
-                    })}
-                    <LabelList
-                      dataKey="total"
-                      position="top"
-                      offset={6}
-                      style={{
-                        fontSize: trendMode === 'monthly' ? '9px' : '10px',
-                        fontWeight: '900',
-                        fill: '#1e293b'
-                      }}
-                      formatter={(val: any) => {
-                        const num = Number(val || 0);
-                        if (num <= 0) return '';
-                        return formatPrice(num);
-                      }}
-                    />
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
-            );
-          })()
-          )}
-        </div>
-      </Card>
+                    الأيام (7)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTrendMode('monthly');
+                      setSelectedPeriodDate(null);
+                    }}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
+                      trendMode === 'monthly'
+                        ? 'bg-indigo-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
+                    }`}
+                  >
+                    الأشهر (12)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTrendMode('yearly');
+                      setSelectedPeriodDate(null);
+                    }}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
+                      trendMode === 'yearly'
+                        ? 'bg-indigo-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
+                    }`}
+                  >
+                    السنوات
+                  </button>
+                </div>
+
+                <div className="flex bg-slate-100 p-1 rounded-2xl gap-1 border border-slate-200/80">
+                  <button
+                    type="button"
+                    onClick={() => setChartStyle('bar')}
+                    className={`px-2.5 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer inline-flex items-center gap-1 ${
+                      chartStyle === 'bar'
+                        ? 'bg-slate-900 text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
+                    }`}
+                    title="عرض بالأعمدة"
+                  >
+                    <BarChart3 className="w-3.5 h-3.5" />
+                    <span>أعمدة</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setChartStyle('area')}
+                    className={`px-2.5 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer inline-flex items-center gap-1 ${
+                      chartStyle === 'area'
+                        ? 'bg-slate-900 text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
+                    }`}
+                    title="عرض بالمنحنى"
+                  >
+                    <Activity className="w-3.5 h-3.5" />
+                    <span>منحنى</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {isChartsHidden ? (
+              <div className="h-[260px] flex flex-col items-center justify-center text-center p-4 space-y-3 bg-slate-50 rounded-2xl border border-slate-200/80">
+                <div className="p-3 bg-indigo-100 text-indigo-700 rounded-2xl border border-indigo-200 shadow-2xs">
+                  <BarChart3 className="w-7 h-7" />
+                </div>
+                <div className="space-y-1">
+                  <h4 className="font-black text-sm text-slate-900">المخططات والرسوم البيانية محجوبة 🔒</h4>
+                  <p className="text-xs text-slate-500 font-bold max-w-sm">
+                    تم حجب رسم متابعة حركة المبيعات بالصفحة الرئيسية لحماية خصوصية المحل
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleUnlockSection('charts', 'hide_dashboard_charts', '🔑 عرض المخططات والرسوم البيانية')}
+                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-black rounded-xl text-xs transition-all cursor-pointer shadow-md flex items-center gap-1.5"
+                >
+                  <Unlock className="w-4 h-4" />
+                  <span>عرض الرسوم البيانية برمز المدير 🔓</span>
+                </button>
+              </div>
+            ) : (
+              <>
+                {/* 4-Card KPI Summary Strip */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-2.5">
+                  <div className="bg-indigo-50/70 border border-indigo-100 rounded-2xl p-2.5 sm:p-3">
+                    <span className="text-[10px] font-black text-indigo-700 block">إجمالي الفترة</span>
+                    <span className="text-sm sm:text-base font-black text-indigo-950 font-mono tabular-nums mt-0.5 block truncate">
+                      {formatPrice(totalInPeriod)}
+                    </span>
+                  </div>
+                  <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-2.5 sm:p-3">
+                    <span className="text-[10px] font-black text-slate-500 block">متوسط الفترة</span>
+                    <span className="text-sm sm:text-base font-black text-slate-900 font-mono tabular-nums mt-0.5 block truncate">
+                      {formatPrice(avgInPeriod)}
+                    </span>
+                  </div>
+                  <div className="bg-emerald-50/70 border border-emerald-100 rounded-2xl p-2.5 sm:p-3">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[10px] font-black text-emerald-700">أعلى ذروة</span>
+                      {peakEntry && (
+                        <span className="text-[9px] font-black bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded-md">
+                          {formatTrendShortLabel(peakEntry.date, trendMode)}
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-sm sm:text-base font-black text-emerald-950 font-mono tabular-nums mt-0.5 block truncate">
+                      {formatPrice(maxVal)}
+                    </span>
+                  </div>
+                  <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-2.5 sm:p-3">
+                    <span className="text-[10px] font-black text-slate-500 block">عدد الفواتير</span>
+                    <div className="flex items-center gap-1.5 mt-0.5">
+                      <Receipt className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                      <span className="text-sm sm:text-base font-black text-slate-900 font-mono tabular-nums">
+                        {totalInvoices}
+                      </span>
+                      <span className="text-[10px] font-bold text-slate-500">فاتورة</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Interactive Selected Period Inspector */}
+                {selectedEntry && (
+                  <div className="bg-indigo-50/90 border border-indigo-200 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2.5">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="p-2 bg-indigo-600 text-white rounded-xl shrink-0">
+                        <Calendar className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-black text-indigo-950 truncate">
+                          {formatTrendFullLabel(selectedEntry.date, trendMode)}
+                        </p>
+                        <p className="text-[10px] font-bold text-indigo-700 mt-0.5">
+                          {selectedEntry.count ?? 0} فاتورة •{' '}
+                          {totalInPeriod > 0
+                            ? `${Math.round(((selectedEntry.total || 0) / totalInPeriod) * 100)}% من إجمالي الفترة`
+                            : '0% من الفترة'}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-black font-mono text-indigo-950 bg-white px-3 py-1 rounded-xl border border-indigo-200">
+                        {formatPrice(selectedEntry.total || 0)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedPeriodDate(null)}
+                        className="p-1.5 bg-white hover:bg-slate-100 text-slate-600 rounded-xl border border-slate-200 cursor-pointer"
+                        aria-label="إغلاق تفاصيل الفترة"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Chart Surface */}
+                <div className="h-[250px] sm:h-[290px] w-full bg-slate-50/70 rounded-2xl border border-slate-200/80 p-2 sm:p-3">
+                  <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
+                    {chartStyle === 'bar' ? (
+                      <BarChart
+                        data={chartData}
+                        margin={{ top: 24, right: 8, left: 0, bottom: 4 }}
+                        onClick={(state: any) => {
+                          const clickedDate = state?.activePayload?.[0]?.payload?.date;
+                          if (clickedDate) {
+                            setSelectedPeriodDate(prev => (prev === clickedDate ? null : clickedDate));
+                          }
+                        }}
+                      >
+                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+                        <XAxis
+                          dataKey="date"
+                          interval={0}
+                          axisLine={{ stroke: '#cbd5e1' }}
+                          tickLine={false}
+                          tick={{
+                            fontSize: trendMode === 'monthly' ? 9.5 : 11,
+                            fill: '#334155',
+                            fontWeight: 800
+                          }}
+                          tickFormatter={(val) => formatTrendShortLabel(String(val), trendMode)}
+                        />
+                        <YAxis
+                          width={42}
+                          axisLine={false}
+                          tickLine={false}
+                          tick={{ fontSize: 10, fill: '#64748b', fontWeight: 700 }}
+                          tickFormatter={(val) => formatCompactMetric(Number(val))}
+                        />
+                        {avgInPeriod > 0 && (
+                          <ReferenceLine
+                            y={avgInPeriod}
+                            stroke="#6366f1"
+                            strokeDasharray="4 4"
+                            strokeOpacity={0.65}
+                          />
+                        )}
+                        <Tooltip
+                          cursor={{ fill: 'rgba(99, 102, 241, 0.08)', radius: 8 }}
+                          content={({ active, payload }) => {
+                            if (!active || !payload || !payload.length) return null;
+                            const item = payload[0]?.payload as TrendDatum | undefined;
+                            if (!item) return null;
+                            const val = Number(item.total || 0);
+                            const count = Number(item.count || 0);
+                            const share = totalInPeriod > 0 ? Math.round((val / totalInPeriod) * 100) : 0;
+                            return (
+                              <div
+                                dir="rtl"
+                                className="bg-slate-900 text-white rounded-2xl px-3.5 py-2.5 shadow-xl border border-slate-700 text-right space-y-1 min-w-[155px]"
+                              >
+                                <p className="text-[11px] font-black text-indigo-300">
+                                  {formatTrendFullLabel(item.date, trendMode)}
+                                </p>
+                                <p className="text-sm font-black font-mono text-white">
+                                  {formatPrice(val)}
+                                </p>
+                                <div className="flex items-center justify-between gap-3 text-[10px] font-bold text-slate-300 pt-1 border-t border-slate-700/80">
+                                  <span>{count} فاتورة</span>
+                                  <span>{share}% من الفترة</span>
+                                </div>
+                              </div>
+                            );
+                          }}
+                        />
+                        <Bar
+                          dataKey="total"
+                          radius={[8, 8, 4, 4]}
+                          maxBarSize={trendMode === 'monthly' ? 22 : 38}
+                          minPointSize={5}
+                          background={{ fill: '#e2e8f0', fillOpacity: 0.45, radius: 8 }}
+                          isAnimationActive={false}
+                        >
+                          {chartData.map((entry, index) => {
+                            const val = Number(entry.total || 0);
+                            const ratio = maxVal > 0 ? val / maxVal : 0;
+                            let fillHex = '#cbd5e1';
+                            if (selectedPeriodDate === entry.date) {
+                              fillHex = '#4338ca';
+                            } else if (val > 0) {
+                              if (ratio >= 0.7) {
+                                fillHex = '#10b981';
+                              } else if (ratio >= 0.3) {
+                                fillHex = '#6366f1';
+                              } else {
+                                fillHex = '#0ea5e9';
+                              }
+                            }
+                            return (
+                              <Cell
+                                key={`sales-cell-${entry.date}-${index}`}
+                                fill={fillHex}
+                                className="cursor-pointer"
+                              />
+                            );
+                          })}
+                          <LabelList
+                            dataKey="total"
+                            position="top"
+                            offset={6}
+                            style={{
+                              fontSize: trendMode === 'monthly' ? '9px' : '10px',
+                              fontWeight: '800',
+                              fill: '#1e293b'
+                            }}
+                            formatter={(val: any) => {
+                              const num = Number(val || 0);
+                              if (num <= 0) return '';
+                              return formatCompactMetric(num);
+                            }}
+                          />
+                        </Bar>
+                      </BarChart>
+                    ) : (
+                      <AreaChart
+                        data={chartData}
+                        margin={{ top: 24, right: 12, left: 0, bottom: 4 }}
+                        onClick={(state: any) => {
+                          const clickedDate = state?.activePayload?.[0]?.payload?.date;
+                          if (clickedDate) {
+                            setSelectedPeriodDate(prev => (prev === clickedDate ? null : clickedDate));
+                          }
+                        }}
+                      >
+                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+                        <XAxis
+                          dataKey="date"
+                          interval={0}
+                          axisLine={{ stroke: '#cbd5e1' }}
+                          tickLine={false}
+                          tick={{
+                            fontSize: trendMode === 'monthly' ? 9.5 : 11,
+                            fill: '#334155',
+                            fontWeight: 800
+                          }}
+                          tickFormatter={(val) => formatTrendShortLabel(String(val), trendMode)}
+                        />
+                        <YAxis
+                          width={42}
+                          axisLine={false}
+                          tickLine={false}
+                          tick={{ fontSize: 10, fill: '#64748b', fontWeight: 700 }}
+                          tickFormatter={(val) => formatCompactMetric(Number(val))}
+                        />
+                        {avgInPeriod > 0 && (
+                          <ReferenceLine
+                            y={avgInPeriod}
+                            stroke="#6366f1"
+                            strokeDasharray="4 4"
+                            strokeOpacity={0.65}
+                          />
+                        )}
+                        <Tooltip
+                          cursor={{ stroke: '#6366f1', strokeWidth: 1.5, strokeDasharray: '3 3' }}
+                          content={({ active, payload }) => {
+                            if (!active || !payload || !payload.length) return null;
+                            const item = payload[0]?.payload as TrendDatum | undefined;
+                            if (!item) return null;
+                            const val = Number(item.total || 0);
+                            const count = Number(item.count || 0);
+                            const share = totalInPeriod > 0 ? Math.round((val / totalInPeriod) * 100) : 0;
+                            return (
+                              <div
+                                dir="rtl"
+                                className="bg-slate-900 text-white rounded-2xl px-3.5 py-2.5 shadow-xl border border-slate-700 text-right space-y-1 min-w-[155px]"
+                              >
+                                <p className="text-[11px] font-black text-indigo-300">
+                                  {formatTrendFullLabel(item.date, trendMode)}
+                                </p>
+                                <p className="text-sm font-black font-mono text-white">
+                                  {formatPrice(val)}
+                                </p>
+                                <div className="flex items-center justify-between gap-3 text-[10px] font-bold text-slate-300 pt-1 border-t border-slate-700/80">
+                                  <span>{count} فاتورة</span>
+                                  <span>{share}% من الفترة</span>
+                                </div>
+                              </div>
+                            );
+                          }}
+                        />
+                        <Area
+                          type="monotone"
+                          dataKey="total"
+                          stroke="#4f46e5"
+                          strokeWidth={3}
+                          fill="#6366f1"
+                          fillOpacity={0.14}
+                          dot={{ r: 4, fill: '#4f46e5', stroke: '#ffffff', strokeWidth: 2 }}
+                          activeDot={{ r: 6, fill: '#10b981', stroke: '#ffffff', strokeWidth: 2 }}
+                          isAnimationActive={false}
+                        />
+                      </AreaChart>
+                    )}
+                  </ResponsiveContainer>
+                </div>
+
+                {/* Clean Color & Guide Legend */}
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] font-bold text-slate-600 px-1">
+                  <div className="flex flex-wrap items-center gap-3">
+                    {chartStyle === 'bar' ? (
+                      <>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500" />
+                          ذروة المبيعات
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="w-2.5 h-2.5 rounded-sm bg-indigo-500" />
+                          أداء قوي
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="w-2.5 h-2.5 rounded-sm bg-sky-500" />
+                          مبيعات نشطة
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="w-2.5 h-2.5 rounded-sm bg-slate-300" />
+                          بلا مبيعات
+                        </span>
+                      </>
+                    ) : (
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="w-3 h-1 rounded-full bg-indigo-600" />
+                        منحنى المبيعات الإجمالي
+                      </span>
+                    )}
+                    {avgInPeriod > 0 && (
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="w-3.5 border-t-2 border-dashed border-indigo-500" />
+                        خط المتوسط
+                      </span>
+                    )}
+                  </div>
+                  <span className="text-[10px] text-slate-400">اضغط على أي عمود لعرض تفاصيله</span>
+                </div>
+              </>
+            )}
+          </Card>
+        );
+      })()}
 
       {topProducts.length > 0 && (
         <Card className="p-4 sm:p-5 rounded-3xl shadow-2xs border border-slate-200 bg-gradient-to-br from-white to-slate-50/60 relative overflow-hidden">

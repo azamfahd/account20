@@ -5,44 +5,128 @@
       "description": "App activation request",
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string"
-        },
-        "deviceId": {
-          "type": "string"
-        },
-        "storeName": {
-          "type": "string"
-        },
-        "phone": {
-          "type": "string"
-        },
-        "requestedAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "status": {
-          "type": "string",
-          "enum": ["pending", "approved", "rejected"]
-        },
-        "licenseKey": {
-          "type": "string"
-        },
-        "durationDays": {
-          "type": "number"
-        },
-        "approvedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "id": { "type": "string" },
+        "deviceId": { "type": "string" },
+        "storeName": { "type": "string" },
+        "phone": { "type": "string" },
+        "requestedAt": { "type": "string", "format": "date-time" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "licenseKey": { "type": "string" },
+        "durationDays": { "type": "number" },
+        "approvedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "deviceId", "storeName", "requestedAt", "status"]
+    },
+    "Workspace": {
+      "title": "Workspace",
+      "description": "Activated subscriber cloud workspace hosting sub-users, independent cash boxes, and stock quotas",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string" },
+        "workspaceCode": { "type": "string" },
+        "storeName": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "ownerEmail": { "type": "string" },
+        "primaryDeviceId": { "type": "string" },
+        "subscriptionExpiresAt": { "type": "string" },
+        "isActive": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workspaceId", "workspaceCode", "storeName", "ownerUid", "isActive"]
+    },
+    "WorkspaceSubUser": {
+      "title": "WorkspaceSubUser",
+      "description": "Sub-user credential and policy record with salted hash, cash box assignment, and ceilings",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "username": { "type": "string" },
+        "role": { "type": "string", "enum": ["manager", "cashier", "accountant"] },
+        "passwordHash": { "type": "string" },
+        "permissions": { "type": "array", "items": { "type": "string" } },
+        "assignedCashBoxId": { "type": "string" },
+        "assignedSalesCeiling": { "type": "number" },
+        "assignedRemittanceCeiling": { "type": "number" },
+        "offlineStockOnly": { "type": "boolean" },
+        "requireApprovalForVouchers": { "type": "boolean" },
+        "requireApprovalForTransfers": { "type": "boolean" },
+        "isActive": { "type": "boolean" }
+      },
+      "required": ["id", "name", "username", "role", "passwordHash", "isActive"]
+    },
+    "WorkspaceCashBox": {
+      "title": "WorkspaceCashBox",
+      "description": "Independent cash box / treasury synced for a workspace",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "box_type": { "type": "string", "enum": ["main", "cashier", "expense", "bank"] },
+        "opening_balance": { "type": "number" },
+        "sales_ceiling": { "type": "number" },
+        "remittance_ceiling": { "type": "number" },
+        "require_approval_above": { "type": "number" },
+        "is_active": { "type": "boolean" }
+      },
+      "required": ["id", "name", "box_type", "is_active"]
+    },
+    "WorkspaceVoucher": {
+      "title": "WorkspaceVoucher",
+      "description": "Accounting receipt or payment voucher with approval state",
+      "type": "object",
+      "properties": {
+        "voucher_number": { "type": "string" },
+        "voucher_type": { "type": "string", "enum": ["receipt", "payment"] },
+        "category": { "type": "string" },
+        "amount": { "type": "number" },
+        "approval_status": { "type": "string", "enum": ["approved", "pending", "rejected"] },
+        "date": { "type": "string", "format": "date-time" }
+      },
+      "required": ["voucher_number", "voucher_type", "amount", "approval_status", "date"]
+    },
+    "StockTransfer": {
+      "title": "StockTransfer",
+      "description": "Inventory quota transfer between main warehouse and distributor/employee offline custody",
+      "type": "object",
+      "properties": {
+        "transfer_number": { "type": "string" },
+        "product_name": { "type": "string" },
+        "quantity": { "type": "number" },
+        "approval_status": { "type": "string", "enum": ["approved", "pending", "rejected"] },
+        "date": { "type": "string", "format": "date-time" }
+      },
+      "required": ["transfer_number", "product_name", "quantity", "approval_status", "date"]
     }
   },
   "firestore": {
     "activation_requests/{deviceId}": {
       "schema": "ActivationRequest",
       "description": "Collection of device activation requests"
+    },
+    "workspace_directory/{workspaceCode}": {
+      "schema": "Workspace",
+      "description": "Public directory mapping short workspace code to workspace ID and subscription status"
+    },
+    "workspaces/{workspaceId}": {
+      "schema": "Workspace",
+      "description": "Subscriber activated cloud workspaces"
+    },
+    "workspaces/{workspaceId}/sub_users/{subUserId}": {
+      "schema": "WorkspaceSubUser",
+      "description": "Workspace sub-user accounts with salted credential hashes and ceilings"
+    },
+    "workspaces/{workspaceId}/cash_boxes/{boxId}": {
+      "schema": "WorkspaceCashBox",
+      "description": "Workspace independent cash boxes"
+    },
+    "workspaces/{workspaceId}/vouchers/{voucherId}": {
+      "schema": "WorkspaceVoucher",
+      "description": "Workspace accounting vouchers"
+    },
+    "workspaces/{workspaceId}/stock_transfers/{transferId}": {
+      "schema": "StockTransfer",
+      "description": "Workspace inventory transfers"
     }
   }
 }

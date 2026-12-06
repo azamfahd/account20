@@ -16,6 +16,8 @@ import {
 import {
   getAuth,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   GoogleAuthProvider,
   signOut as firebaseSignOut,
   onAuthStateChanged,
@@ -88,29 +90,42 @@ export async function signInWithGoogle(): Promise<{ user: User; isOwner: boolean
     provider.addScope('profile');
   } catch {}
 
-  const result = await signInWithPopup(auth, provider);
-  const user = result.user;
-  const isOwner = isSuperOwner(user.email);
-
-  // Sync user profile to Firestore
   try {
-    const userDocRef = doc(cloudDb, 'user_profiles', user.uid);
-    await setDoc(userDocRef, {
-      uid: user.uid,
-      displayName: user.displayName || 'مستخدم النظام',
-      email: user.email || '',
-      photoURL: user.photoURL || '',
-      isOwner,
-      role: isOwner ? 'owner' : 'user',
-      lastLoginAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString()
-    }, { merge: true });
-  } catch (syncErr) {
-    console.warn("Could not sync user profile to cloud:", syncErr);
+    const result = await signInWithPopup(auth, provider);
+    const user = result.user;
+    const isOwner = isSuperOwner(user.email);
+    return { user, isOwner };
+  } catch (err: any) {
+    console.warn("Popup sign in error:", err);
+    throw err;
   }
-
-  return { user, isOwner };
 }
+
+// Handle redirect result on load
+try {
+  const auth = getCloudAuth();
+  if (auth) {
+    getRedirectResult(auth).then(async (result) => {
+      if (result?.user) {
+        const user = result.user;
+        const isOwner = isSuperOwner(user.email);
+        try {
+          const userDocRef = doc(cloudDb, 'user_profiles', user.uid);
+          await setDoc(userDocRef, {
+            uid: user.uid,
+            displayName: user.displayName || 'مستخدم النظام',
+            email: user.email || '',
+            photoURL: user.photoURL || '',
+            isOwner,
+            role: isOwner ? 'owner' : 'user',
+            lastLoginAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString()
+          }, { merge: true });
+        } catch {}
+      }
+    }).catch(() => {});
+  }
+} catch {}
 
 /**
  * Signs out from Google Firebase Auth
@@ -412,10 +427,14 @@ export async function getLatestAppVersion(): Promise<AppVersionConfig | null> {
 }
 
 /**
- * Automatically ensures default app_config/version_info exists in Firestore
+ * Automatically ensures default app_config/version_info exists in Firestore (Owner only)
  */
 export async function ensureDefaultAppVersionConfig(): Promise<void> {
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return;
+  }
+  const auth = getCloudAuth();
+  if (!auth?.currentUser || !isSuperOwner(auth.currentUser.email)) {
     return;
   }
   try {
@@ -429,10 +448,8 @@ export async function ensureDefaultAppVersionConfig(): Promise<void> {
         mandatory: false,
         updatedAt: new Date().toISOString()
       }, { merge: true });
-      console.log("Firestore app_config/version_info created successfully!");
     }
 
-    // Migrate owner activation record to ensure no data is lost
     const ownerDocRef = doc(cloudDb, 'activation_requests', 'GR-8BJB-3SQQ-ZVMU');
     const ownerSnap = await getDoc(ownerDocRef);
     if (!ownerSnap.exists()) {
@@ -449,15 +466,11 @@ export async function ensureDefaultAppVersionConfig(): Promise<void> {
         requestedAt: "2026-08-16T20:39:48.884Z",
         approvedAt: "2026-08-16T20:42:06.386Z"
       }, { merge: true });
-      console.log("Owner record migrated to new Firestore database successfully!");
     }
   } catch (err) {
     console.warn("Firestore ensureDefaultAppVersionConfig warning:", err);
   }
 }
-
-// Automatically execute on initialization
-ensureDefaultAppVersionConfig();
 
 /**
  * Tests Firestore connectivity and measures response latency

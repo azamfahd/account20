@@ -10,7 +10,9 @@ import {
 } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
-import { updateLatestAppVersion, testCloudConnection, CLOUD_PROJECT_ID, CLOUD_DATABASE_ID, type AppVersionConfig } from '../../services/firebase';
+import { CLOUD_PROJECT_ID } from '../../services/firebase';
+import type { CloudWorkspaceMetadata } from '../../services/workspaceCloud';
+import type { WorkspaceEntitlement } from '../../utils/licensing';
 import { FileSpreadsheet } from 'lucide-react';
 import { Capacitor } from '@capacitor/core';
 import {
@@ -22,7 +24,6 @@ import {
   downloadExcelBackupManual,
   importExcelBackupManual
 } from '../../services/excelSync';
-import { subscribeToAppVersion } from '../../services/firebase';
 import { embeddingManager } from '../../services/ai/rag/embeddings';
 
 export interface SettingsViewProps {
@@ -58,13 +59,19 @@ export interface SettingsViewProps {
   deferredPrompt: any;
   handleInstall: () => void;
   requestGlobalCameraPermission: () => void;
-  setDevClickCount: React.Dispatch<React.SetStateAction<number>>;
-  setShowHiddenAdminInput: (show: boolean) => void;
-  showNotification: (msg: string, type?: 'success' | 'error') => void;
+  showNotification: (msg: string, type?: 'success' | 'error' | 'info') => void;
   deviceID: string;
   isActivated: boolean;
   trialDaysLeft: number;
   activationDetails: any;
+  workspaceEntitlement?: WorkspaceEntitlement | null;
+  workspaceMeta?: CloudWorkspaceMetadata | null;
+  authenticatedUser?: any;
+  isSyncingWorkspace?: boolean;
+  onGoogleSignIn?: () => void;
+  onGoogleSignOut?: () => void;
+  onSyncWorkspaceNow?: () => void;
+  onDisconnectWorkspace?: () => void;
   activationKeyInput: string;
   setActivationKeyInput: (val: string) => void;
   activationError: string;
@@ -77,46 +84,11 @@ export interface SettingsViewProps {
   isSubmittingRequest: boolean;
   handleRequestCloudActivation: (customDuration?: number, isRenewal?: boolean) => void;
   handleDeactivateApp: () => void;
-  showHiddenAdminInput: boolean;
-  isDeveloperMode: boolean;
-  setIsDeveloperMode: (val: boolean) => void;
-  developerPinInput: string;
-  setDeveloperPinInput: (val: string) => void;
-  developerPinError: string;
-  setDeveloperPinError: (val: string) => void;
-  handleVerifyDeveloperPIN: () => void;
-  activeDevTab: 'generator' | 'requests' | 'updates';
-  setActiveDevTab: (tab: 'generator' | 'requests' | 'updates') => void;
-  allCloudRequests: any[];
-  requestDurations: Record<string, number>;
-  setRequestDurations: React.Dispatch<React.SetStateAction<Record<string, number>>>;
-  handleRejectCloudRequest: (id: string, name: string) => void;
-  handleApproveCloudRequest: (req: any, duration: number) => void;
-  generatedKeyResult: string;
-  generatorDeviceIDInput: string;
-  setGeneratorDeviceIDInput: (val: string) => void;
-  generatorDuration: number;
-  setGeneratorDuration: (dur: number) => void;
-  handleGenerateLicense: () => void;
-  showPinChangeModal?: boolean;
-  setShowPinChangeModal?: (show: boolean) => void;
-  newPinInput?: string;
-  setNewPinInput?: (val: string) => void;
-  confirmNewPinInput?: string;
-  setConfirmNewPinInput?: (val: string) => void;
-  pinChangeError?: string;
-  setPinChangeError?: (err: string) => void;
-  handleChangeDeveloperPIN?: (currentPin: string, newPin: string, confirmPin: string) => Promise<boolean>;
-  handleResetDeveloperPIN?: (currentPin: string) => void;
   onOpenExcelSyncCenter?: () => void;
   onOpenSecureExport?: () => void;
   onOpenCheckUpdatesModal?: () => void;
-  onTriggerTestBanner?: () => void;
   currentAppVersion?: string;
   latestCloudVersion?: string;
-  onVersionPublished?: (config: AppVersionConfig) => void;
-  onApplyUpdateNow?: () => void;
-  onOpenOwnerModal?: () => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -149,25 +121,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onOpenExcelSyncCenter,
   onOpenSecureExport,
   onOpenCheckUpdatesModal,
-  onTriggerTestBanner,
   currentAppVersion,
   latestCloudVersion,
-  onVersionPublished,
-  onApplyUpdateNow,
-  onOpenOwnerModal,
   autoBackupFileStatus,
   forceLocalDiskBackup,
   resetDatabase,
   deferredPrompt,
   handleInstall,
   requestGlobalCameraPermission,
-  setDevClickCount,
-  setShowHiddenAdminInput,
   showNotification,
   deviceID,
   isActivated,
   trialDaysLeft,
   activationDetails,
+  workspaceEntitlement,
+  workspaceMeta,
+  authenticatedUser,
+  isSyncingWorkspace = false,
+  onGoogleSignIn,
+  onGoogleSignOut,
+  onSyncWorkspaceNow,
+  onDisconnectWorkspace,
   activationKeyInput,
   setActivationKeyInput,
   activationError,
@@ -180,151 +154,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   isSubmittingRequest,
   handleRequestCloudActivation,
   handleDeactivateApp,
-  showHiddenAdminInput,
-  isDeveloperMode,
-  setIsDeveloperMode,
-  developerPinInput,
-  setDeveloperPinInput,
-  developerPinError,
-  setDeveloperPinError,
-  handleVerifyDeveloperPIN,
-  activeDevTab,
-  setActiveDevTab,
-  allCloudRequests,
-  requestDurations,
-  setRequestDurations,
-  handleRejectCloudRequest,
-  handleApproveCloudRequest,
-  generatedKeyResult,
-  generatorDeviceIDInput,
-  setGeneratorDeviceIDInput,
-  generatorDuration,
-  setGeneratorDuration,
-  handleGenerateLicense,
-  showPinChangeModal,
-  setShowPinChangeModal,
-  newPinInput,
-  setNewPinInput,
-  confirmNewPinInput,
-  setConfirmNewPinInput,
-  pinChangeError,
-  setPinChangeError,
-  handleChangeDeveloperPIN,
-  handleResetDeveloperPIN,
 }) => {
   const [embeddingMode, setEmbeddingMode] = React.useState<'auto' | 'server' | 'local'>(() => embeddingManager.getMode());
   const [isReindexing, setIsReindexing] = React.useState(false);
   const [showEditInfo, setShowEditInfo] = React.useState(false);
   const [userRequestedDuration, setUserRequestedDuration] = React.useState(365);
-
-  // App Update Publisher states for Owner / Developer
-  const [liveRemoteConfig, setLiveRemoteConfig] = React.useState<AppVersionConfig | null>(null);
-  const [devVersionInput, setDevVersionInput] = React.useState('1.0.6');
-  const [devApkUrlInput, setDevApkUrlInput] = React.useState('https://github.com/azamfahd/account20/releases/download/latest-v2/app-release.apk');
-  const [devUpdateMsgInput, setDevUpdateMsgInput] = React.useState('يتوفر تحديث جديد يحتوي على تحسينات واسعة بالسرعة والأداء واستقرار أسرع للتطبيق.');
-  const [devIsMandatory, setDevIsMandatory] = React.useState(false);
-  const [isPublishingUpdate, setIsPublishingUpdate] = React.useState(false);
-
-  React.useEffect(() => {
-    if (!isDeveloperMode) return;
-    const unsubscribe = subscribeToAppVersion((config) => {
-      if (config) {
-        setLiveRemoteConfig(config);
-        setDevVersionInput(config.latestVersion || '1.0.6');
-        if (config.apkUrl) setDevApkUrlInput(config.apkUrl);
-        if (config.updateMessage) setDevUpdateMsgInput(config.updateMessage);
-        setDevIsMandatory(Boolean(config.mandatory));
-      }
-    });
-    return () => unsubscribe();
-  }, [isDeveloperMode]);
-
-  const handlePublishAppUpdate = async () => {
-    if (!devVersionInput.trim()) {
-      showNotification('يرجى تحديد رقم الإصدار الجديد', 'error');
-      return;
-    }
-    if (!devApkUrlInput.trim()) {
-      showNotification('يرجى تحديد رابط تنزيل ملف الـ APK', 'error');
-      return;
-    }
-    setIsPublishingUpdate(true);
-    try {
-      const newVersionConfig: Omit<AppVersionConfig, 'updatedAt'> = {
-        latestVersion: devVersionInput.trim(),
-        apkUrl: devApkUrlInput.trim(),
-        updateMessage: devUpdateMsgInput.trim() || 'يتوفر تحديث جديد للتطبيق.',
-        mandatory: devIsMandatory
-      };
-      await updateLatestAppVersion(newVersionConfig);
-      const fullConfig: AppVersionConfig = {
-        ...newVersionConfig,
-        updatedAt: new Date().toISOString()
-      };
-      setLiveRemoteConfig(fullConfig);
-      if (onVersionPublished) {
-        onVersionPublished(fullConfig);
-      }
-      showNotification(`🎉 تم نشر التحديث v${devVersionInput.trim()} في السحابة بنجاح! وسيتلقى جميع مستخدمي التطبيق والـ APK التنبيه فوراً.`, 'success');
-    } catch (err) {
-      console.error('Failed to publish app update:', err);
-      showNotification('حدث خطأ أثناء نشر التحديث، يرجى الاتصال بالإنترنت والتحقق مجدداً', 'error');
-    } finally {
-      setIsPublishingUpdate(false);
-    }
-  };
-
-  // Live Cloud & Update Diagnostics
-  const [isDiagnosing, setIsDiagnosing] = React.useState(false);
-  const [diagResult, setDiagResult] = React.useState<{
-    networkOk: boolean;
-    firebaseOk: boolean;
-    firebaseLatency: number;
-    githubOk: boolean;
-    githubLatency: number;
-    lastTested: string;
-    versionInCloud?: string;
-  } | null>(null);
-
-  const runCloudDiagnostics = async () => {
-    setIsDiagnosing(true);
-    const networkOk = typeof navigator !== 'undefined' ? navigator.onLine : true;
-    
-    // 1. Firebase Firestore Test
-    const fbTest = await testCloudConnection();
-    
-    // 2. GitHub Releases API Test
-    let ghOk = false;
-    let ghLatency = 0;
-    const ghStart = Date.now();
-    try {
-      const ghRes = await fetch('https://api.github.com/repos/azamfahd/account20/releases/latest', {
-        headers: { 'Accept': 'application/vnd.github.v3+json' },
-        cache: 'no-store'
-      });
-      ghLatency = Date.now() - ghStart;
-      ghOk = ghRes.ok;
-    } catch {
-      ghLatency = Date.now() - ghStart;
-      ghOk = false;
-    }
-
-    setDiagResult({
-      networkOk,
-      firebaseOk: fbTest.success,
-      firebaseLatency: fbTest.latencyMs,
-      githubOk: ghOk,
-      githubLatency: ghLatency,
-      lastTested: new Date().toLocaleTimeString('ar-SA'),
-      versionInCloud: fbTest.latestConfig?.latestVersion
-    });
-    setIsDiagnosing(false);
-    if (fbTest.success) {
-      showNotification('✅ تم فحص الاتصال بالسحابة ومستودع التحديثات بنجاح', 'success');
-    } else {
-      showNotification('⚠️ تعذر الاتصال بالسحابة، يرجى فحص الشبكة', 'error');
-    }
-  };
+  const [nluLogTab, setNluLogTab] = React.useState<'feedback' | 'errors'>('feedback');
 
   const rawFeedbackList = useLiveQuery(() => db.aiFeedback ? db.aiFeedback.reverse().toArray() : Promise.resolve([])) || [];
   const userFeedbackList = rawFeedbackList.filter(f => !f.intent?.includes('ERROR') && !f.responseAnswer?.startsWith('Error:'));
@@ -382,110 +217,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     return false;
   }, []);
 
-  // Local fallback states for Custom Developer PIN
-  const [localShowPinChangeModal, setLocalShowPinChangeModal] = React.useState(false);
-  const [localCurrentPin, setLocalCurrentPin] = React.useState('');
-  const [localNewPin, setLocalNewPin] = React.useState('');
-  const [localConfirmPin, setLocalConfirmPin] = React.useState('');
-  const [localPinError, setLocalPinError] = React.useState('');
 
-  const isPinModalOpen = showPinChangeModal !== undefined ? showPinChangeModal : localShowPinChangeModal;
-  const setPinModalOpen = setShowPinChangeModal || setLocalShowPinChangeModal;
-  
-  const currentPinValue = localCurrentPin;
-  const setCurrentPinValue = setLocalCurrentPin;
-
-  const pinValue = newPinInput !== undefined ? newPinInput : localNewPin;
-  const setPinValue = setNewPinInput || setLocalNewPin;
-
-  const confirmPinValue = confirmNewPinInput !== undefined ? confirmNewPinInput : localConfirmPin;
-  const setConfirmPinValue = setConfirmNewPinInput || setLocalConfirmPin;
-
-  const pinErrorMsg = pinChangeError !== undefined ? pinChangeError : localPinError;
-  const setPinErrorMsg = setPinChangeError || setLocalPinError;
-
-  const onSaveNewPin = async () => {
-    if (handleChangeDeveloperPIN) {
-      await handleChangeDeveloperPIN(currentPinValue, pinValue, confirmPinValue);
-    } else {
-      const trimmedPin = pinValue.trim();
-      const trimmedConfirm = confirmPinValue.trim();
-      if (!trimmedPin) {
-        setPinErrorMsg('يرجى إدخال رمز القفل الجديد');
-        return;
-      }
-      if (trimmedPin.length < 4) {
-        setPinErrorMsg('يجب أن يتكون الرمز من 4 خانات على الأقل');
-        return;
-      }
-      if (trimmedPin !== trimmedConfirm) {
-        setPinErrorMsg('رمزا القفل الجديدان غير متطابقين!');
-        return;
-      }
-      try {
-        const msgBuffer = new TextEncoder().encode(trimmedPin);
-        const hashBuffer = await window.crypto.subtle.digest('SHA-256', msgBuffer);
-        const hashArray = Array.from(new Uint8Array(hashBuffer));
-        const newHash = hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
-        if (typeof localStorage !== 'undefined') {
-          localStorage.setItem('_sys_diag_checksum_v2', newHash);
-        }
-        setPinErrorMsg('');
-        setPinValue('');
-        setConfirmPinValue('');
-        setCurrentPinValue('');
-        setPinModalOpen(false);
-        showNotification('🔐 تم تحديث وتغيير رمز قفل المالك وشفرة المعايرة بنجاح!', 'success');
-      } catch (e) {
-        console.error(e);
-        setPinErrorMsg('حدث خطأ أثناء حفظ الشفرة');
-      }
-    }
-  };
-
-  const onResetPin = () => {
-    if (handleResetDeveloperPIN) {
-      handleResetDeveloperPIN(currentPinValue);
-    } else {
-      try {
-        if (typeof localStorage !== 'undefined') {
-          localStorage.removeItem('_sys_diag_checksum_v2');
-        }
-        setPinModalOpen(false);
-        setPinErrorMsg('');
-        setPinValue('');
-        setConfirmPinValue('');
-        setCurrentPinValue('');
-        showNotification('🔄 تم استرجاع رمز قفل المالك وشفرة المعايرة الافتراضية بنجاح', 'success');
-      } catch (e) {
-        console.error(e);
-      }
-    }
-  };
-
-  // Camouflaged Telemetry / Retry Counter for Admin PIN Config
-  const _tabTraceRef = React.useRef<{ _cnt: number; _t: number }>({ _cnt: 0, _t: 0 });
-
-  const _handleCloudTabTelemetrySync = () => {
-    setActiveDevTab('requests');
-    const now = Date.now();
-    if (now - _tabTraceRef.current._t > 3000) {
-      _tabTraceRef.current._cnt = 1;
-    } else {
-      _tabTraceRef.current._cnt += 1;
-    }
-    _tabTraceRef.current._t = now;
-
-    // Secret stealth trigger: 5 rapid clicks on Cloud Requests opens PIN change modal
-    if (_tabTraceRef.current._cnt >= 5) {
-      _tabTraceRef.current._cnt = 0;
-      setPinErrorMsg('');
-      setPinValue('');
-      setConfirmPinValue('');
-      setPinModalOpen(true);
-      showNotification('🔐 تم فتح نافذة تعديل رمز قفل المالك وشفرة المعايرة', 'success');
-    }
-  };
 
   // Excel Live-Sync States & Operations
   const [excelStatus, setExcelStatus] = React.useState<{
@@ -889,9 +621,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div className="flex border-b border-slate-100 text-xs">
                 <button
                   type="button"
-                  onClick={() => setActiveDevTab('generator')}
+                  onClick={() => setNluLogTab('feedback')}
                   className={`pb-1 px-2.5 font-extrabold transition-all cursor-pointer border-b-2 text-xs ${
-                    activeDevTab === 'generator'
+                    nluLogTab === 'feedback'
                       ? 'border-indigo-600 text-indigo-700'
                       : 'border-transparent text-slate-400 hover:text-slate-600'
                   }`}
@@ -900,9 +632,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setActiveDevTab('requests')}
+                  onClick={() => setNluLogTab('errors')}
                   className={`pb-1 px-2.5 font-extrabold transition-all cursor-pointer border-b-2 text-xs ${
-                    activeDevTab === 'requests'
+                    nluLogTab === 'errors'
                       ? 'border-indigo-600 text-indigo-700'
                       : 'border-transparent text-slate-400 hover:text-slate-600'
                   }`}
@@ -912,7 +644,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
 
               <div className="max-h-[120px] overflow-y-auto custom-scrollbar space-y-1.5" dir="rtl">
-                {activeDevTab === 'generator' ? (
+                {nluLogTab === 'feedback' ? (
                   userFeedbackList.length === 0 ? (
                     <div className="text-center py-4 text-[11px] text-slate-400 font-bold">
                       لا توجد تقييمات مسجلة حالياً
@@ -1124,21 +856,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {/* Card 9: License Status & Activation (Full Width) */}
         <Card className="col-span-1 md:col-span-2 p-4 sm:p-5 border border-indigo-100 rounded-2xl bg-white shadow-2xs hover:shadow-xs transition-all space-y-4">
           <div className="flex items-center justify-between border-b border-indigo-100/60 pb-2.5">
-            <div 
-              onClick={() => {
-                setDevClickCount(prev => {
-                  const next = prev + 1;
-                  if (next >= 5) {
-                    setShowHiddenAdminInput(true);
-                    showNotification('تم تهيئة منفذ معايرة النظام المحاسبي الرقمي #503 🛠️', 'success');
-                    return 0;
-                  }
-                  return next;
-                });
-              }}
-              className="flex items-center gap-2 text-slate-800 cursor-pointer select-none"
-              title="تفعيل ترخيص البرنامج"
-            >
+            <div className="flex items-center gap-2 text-slate-800 select-none">
               <div className="p-1.5 bg-indigo-50 text-indigo-600 rounded-xl border border-indigo-100">
                 <Key className="w-4 h-4 text-indigo-600" />
               </div>
@@ -1148,7 +866,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <span className={`px-2.5 py-0.5 text-[10px] font-black rounded-full ${
               isActivated ? 'bg-emerald-100 text-emerald-700 border border-emerald-200' : 'bg-amber-100 text-amber-700 border border-amber-200'
             }`}>
-              {isActivated ? 'مفعل بنجاح ✅' : `نسخة تجريبية ⏳ (${trialDaysLeft} أيام متبقية)`}
+              {workspaceEntitlement
+                ? 'مرتبط بمساحة عمل مفعلة ✅'
+                : isActivated
+                  ? 'مفعل بنجاح ✅'
+                  : `نسخة تجريبية ⏳ (${trialDaysLeft} أيام متبقية)`}
             </span>
           </div>
 
@@ -1177,6 +899,48 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <span className="font-mono font-bold text-slate-700">
                     {activationDetails.expiresAt === 'lifetime' ? 'مدى الحياة (دائم)' : new Date(activationDetails.expiresAt).toLocaleDateString('ar-SA')}
                   </span>
+                </div>
+              )}
+
+              {workspaceEntitlement && (
+                <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-xl space-y-1 text-[11px] text-emerald-900">
+                  <div className="flex justify-between font-black">
+                    <span>حساب الموظف: {workspaceEntitlement.displayName}</span>
+                    <span className="font-mono">{workspaceEntitlement.workspaceCode}</span>
+                  </div>
+                  <p className="text-[10px] text-emerald-700 font-bold">
+                    الصندوق المخصص: {workspaceEntitlement.assignedCashBoxName}
+                  </p>
+                  {onDisconnectWorkspace && (
+                    <button
+                      type="button"
+                      onClick={onDisconnectWorkspace}
+                      className="w-full mt-1 py-1.5 bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 rounded-lg text-[10px] font-black cursor-pointer"
+                    >
+                      فصل الجهاز عن مساحة العمل ✕
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {workspaceEntitlement && (
+                <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-xl space-y-1 text-[11px] text-emerald-900">
+                  <div className="flex justify-between font-black">
+                    <span>حساب الموظف: {workspaceEntitlement.displayName}</span>
+                    <span className="font-mono">{workspaceEntitlement.workspaceCode}</span>
+                  </div>
+                  <p className="text-[10px] text-emerald-700 font-bold">
+                    الصندوق المخصص: {workspaceEntitlement.assignedCashBoxName}
+                  </p>
+                  {onDisconnectWorkspace && (
+                    <button
+                      type="button"
+                      onClick={onDisconnectWorkspace}
+                      className="w-full mt-1 py-1.5 bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 rounded-lg text-[10px] font-black cursor-pointer"
+                    >
+                      فصل الجهاز عن مساحة العمل ✕
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -1402,774 +1166,123 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
 
-          {showHiddenAdminInput && !isDeveloperMode && (
-            <div className="bg-slate-950 p-4 border border-slate-800/60 rounded-2xl space-y-3 text-right">
-              <label className="text-xs font-bold text-slate-300 block">رمز إعادة ضبط العرض والمزامنة المحلية (Display & Cache Sync):</label>
-              <div className="flex gap-2">
-                <input 
-                  type="password"
-                  value={developerPinInput}
-                  onChange={(e) => {
-                    setDeveloperPinInput(e.target.value);
-                    setDeveloperPinError('');
-                  }}
-                  placeholder="أدخل رمز الفحص الرقمي (e.g., 1001)..."
-                  className="flex-1 p-2 bg-slate-900 text-white font-mono placeholder-slate-600 rounded-xl border border-slate-800 focus:border-indigo-500 outline-none text-center text-xs"
-                />
-                <button 
-                  onClick={handleVerifyDeveloperPIN}
-                  className="px-4 py-2 bg-slate-800 hover:bg-slate-750 border border-slate-700 rounded-xl text-xs font-bold text-slate-200 transition-all cursor-pointer whitespace-nowrap"
-                >
-                  إعادة فحص 🔄
-                </button>
-              </div>
-              {developerPinError && (
-                <p className="text-[10px] text-amber-500/90 font-bold leading-relaxed">{developerPinError}</p>
-              )}
-              <div className="flex justify-end items-center text-[10px] text-slate-500 pt-1">
-                <button 
-                  onClick={() => {
-                    setShowHiddenAdminInput(false);
-                    setDeveloperPinError('');
-                  }}
-                  className="hover:text-slate-300 transition-colors cursor-pointer"
-                >
-                  إغلاق نافذة الاختبار
-                </button>
-              </div>
-            </div>
-          )}
         </Card>
-      </div>
 
-        {/* كرت مولد مفاتيح التفعيل - للمالك */}
-        {isDeveloperMode && (
-          <Card className="space-y-4 border-indigo-200 shadow-md shadow-indigo-500/5 bg-slate-50 border-2">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-100 pb-2 mb-2">
-              <div className="flex items-center gap-2 text-indigo-700 flex-wrap">
-                <Lock className="w-5 h-5 text-indigo-600" />
-                <h3 className="font-bold text-slate-800">أداة توليد مفاتيح الترخيص (للمطور/المالك)</h3>
-                <span className="text-[10px] font-mono font-extrabold bg-emerald-100 text-emerald-800 px-2.5 py-0.5 rounded-full border border-emerald-300/60 flex items-center gap-1 dir-ltr">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                  Firebase: {CLOUD_PROJECT_ID}
-                </span>
+        {/* Card 10: Google Account & Cloud Workspace Sync (Optional, Secure) */}
+        <Card className="col-span-1 md:col-span-2 p-4 sm:p-5 border border-emerald-200/80 rounded-2xl bg-gradient-to-br from-white via-emerald-50/20 to-indigo-50/20 shadow-2xs space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-100 pb-2.5">
+            <div className="flex items-center gap-2 text-slate-800">
+              <div className="p-1.5 bg-emerald-50 text-emerald-600 rounded-xl border border-emerald-100">
+                <Cloud className="w-4 h-4" />
               </div>
-              <div className="flex items-center gap-2">
-                <button 
-                  onClick={() => {
-                    setPinErrorMsg('');
-                    setPinValue('');
-                    setConfirmPinValue('');
-                    setPinModalOpen(true);
-                  }}
-                  className="text-xs font-bold text-indigo-700 hover:text-indigo-800 bg-indigo-50 hover:bg-indigo-100 px-2.5 py-1 rounded-lg border border-indigo-200 transition-all cursor-pointer flex items-center gap-1"
-                  title="تغير رمز قفل المالك وشفرة المعايرة"
-                >
-                  <Key className="w-3.5 h-3.5 text-indigo-600" />
-                  <span>رمز القفل 🔐</span>
-                </button>
-                <button 
-                  onClick={() => {
-                    setIsDeveloperMode(false);
-                    setShowHiddenAdminInput(false);
-                  }}
-                  className="text-xs font-bold text-rose-600 hover:text-rose-700 bg-rose-50 px-2.5 py-1 rounded-lg border border-rose-100 transition-colors cursor-pointer"
-                >
-                  قفل الأداة وإخفاءها 🔒
-                </button>
+              <div>
+                <h3 className="font-extrabold text-xs sm:text-sm text-slate-800">الربط السحابي وحساب Google ومساحة العمل</h3>
+                <p className="text-[10px] text-slate-500 font-bold">ميزة اختيارية لمزامنة الفروع والفريق والصناديق المستقلة عبر السحابة</p>
               </div>
             </div>
-            
-            <div className="space-y-4">
-              {/* Developer Sub-Tabs */}
-              <div className="grid grid-cols-3 p-1 bg-slate-150 rounded-xl border border-slate-200 gap-1">
-                <button 
-                  onClick={() => setActiveDevTab('generator')}
-                  className={`py-2 text-[11px] sm:text-xs font-extrabold rounded-lg transition-all cursor-pointer text-center ${activeDevTab === 'generator' ? 'bg-slate-800 text-white shadow' : 'text-slate-500 hover:text-slate-800'}`}
-                >
-                  🛠️ ترخيص جديد
-                </button>
-                <button 
-                  onClick={_handleCloudTabTelemetrySync}
-                  className={`py-2 text-[11px] sm:text-xs font-extrabold rounded-lg transition-all cursor-pointer text-center relative ${activeDevTab === 'requests' ? 'bg-slate-800 text-white shadow' : 'text-slate-500 hover:text-slate-800'}`}
-                  title="النقر المتكرر 5 مرات يفتح نافذة تحديث رمز المالك"
-                >
-                  📡 الطلبات
-                  {allCloudRequests.filter(r => r.status === 'pending').length > 0 && (
-                    <span className="absolute -top-1 -right-1 bg-rose-500 text-white font-extrabold text-[9px] w-5 h-5 flex items-center justify-center rounded-full border-2 border-white animate-pulse">
-                      {allCloudRequests.filter(r => r.status === 'pending').length}
-                    </span>
-                  )}
-                </button>
-                <button 
-                  onClick={() => setActiveDevTab('updates')}
-                  className={`py-2 text-[11px] sm:text-xs font-extrabold rounded-lg transition-all cursor-pointer text-center ${activeDevTab === 'updates' ? 'bg-indigo-700 text-white shadow-md shadow-indigo-700/20' : 'text-indigo-700 bg-indigo-50/80 hover:bg-indigo-100 font-black'}`}
-                >
-                  🚀 نشر التحديثات
-                </button>
-              </div>
 
-              {activeDevTab === 'updates' ? (
-                /* App Updates Publisher for Owner / Developer */
-                <div className="space-y-4 text-right" dir="rtl">
-                  {/* Current Published Status Badge */}
-                  <div className="p-3.5 bg-indigo-50 border border-indigo-150 rounded-2xl space-y-2.5">
-                    <div className="flex items-center justify-between border-b border-indigo-150/80 pb-2">
-                      <span className="text-[10px] font-black text-indigo-700 bg-indigo-100/90 px-2.5 py-0.5 rounded-full flex items-center gap-1.5">
-                        <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                        مباشر بالسحابة
-                      </span>
-                      <h4 className="text-xs font-black text-indigo-900 flex items-center gap-1.5">
-                        <Sparkles className="w-4 h-4 text-indigo-600" />
-                        <span>بيانات التحديث المتاحة للعملاء حالياً:</span>
-                      </h4>
-                    </div>
-                    
-                    {liveRemoteConfig ? (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                        <div className="bg-white p-2.5 rounded-xl border border-indigo-100 flex justify-between items-center shadow-2xs">
-                          <span className="font-mono font-black text-indigo-700 bg-indigo-50 px-2.5 py-0.5 rounded-lg border border-indigo-100/60">
-                            v{liveRemoteConfig.latestVersion}
-                          </span>
-                          <span className="text-slate-500 font-bold text-[11px]">رقم الإصدار:</span>
-                        </div>
-                        <div className="bg-white p-2.5 rounded-xl border border-indigo-100 flex justify-between items-center shadow-2xs">
-                          <span className={`font-black text-[11px] px-2 py-0.5 rounded-md ${liveRemoteConfig.mandatory ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'}`}>
-                            {liveRemoteConfig.mandatory ? 'إجباري ⚠️' : 'اختياري 🟢'}
-                          </span>
-                          <span className="text-slate-500 font-bold text-[11px]">نوع التحديث:</span>
-                        </div>
-                        <div className="col-span-1 sm:col-span-2 bg-white p-2.5 rounded-xl border border-indigo-100 space-y-1 shadow-2xs">
-                          <div className="flex justify-between items-center border-b border-slate-100 pb-1">
-                            <span className="text-slate-400 font-bold text-[10px]">
-                              تاريخ النشر: {liveRemoteConfig.updatedAt ? new Date(liveRemoteConfig.updatedAt).toLocaleString('ar-SA') : 'غير محدد'}
-                            </span>
-                            <span className="text-slate-500 font-black text-[11px]">رسالة التنبيه الموجهة للعملاء:</span>
-                          </div>
-                          <p className="text-slate-700 text-xs font-bold leading-relaxed pt-0.5">{liveRemoteConfig.updateMessage}</p>
-                        </div>
-                        <div className="col-span-1 sm:col-span-2 flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-indigo-100/60">
-                          <span className="text-[10px] text-slate-500 font-bold">
-                            هذا الجهاز يعمل حالياً بالإصدار: <strong className="font-mono text-slate-800">v{currentAppVersion || '1.0.4'}</strong>
-                          </span>
-                          {liveRemoteConfig.latestVersion !== (currentAppVersion || '1.0.4') && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (liveRemoteConfig?.latestVersion) {
-                                  if (typeof localStorage !== 'undefined') {
-                                    localStorage.setItem('app_installed_version_str', liveRemoteConfig.latestVersion);
-                                  }
-                                  showNotification(`✅ تم مزامنة هذا الجهاز مع الإصدار الجديد v${liveRemoteConfig.latestVersion} بنجاح!`, 'success');
-                                  window.location.reload();
-                                }
-                              }}
-                              className="text-[10px] font-extrabold bg-indigo-600 hover:bg-indigo-700 text-white px-2.5 py-1 rounded-lg transition-colors cursor-pointer flex items-center gap-1 shadow-xs"
-                            >
-                              <RefreshCw className="w-3 h-3 text-indigo-200" />
-                              <span>مزامنة وتطبيق هذا التحديث على هذا الجهاز الآن ⚡</span>
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="text-center py-2 text-xs text-slate-500 font-bold">
-                        جاري جلب معلومات التحديث الحالية من سحابة Firebase...
-                      </div>
-                    )}
-                  </div>
+            {authenticatedUser ? (
+              <span className="px-2.5 py-1 bg-emerald-100 text-emerald-800 rounded-full text-[10px] font-black border border-emerald-200">
+                متصل سحابياً ✅
+              </span>
+            ) : (
+              <span className="px-2.5 py-1 bg-slate-100 text-slate-600 rounded-full text-[10px] font-black border border-slate-200">
+                وضع محلي (اختياري)
+              </span>
+            )}
+          </div>
 
-                  {/* Cloud & Updates Live Diagnostics */}
-                  <div className="p-4 bg-slate-900 text-white rounded-2xl border border-slate-800 space-y-3 shadow-lg">
-                    <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-                      <button
-                        type="button"
-                        onClick={runCloudDiagnostics}
-                        disabled={isDiagnosing}
-                        className="text-xs font-black bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white px-3 py-1.5 rounded-xl transition-all cursor-pointer flex items-center gap-1.5 shadow"
-                      >
-                        <RefreshCw className={`w-3.5 h-3.5 ${isDiagnosing ? 'animate-spin' : ''}`} />
-                        <span>{isDiagnosing ? 'جاري الفحص...' : 'فحص الاتصال الحي الآن ⚡'}</span>
-                      </button>
-                      <div className="text-right">
-                        <h4 className="text-xs font-black text-white flex items-center justify-end gap-1.5">
-                          <span>لوحة فحص الاتصال والتحديثات الحية (APK & Cloud)</span>
-                          <Activity className="w-4 h-4 text-emerald-400" />
-                        </h4>
-                        <p className="text-[10px] text-slate-400 font-medium">
-                          تأكد من اتصال النظام السحابي واستقبال مستخدمي الـ APK للتنبيهات
-                        </p>
-                      </div>
-                    </div>
-
-                    {/* Connected Cloud Target Badge */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 bg-slate-800/60 rounded-xl border border-slate-700/60 text-[11px]">
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-slate-400">قاعدة البيانات:</span>
-                        <span className="font-mono text-indigo-300 font-bold bg-indigo-950/60 px-2 py-0.5 rounded border border-indigo-800/60 dir-ltr">{CLOUD_DATABASE_ID}</span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-slate-400">مشروع Firebase:</span>
-                        <span className="font-mono text-emerald-300 font-extrabold bg-emerald-950/60 px-2.5 py-0.5 rounded border border-emerald-800/60 dir-ltr flex items-center gap-1">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping"></span>
-                          {CLOUD_PROJECT_ID}
-                        </span>
-                      </div>
-                    </div>
-
-                    {diagResult ? (
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs pt-1">
-                        <div className="bg-slate-800/80 p-2.5 rounded-xl border border-slate-700/80 flex items-center justify-between">
-                          <span className={`text-[11px] font-black px-2 py-0.5 rounded-md flex items-center gap-1 ${diagResult.networkOk ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'}`}>
-                            {diagResult.networkOk ? <CheckCircle2 className="w-3 h-3 text-emerald-400" /> : <XCircle className="w-3 h-3 text-rose-400" />}
-                            <span>{diagResult.networkOk ? 'متصل' : 'مقطوع'}</span>
-                          </span>
-                          <span className="text-slate-400 font-bold text-[10px]">شبكة الإنترنت:</span>
-                        </div>
-
-                        <div className="bg-slate-800/80 p-2.5 rounded-xl border border-slate-700/80 flex items-center justify-between">
-                          <span className={`text-[11px] font-black px-2 py-0.5 rounded-md flex items-center gap-1 ${diagResult.firebaseOk ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'}`}>
-                            {diagResult.firebaseOk ? <CheckCircle2 className="w-3 h-3 text-emerald-400" /> : <XCircle className="w-3 h-3 text-rose-400" />}
-                            <span>{diagResult.firebaseOk ? `${diagResult.firebaseLatency}ms` : 'فشل'}</span>
-                          </span>
-                          <span className="text-slate-400 font-bold text-[10px]">قاعدة Firebase:</span>
-                        </div>
-
-                        <div className="bg-slate-800/80 p-2.5 rounded-xl border border-slate-700/80 flex items-center justify-between">
-                          <span className={`text-[11px] font-black px-2 py-0.5 rounded-md flex items-center gap-1 ${diagResult.githubOk ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'}`}>
-                            {diagResult.githubOk ? <CheckCircle2 className="w-3 h-3 text-emerald-400" /> : <AlertTriangle className="w-3 h-3 text-amber-400" />}
-                            <span>{diagResult.githubOk ? `${diagResult.githubLatency}ms` : 'مستودع'}</span>
-                          </span>
-                          <span className="text-slate-400 font-bold text-[10px]">تحديثات GitHub:</span>
-                        </div>
-                      </div>
-                    ) : (
-                      <p className="text-[11px] text-slate-400 bg-slate-800/50 p-2.5 rounded-xl border border-slate-800 text-center font-medium">
-                        اضغط على "فحص الاتصال الحي الآن" لاختبار اتصال قاعدة البيانات وسرعة استجابة السحابة فورياً.
-                      </p>
-                    )}
-
-                    {/* Quick Simulation & Verification Tools */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-800/80 text-[11px]">
-                      {onTriggerTestBanner && (
-                        <button
-                          type="button"
-                          onClick={onTriggerTestBanner}
-                          className="px-3 py-1.5 bg-emerald-600/90 hover:bg-emerald-600 text-white rounded-xl font-black text-[11px] flex items-center gap-1.5 transition-all cursor-pointer shadow-sm"
-                          title="إظهار راية التحديث على هذا الجهاز كتجربة واقعية"
-                        >
-                          <Bell className="w-3.5 h-3.5 text-emerald-200" />
-                          <span>معاينة ظهور إشعار التحديث للعملاء 🔔</span>
-                        </button>
-                      )}
-
-                      {onOpenCheckUpdatesModal && (
-                        <button
-                          type="button"
-                          onClick={onOpenCheckUpdatesModal}
-                          className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl font-bold text-[11px] flex items-center gap-1.5 transition-all cursor-pointer border border-slate-700"
-                        >
-                          <Download className="w-3.5 h-3.5 text-indigo-400" />
-                          <span>فتح مركز فحص وتنزيل حزمة APK 📱</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Form to Publish New Update */}
-                  <div className="space-y-3.5 bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
-                    <div className="border-b border-slate-100 pb-2">
-                      <h4 className="text-xs font-black text-slate-800 flex items-center gap-1.5">
-                        <Upload className="w-4 h-4 text-indigo-600" />
-                        <span>نشر إصدار وتحديث جديد (سيظهر فوراً لكل مستخدمي الـ APK)</span>
-                      </h4>
-                      <p className="text-[10px] text-slate-400 font-bold mt-0.5">
-                        عند حفظ ونشر التحديث، سيرسل النظام تنبيهاً فورياً لكافة الأجهزة للتنزيل أو التحديث التلقائي.
-                      </p>
-                    </div>
-
-                    {/* Target Version Tag */}
-                    <div className="space-y-1.5">
-                      <div className="flex justify-between items-center">
-                        <div className="flex items-center gap-1">
-                          <span className="text-[10px] font-bold text-slate-400 ml-1">اختصارات:</span>
-                          {['1.0.6', '1.1.0', '2.0.0'].map(v => (
-                            <button
-                              key={v}
-                              type="button"
-                              onClick={() => setDevVersionInput(v)}
-                              className="text-[10px] font-bold bg-slate-100 hover:bg-indigo-100 text-slate-600 hover:text-indigo-700 px-2 py-0.5 rounded-md border border-slate-200 transition-colors cursor-pointer"
-                            >
-                              {v}
-                            </button>
-                          ))}
-                        </div>
-                        <label className="text-xs font-extrabold text-slate-700">رقم الإصدار الجديد (Version Tag):</label>
-                      </div>
-                      <input
-                        type="text"
-                        value={devVersionInput}
-                        onChange={(e) => setDevVersionInput(e.target.value)}
-                        placeholder="مثال: 1.0.6"
-                        className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-mono text-center text-xs font-extrabold text-slate-800 focus:border-indigo-500 focus:bg-white outline-none transition-all"
-                      />
-                    </div>
-
-                    {/* APK Link Input */}
-                    <div className="space-y-1.5">
-                      <div className="flex justify-between items-center">
-                        <button
-                          type="button"
-                          onClick={() => setDevApkUrlInput("https://github.com/azamfahd/account20/releases/download/latest-v2/app-release.apk")}
-                          className="text-[10px] font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded-md border border-indigo-200 transition-colors cursor-pointer flex items-center gap-1"
-                        >
-                          <ExternalLink className="w-3 h-3 text-indigo-600" />
-                          <span>تعبئة رابط GitHub الرئيسي</span>
-                        </button>
-                        <label className="text-xs font-extrabold text-slate-700">رابط تنزيل ملف الـ APK المباشر:</label>
-                      </div>
-                      <input
-                        type="text"
-                        value={devApkUrlInput}
-                        onChange={(e) => setDevApkUrlInput(e.target.value)}
-                        placeholder="https://github.com/azamfahd/account20/releases/..."
-                        className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-mono text-xs font-bold text-slate-800 focus:border-indigo-500 focus:bg-white outline-none transition-all dir-ltr text-left"
-                      />
-                    </div>
-
-                    {/* Notification Message */}
-                    <div className="space-y-1.5">
-                      <label className="text-xs font-extrabold text-slate-700 block">رسالة تنبيه المستخدمين والتحسينات المضافة:</label>
-                      <textarea
-                        value={devUpdateMsgInput}
-                        onChange={(e) => setDevUpdateMsgInput(e.target.value)}
-                        rows={3}
-                        placeholder="اكتب نص الرسالة والتنبيه الذي يظهر لمستخدمي البرنامج..."
-                        className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-800 focus:border-indigo-500 focus:bg-white outline-none transition-all resize-none"
-                      />
-                      {/* Templates */}
-                      <div className="flex flex-wrap gap-1.5 pt-0.5">
-                        {[
-                          "يتوفر تحديث جديد يحتوي على تحسينات واسعة بالسرعة والأداء واستقرار أسرع للتطبيق.",
-                          "إصدار جديد يتضمن ميزات إضافية وتحديثات هامة في المبيعات وتصدير الملفات.",
-                          "تحديث صيانة واستقرار شامل وتسهيل مشاركة وتقارير الـ APK."
-                        ].map((msgTemplate, idx) => (
-                          <button
-                            key={idx}
-                            type="button"
-                            onClick={() => setDevUpdateMsgInput(msgTemplate)}
-                            className="text-[10px] bg-slate-100 hover:bg-indigo-50 text-slate-600 hover:text-indigo-700 px-2 py-1 rounded-lg border border-slate-200 font-bold transition-colors cursor-pointer text-right"
-                          >
-                            📝 قالب {idx + 1}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* Mandatory Toggle */}
-                    <label className="flex items-center gap-2 pt-1 cursor-pointer select-none">
-                      <input
-                        type="checkbox"
-                        checked={devIsMandatory}
-                        onChange={(e) => setDevIsMandatory(e.target.checked)}
-                        className="w-4 h-4 accent-indigo-600 rounded cursor-pointer"
-                      />
-                      <span className="text-xs font-extrabold text-slate-700">تحديث إجباري ⚠️ (يلزم المستخدمين بالتحديث فوراً)</span>
-                    </label>
-
-                    {/* Publish Action Button */}
-                    <Button
-                      onClick={handlePublishAppUpdate}
-                      disabled={isPublishingUpdate}
-                      className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs rounded-xl shadow-md shadow-indigo-600/20 transition-all flex items-center justify-center gap-2 cursor-pointer mt-2"
-                    >
-                      {isPublishingUpdate ? (
-                        <span>جاري الحفظ وإرسال التحديث للسحابة...</span>
-                      ) : (
-                        <>
-                          <Bell className="w-4 h-4 text-amber-300 animate-bounce" />
-                          <span>نشر التحديث وإرسال التنبيه لكافة المستخدمين الآن 🚀</span>
-                        </>
-                      )}
-                    </Button>
-                  </div>
-                </div>
-              ) : activeDevTab === 'requests' ? (
-                /* Cloud Requests Dashboard */
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between text-[11px] px-3 py-1.5 bg-indigo-50 border border-indigo-100 rounded-xl text-indigo-900 font-bold">
-                    <span className="font-mono text-indigo-700 bg-white px-2 py-0.5 rounded border border-indigo-200 dir-ltr flex items-center gap-1">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                      {CLOUD_PROJECT_ID}
-                    </span>
-                    <span className="flex items-center gap-1.5">
-                      <Cloud className="w-3.5 h-3.5 text-indigo-600" />
-                      <span>قاعدة السحابة المتصلة لاستقبال الطلبات:</span>
-                    </span>
-                  </div>
-                  {allCloudRequests.filter(r => r.status === 'pending').length > 0 && (
-                    <div className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl text-amber-900 text-xs font-bold flex items-center justify-between">
-                      <span className="flex items-center gap-2">
-                        <span className="relative flex h-2.5 w-2.5">
-                          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
-                          <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-amber-500"></span>
-                        </span>
-                        تنبيه للمدير: يوجد {allCloudRequests.filter(r => r.status === 'pending').length} طلب تفعيل/تجديد بانتظار الموافقة!
-                      </span>
-                    </div>
-                  )}
-
-                  {allCloudRequests.length === 0 ? (
-                    <div className="text-center py-8 text-slate-400 text-xs font-bold">
-                      لا توجد أي طلبات تفعيل سحابية في السحابة حالياً.
-                    </div>
-                  ) : (
-                    <div className="space-y-3 max-h-[500px] overflow-y-auto pr-1">
-                      {allCloudRequests.map((req, reqIdx) => {
-                        const isRenewal = req.requestType === 'renewal';
-                        const selectedDuration = requestDurations[req.deviceId] || req.requestedDuration || 365;
-                        return (
-                          <div key={`cloud-req-${req.deviceId || 'nodev'}-${req.id || ''}-${reqIdx}`} className="p-4 bg-slate-50 border border-slate-200 rounded-2xl space-y-3 text-right">
-                            {/* Request Header */}
-                            <div className="flex items-start justify-between">
-                              <div className="flex items-center gap-1.5">
-                                <button 
-                                  onClick={() => handleDeleteCloudRequest(req.deviceId)}
-                                  className="text-slate-400 hover:text-rose-600 p-1.5 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
-                                  title="حذف من السحابة"
-                                >
-                                  <Trash2 className="w-4 h-4" />
-                                </button>
-                              </div>
-                              <div className="space-y-0.5">
-                                <div className="flex items-center gap-2 justify-end flex-wrap">
-                                  {isRenewal ? (
-                                    <span className="px-2 py-0.5 text-[10px] font-black bg-indigo-100 text-indigo-700 rounded-full flex items-center gap-1">
-                                      🔄 طلب تجديد
-                                    </span>
-                                  ) : (
-                                    <span className="px-2 py-0.5 text-[10px] font-black bg-emerald-100 text-emerald-700 rounded-full flex items-center gap-1">
-                                      🆕 طلب جديد
-                                    </span>
-                                  )}
-                                  {req.status === 'pending' && <span className="px-2 py-0.5 text-[10px] font-black bg-amber-100 text-amber-700 rounded-full">معلق ⏳</span>}
-                                  {req.status === 'approved' && <span className="px-2 py-0.5 text-[10px] font-black bg-emerald-100 text-emerald-700 rounded-full">موافق ومفعّل ✅</span>}
-                                  {req.status === 'rejected' && <span className="px-2 py-0.5 text-[10px] font-black bg-rose-100 text-rose-700 rounded-full">مرفوض ❌</span>}
-                                  <h4 className="font-bold text-slate-800 text-sm">{req.storeName}</h4>
-                                </div>
-                                <p className="text-[10px] text-slate-400 font-bold">
-                                  تاريخ الطلب: {new Date(req.requestedAt).toLocaleString('ar-SA')}
-                                </p>
-                              </div>
-                            </div>
-
-                            {/* Phone & Device ID Details */}
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-slate-600 bg-white p-2.5 rounded-xl border border-slate-150">
-                              <div className="flex justify-between items-center sm:border-l sm:border-slate-100 sm:pl-2">
-                                <span className="font-mono font-bold text-slate-700">{req.phone || 'غير مسجل'}</span>
-                                <span className="font-bold text-slate-400">الهاتف:</span>
-                              </div>
-                              <div className="flex justify-between items-center">
-                                <div className="flex items-center gap-1 font-mono text-[11px] font-extrabold text-indigo-600">
-                                  <span>{req.deviceId}</span>
-                                  <button 
-                                    onClick={() => {
-                                      navigator.clipboard.writeText(req.deviceId);
-                                      showNotification('تم نسخ معرف الجهاز!');
-                                    }}
-                                    className="text-slate-400 hover:text-indigo-600 p-0.5"
-                                  >
-                                    <Copy className="w-3 h-3" />
-                                  </button>
-                                </div>
-                                <span className="font-bold text-slate-400">معرّف الجهاز:</span>
-                              </div>
-                            </div>
-
-                            {/* Show Requested Duration Badge if present */}
-                            {req.requestedDuration && req.status === 'pending' && (
-                              <div className="text-[11px] text-indigo-700 font-extrabold bg-indigo-50/90 px-3 py-1.5 rounded-xl border border-indigo-150 flex items-center justify-between">
-                                <span className="font-black">{req.requestedDuration === 9999 ? 'مدى الحياة ♾️' : `${req.requestedDuration} يوم (${Math.round(req.requestedDuration / 30)} أشهر)`}</span>
-                                <span className="text-slate-500 font-bold">المدة المطلوبة من العميل:</span>
-                              </div>
-                            )}
-
-                            {/* Action Fields based on status */}
-                            {req.status === 'pending' ? (
-                              <div className="space-y-3 pt-1 border-t border-slate-100">
-                                <div className="flex items-center gap-2 justify-end">
-                                  <select 
-                                    value={selectedDuration}
-                                    onChange={(e) => setRequestDurations({
-                                      ...requestDurations,
-                                      [req.deviceId]: Number(e.target.value)
-                                    })}
-                                    className="p-2 text-xs bg-white border border-slate-200 rounded-lg outline-none font-bold text-slate-700"
-                                  >
-                                    <option value={30}>شهر (30 يوم)</option>
-                                    <option value={90}>3 أشهر (90 يوم)</option>
-                                    <option value={180}>6 أشهر (180 يوم)</option>
-                                    <option value={365}>سنة (365 يوم)</option>
-                                    <option value={9999}>مدى الحياة ♾️</option>
-                                  </select>
-                                  <label className="text-xs font-bold text-slate-500">مدة الترخيص المعتمدة:</label>
-                                </div>
-
-                                <div className="flex gap-2">
-                                  <button 
-                                    onClick={() => handleRejectCloudRequest(req.deviceId, req.storeName)}
-                                    className="flex-1 py-2 bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-100 rounded-xl text-xs font-bold transition-all cursor-pointer"
-                                  >
-                                    رفض الطلب ❌
-                                  </button>
-                                  <button 
-                                    onClick={() => handleApproveCloudRequest(req, selectedDuration)}
-                                    className="flex-1 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-all shadow-md shadow-emerald-600/10 cursor-pointer"
-                                  >
-                                    {isRenewal ? 'تأكيد وتفعيل التجديد ✅' : 'موافقة وتفعيل تلقائي ✅'}
-                                  </button>
-                                </div>
-                              </div>
-                            ) : req.status === 'approved' ? (
-                              <div className="space-y-2 pt-1 border-t border-slate-100 text-right">
-                                <div className="p-2.5 bg-indigo-50 border border-indigo-100 rounded-xl flex items-center justify-between font-mono text-[11px] text-indigo-700 font-extrabold select-all">
-                                  <span>{req.licenseKey}</span>
-                                  <button 
-                                    onClick={() => {
-                                      navigator.clipboard.writeText(req.licenseKey || '');
-                                      showNotification('تم نسخ الترخيص!');
-                                    }}
-                                    className="text-indigo-600 hover:bg-indigo-100 px-1.5 py-0.5 rounded text-[10px]"
-                                  >
-                                    نسخ
-                                  </button>
-                                </div>
-                                <div className="flex gap-2 text-right">
-                                  {req.durationDays && (
-                                    <p className="text-[10px] text-slate-400 font-bold self-center">
-                                      • الصلاحية المصدرة: {req.durationDays === 9999 ? 'مدى الحياة' : `${req.durationDays} يوم`}
-                                    </p>
-                                  )}
-                                  <button 
-                                    onClick={() => handleRejectCloudRequest(req.deviceId, req.storeName)}
-                                    className="mr-auto py-1 px-3 bg-slate-200 hover:bg-rose-100 text-slate-600 hover:text-rose-600 rounded-lg text-[10px] font-bold transition-all cursor-pointer"
-                                  >
-                                    إلغاء وتجميد التفعيل 🔒
-                                  </button>
-                                </div>
-                              </div>
-                            ) : (
-                              /* Rejected Status */
-                              <div className="pt-1 border-t border-slate-100 text-left">
-                                <button 
-                                  onClick={() => handleApproveCloudRequest(req, 365)}
-                                  className="py-1 px-3 bg-emerald-50 hover:bg-emerald-100 text-emerald-600 border border-emerald-100 rounded-lg text-[10px] font-bold transition-all cursor-pointer"
-                                >
-                                  إعادة تفعيل وترخيص 📡
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              ) : (
-                /* Manual Direct Generator */
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+            <div className="bg-white p-3.5 rounded-2xl border border-slate-200/80 space-y-2.5 flex flex-col justify-between">
+              {authenticatedUser ? (
                 <>
-                  {!generatedKeyResult && !generatorDeviceIDInput && !isActivated && (
-                    <p className="text-xs text-slate-500 leading-relaxed text-right">
-                      تتيح لك هذه الأداة بصفتك مالك البرنامج توليد رموز تفعيل مخصصة لعملائك لتباع لهم بشكل دائم أو اشتراكات شهرية وسنوية.
-                    </p>
-                  )}
-
-                  <div className="space-y-3">
-                    <div className="space-y-2">
-                      <label className="text-xs font-bold text-slate-600 block text-right">معرّف جهاز العميل (Device ID):</label>
-                      <input 
-                        type="text"
-                        value={generatorDeviceIDInput}
-                        onChange={(e) => setGeneratorDeviceIDInput(e.target.value)}
-                        placeholder="GR-XXXX-XXXX-XXXX"
-                        className="w-full p-3 bg-slate-50 border-2 border-slate-100 font-mono text-center text-sm rounded-xl focus:border-indigo-500 outline-none transition-all uppercase"
-                      />
+                  <div className="flex items-center gap-3">
+                    {authenticatedUser.photoURL ? (
+                      <img src={authenticatedUser.photoURL} alt={authenticatedUser.displayName || 'Google'} className="w-10 h-10 rounded-full border border-emerald-200" />
+                    ) : (
+                      <div className="w-10 h-10 rounded-full bg-emerald-100 text-emerald-700 font-black flex items-center justify-center">G</div>
+                    )}
+                    <div className="min-w-0 flex-1 text-right">
+                      <p className="font-black text-slate-800 truncate">{authenticatedUser.displayName || 'مستخدم Google'}</p>
+                      <p className="text-[11px] font-mono text-slate-500 truncate">{authenticatedUser.email}</p>
                     </div>
-
-                    <div className="space-y-2 text-right">
-                      <label className="text-xs font-bold text-slate-600 block">مدة صلاحية الترخيص:</label>
-                      <select 
-                        value={generatorDuration}
-                        onChange={(e) => setGeneratorDuration(Number(e.target.value))}
-                        className="w-full p-3 bg-slate-50 border-2 border-slate-100 rounded-xl focus:border-indigo-500 outline-none text-right font-bold text-slate-700"
+                  </div>
+                  <div className="flex gap-2">
+                    {onSyncWorkspaceNow && (
+                      <Button
+                        onClick={onSyncWorkspaceNow}
+                        disabled={isSyncingWorkspace}
+                        className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white text-xs py-2"
                       >
-                        <option value={30}>شهر واحد (30 يوم)</option>
-                        <option value={90}>3 أشهر (90 يوم)</option>
-                        <option value={180}>6 أشهر (180 يوم)</option>
-                        <option value={365}>سنة كاملة (365 يوم)</option>
-                        <option value={9999}>مدى الحياة (دائم دبلوماسي)</option>
-                      </select>
-                    </div>
-
-                    <Button onClick={handleGenerateLicense} className="w-full bg-slate-800 hover:bg-slate-900 text-white font-bold">
-                      🛠️ توليد رمز تفعيل العميل
-                    </Button>
-
-                    {generatedKeyResult && (
-                      <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} className="mt-4 p-4 bg-indigo-50 border border-indigo-100 rounded-2xl space-y-2">
-                        <p className="text-[10px] font-black text-indigo-700 text-right uppercase">مفتاح التفعيل المولد للعميل:</p>
-                        <div className="flex items-center justify-between bg-white border border-indigo-200 p-2.5 rounded-xl">
-                          <span className="font-mono font-black text-sm text-indigo-800 select-all">{generatedKeyResult}</span>
-                          <button 
-                            onClick={() => {
-                              navigator.clipboard.writeText(generatedKeyResult);
-                              showNotification('تم نسخ مفتاح التفعيل الجديد!');
-                            }}
-                            className="bg-indigo-100 text-indigo-700 hover:bg-indigo-200 px-2 py-1.5 rounded-lg text-xs font-black transition-all flex items-center gap-1 cursor-pointer"
-                          >
-                            <Copy className="w-3.5 h-3.5" />
-                            <span>نسخ</span>
-                          </button>
-                        </div>
-                        <p className="text-[9px] text-indigo-600 leading-normal text-right mt-1 font-bold">
-                          * أرسل هذا الرمز لعميلك. سيفعل الرمز هذا التطبيق على جهازه للمدة المحددة بالاعتماد على معرّف جهازه الفريد.
-                        </p>
-                      </motion.div>
+                        {isSyncingWorkspace ? 'جاري المزامنة...' : 'مزامنة مساحة العمل للسحابة ☁️'}
+                      </Button>
+                    )}
+                    {onGoogleSignOut && (
+                      <Button
+                        variant="outline"
+                        onClick={onGoogleSignOut}
+                        className="text-xs py-2 text-rose-600 border-rose-200 hover:bg-rose-50"
+                      >
+                        خروج
+                      </Button>
                     )}
                   </div>
                 </>
+              ) : (
+                <>
+                  <div className="space-y-1 text-right">
+                    <p className="font-extrabold text-slate-800">المتابعة عبر حساب Google</p>
+                    <p className="text-[11px] text-slate-500 leading-relaxed">
+                      اربط حسابك بـ Firebase لمزامنة مساحة العمل المشتركة وإدارة الموظفين والصناديق من أي جهاز بأمان.
+                    </p>
+                  </div>
+                  {onGoogleSignIn && (
+                    <Button
+                      onClick={onGoogleSignIn}
+                      className="w-full bg-slate-900 hover:bg-slate-800 text-white text-xs py-2.5 flex items-center justify-center gap-2"
+                    >
+                      <Cloud className="w-4 h-4 text-emerald-400" />
+                      <span>المتابعة عبر حساب Google ☁️</span>
+                    </Button>
+                  )}
+                </>
               )}
             </div>
-          </Card>
-        )}
 
-      {/* نافذة تغيير رمز قفل المالك وشفرة المعايرة (Pin Change Modal) */}
-      {isPinModalOpen && (
-        <div className="fixed inset-0 bg-slate-950/80 z-[120] flex items-center justify-center p-4 backdrop-blur-md" dir="rtl">
-          <motion.div 
-            initial={{ scale: 0.95, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            exit={{ scale: 0.95, opacity: 0 }}
-            className="bg-slate-900 border border-slate-800 text-white w-full max-w-md rounded-3xl p-6 space-y-5 shadow-2xl relative"
-          >
-            <div className="flex justify-between items-start border-b border-slate-800 pb-3">
-              <div>
-                <h3 className="text-base font-black text-white flex items-center gap-2">
-                  <ShieldCheck className="w-5 h-5 text-indigo-400" />
-                  تغيير رمز قفل المالك (شفرة المعايرة)
-                </h3>
-                <p className="text-[11px] text-slate-400 font-bold mt-1">
-                  تخصيص رمز استجابة جديد لأداة توليد مفاتيح الترخيص ومنفذ النواة
-                </p>
+            <div className="bg-white p-3.5 rounded-2xl border border-slate-200/80 space-y-2.5 flex flex-col justify-between text-right">
+              <div className="flex items-center justify-between">
+                <span className="font-extrabold text-slate-800">كود مساحة العمل للموظفين والفروع</span>
+                <span className="font-mono text-[10px] text-slate-400">{CLOUD_PROJECT_ID}</span>
               </div>
-              <button 
-                onClick={() => {
-                  setPinModalOpen(false);
-                  setPinErrorMsg('');
-                  setPinValue('');
-                  setConfirmPinValue('');
-                  setCurrentPinValue('');
-                }}
-                className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="space-y-3.5">
-              <div className="space-y-1 text-right">
-                <label className="text-xs font-bold text-slate-300 block">رمز القفل الحالي (Current Security PIN):</label>
-                <input 
-                  type="password"
-                  value={currentPinValue}
-                  onChange={(e) => {
-                    setCurrentPinValue(e.target.value);
-                    if (setPinErrorMsg) setPinErrorMsg('');
-                  }}
-                  placeholder="أدخل الرمز الحالي للتأكيد..."
-                  className="w-full p-2.5 bg-slate-950 border border-slate-800 text-white rounded-xl font-mono text-center text-sm outline-none focus:border-indigo-500 transition-all mb-2"
-                />
-              </div>
-
-              <div className="space-y-1 text-right">
-                <label className="text-xs font-bold text-slate-300 block">رمز القفل الجديد (New Security PIN):</label>
-                <input 
-                  type="password"
-                  value={pinValue}
-                  onChange={(e) => {
-                    setPinValue(e.target.value);
-                    if (setPinErrorMsg) setPinErrorMsg('');
-                  }}
-                  placeholder="أدخل رمز رقمي جديد (مثال: 9090)..."
-                  className="w-full p-2.5 bg-slate-950 border border-slate-800 text-white rounded-xl font-mono text-center text-sm outline-none focus:border-indigo-500 transition-all"
-                />
-              </div>
-
-              <div className="space-y-1 text-right">
-                <label className="text-xs font-bold text-slate-300 block">تأكيد الرمز الجديد:</label>
-                <input 
-                  type="password"
-                  value={confirmPinValue}
-                  onChange={(e) => {
-                    setConfirmPinValue(e.target.value);
-                    if (setPinErrorMsg) setPinErrorMsg('');
-                  }}
-                  placeholder="أعد كتابة الرمز للتحقق..."
-                  className="w-full p-2.5 bg-slate-950 border border-slate-800 text-white rounded-xl font-mono text-center text-sm outline-none focus:border-indigo-500 transition-all"
-                />
-              </div>
-
-              {pinErrorMsg && (
-                <div className="p-2.5 bg-rose-950/50 border border-rose-800/60 rounded-xl text-rose-300 text-xs font-bold text-right flex items-center gap-2">
-                  <AlertTriangle className="w-4 h-4 shrink-0 text-rose-400" />
-                  <span>{pinErrorMsg}</span>
+              {workspaceMeta?.workspaceCode || workspaceEntitlement?.workspaceCode ? (
+                <div className="flex items-center justify-between bg-indigo-50 border border-indigo-200 px-3 py-2 rounded-xl">
+                  <span className="font-mono font-black text-sm text-indigo-800 tracking-wider select-all">
+                    {workspaceMeta?.workspaceCode || workspaceEntitlement?.workspaceCode}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const code = workspaceMeta?.workspaceCode || workspaceEntitlement?.workspaceCode || '';
+                      navigator.clipboard.writeText(code);
+                      showNotification('تم نسخ كود مساحة العمل لمشاركته مع موظفيك ✅');
+                    }}
+                    className="px-2.5 py-1 bg-white text-indigo-700 border border-indigo-200 rounded-lg text-[11px] font-black cursor-pointer hover:bg-indigo-100"
+                  >
+                    نسخ الكود 📋
+                  </button>
                 </div>
+              ) : (
+                <p className="text-[11px] text-slate-500 leading-relaxed bg-slate-50 p-2.5 rounded-xl border border-slate-100">
+                  سجّل بحساب Google واضغط «مزامنة مساحة العمل للسحابة» لإصدار كود مساحة العمل الخاص بك وربط أجهزة الموظفين والموزعين تلقائياً.
+                </p>
               )}
-
-              <div className="bg-slate-950/80 p-3 rounded-2xl border border-slate-800/80 text-[11px] text-slate-400 leading-relaxed text-right space-y-1">
-                <p className="font-bold text-slate-300 flex items-center gap-1">
-                  <Shield className="w-3.5 h-3.5 text-indigo-400" />
-                  حماية وتمويه عالي المستوى (Anti-Reverse Engineering):
-                </p>
-                <p className="text-[10px] text-slate-400">
-                  يتم تشفير الشفرة تلقائياً باستخدام SHA-256 Digest وحفظها بصيغة مموهة (<code className="text-indigo-300 font-mono">_sys_diag_checksum_v2</code>) دون إتاحة الرمز بالنص الصريح لأي أداة فحص أو تجسس.
-                </p>
-              </div>
+              <p className="text-[10px] text-emerald-700 font-bold">
+                💡 يستطيع الموظف الدخول من هاتفه بكود المساحة واسم المستخدم وكلمة المرور دون الحاجة لشراء ترخيص إضافي.
+              </p>
             </div>
-
-            <div className="flex flex-col gap-2 pt-2 border-t border-slate-800">
-              <Button 
-                onClick={onSaveNewPin}
-                className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2.5 rounded-xl text-xs flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <Lock className="w-4 h-4" />
-                <span>حفظ وتشفير الرمز الجديد 🔐</span>
-              </Button>
-              
-              <div className="flex gap-2">
-                <button 
-                  onClick={onResetPin}
-                  className="flex-1 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-[11px] font-bold transition-all border border-slate-700 cursor-pointer"
-                >
-                  استرجاع الرمز الافتراضي 🔄
-                </button>
-                <button 
-                  onClick={() => {
-                    setPinModalOpen(false);
-                    setPinErrorMsg('');
-                    setPinValue('');
-                    setConfirmPinValue('');
-                    setCurrentPinValue('');
-                  }}
-                  className="flex-1 py-2 bg-slate-900 hover:bg-slate-800 text-slate-400 rounded-xl text-[11px] font-bold transition-all border border-slate-800 cursor-pointer"
-                >
-                  إلغاء
-                </button>
-              </div>
-            </div>
-          </motion.div>
-        </div>
-      )}
+          </div>
+        </Card>
+      </div>
     </motion.div>
   );
 };

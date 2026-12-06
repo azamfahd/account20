@@ -751,10 +751,38 @@ export const OwnerDashboardModal: React.FC<OwnerDashboardModalProps> = ({
                 </button>
 
                 {diagResult && (
-                  <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-center text-xs font-bold text-emerald-800">
-                    قاعدة Firebase متصلة وسريعة الاستجابة: {diagResult.latencyMs}ms ✅
-                  </div>
+                  diagResult.success ? (
+                    <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-center text-xs font-bold text-emerald-800">
+                      قاعدة Firebase متصلة وسريعة الاستجابة: {diagResult.latencyMs}ms ✅
+                    </div>
+                  ) : (
+                    <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-center text-xs font-bold text-rose-800 space-y-1">
+                      <p>⚠️ تعذر الاتصال بقاعدة البيانات ({diagResult.latencyMs}ms)</p>
+                      {diagResult.error && <p className="text-[11px] font-mono break-all text-rose-700">{diagResult.error}</p>}
+                    </div>
+                  )
                 )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                  <a
+                    href={`https://console.firebase.google.com/project/${CLOUD_PROJECT_ID}/firestore/databases/-default-/data`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="py-2 px-3 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-xl text-xs font-black transition-colors flex items-center justify-center gap-1.5"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>فتح قاعدة البيانات (-default-)</span>
+                  </a>
+                  <a
+                    href={`https://console.firebase.google.com/project/${CLOUD_PROJECT_ID}/authentication/providers`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="py-2 px-3 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-xl text-xs font-black transition-colors flex items-center justify-center gap-1.5"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>إعدادات دخول Google</span>
+                  </a>
+                </div>
               </div>
             )}
           </div>

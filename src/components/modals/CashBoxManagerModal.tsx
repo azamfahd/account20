@@ -13,7 +13,7 @@ import {
   Users,
 } from 'lucide-react';
 import { Button } from '../ui/Button';
-import type { AppUser, CashBox } from '../../db';
+import type { AppUser, CashBox, CashBoxTransfer } from '../../db';
 import type { CashBoxState } from '../../utils/cashBox';
 
 export interface CashBoxManagerModalProps {
@@ -21,6 +21,7 @@ export interface CashBoxManagerModalProps {
   initialTab?: 'boxes' | 'transfer';
   onClose: () => void;
   cashBoxes: CashBox[];
+  cashBoxTransfers?: CashBoxTransfer[];
   perBoxStates: Record<number, CashBoxState>;
   appUsers: AppUser[];
   activeUser: AppUser | null;
@@ -29,11 +30,14 @@ export interface CashBoxManagerModalProps {
     name: string;
     code?: string;
     opening_balance: number;
+    sales_ceiling?: number | null;
+    remittance_ceiling?: number | null;
+    require_approval_above?: number | null;
     notes?: string;
   }) => Promise<boolean>;
   onUpdateCashBox: (
     id: number,
-    updates: Partial<Pick<CashBox, 'name' | 'code' | 'opening_balance' | 'is_active' | 'notes'>>
+    updates: Partial<Pick<CashBox, 'name' | 'code' | 'opening_balance' | 'sales_ceiling' | 'remittance_ceiling' | 'require_approval_above' | 'is_active' | 'notes'>>
   ) => Promise<boolean>;
   onDeleteCashBox: (id: number) => Promise<boolean>;
   onTransferBetweenBoxes: (payload: {
@@ -51,6 +55,7 @@ export const CashBoxManagerModal: React.FC<CashBoxManagerModalProps> = ({
   initialTab = 'boxes',
   onClose,
   cashBoxes,
+  cashBoxTransfers = [],
   perBoxStates,
   appUsers,
   activeUser,
@@ -69,6 +74,9 @@ export const CashBoxManagerModal: React.FC<CashBoxManagerModalProps> = ({
   const [boxName, setBoxName] = useState('');
   const [boxCode, setBoxCode] = useState('');
   const [openingBalance, setOpeningBalance] = useState('0');
+  const [salesCeiling, setSalesCeiling] = useState('');
+  const [remittanceCeiling, setRemittanceCeiling] = useState('');
+  const [approvalThreshold, setApprovalThreshold] = useState('');
   const [boxNotes, setBoxNotes] = useState('');
   const [boxError, setBoxError] = useState('');
 
@@ -102,6 +110,9 @@ export const CashBoxManagerModal: React.FC<CashBoxManagerModalProps> = ({
     setBoxName('');
     setBoxCode('');
     setOpeningBalance('0');
+    setSalesCeiling('');
+    setRemittanceCeiling('');
+    setApprovalThreshold('');
     setBoxNotes('');
     setBoxError('');
   };
@@ -122,12 +133,18 @@ export const CashBoxManagerModal: React.FC<CashBoxManagerModalProps> = ({
       return;
     }
     const openVal = Math.max(0, Number(openingBalance) || 0);
+    const sCeil = salesCeiling.trim() ? Number(salesCeiling) : null;
+    const rCeil = remittanceCeiling.trim() ? Number(remittanceCeiling) : null;
+    const aThresh = approvalThreshold.trim() ? Number(approvalThreshold) : null;
 
     if (editingBoxId !== null) {
       const ok = await onUpdateCashBox(editingBoxId, {
         name: trimmed,
         code: boxCode.trim() || undefined,
         opening_balance: openVal,
+        sales_ceiling: sCeil,
+        remittance_ceiling: rCeil,
+        require_approval_above: aThresh,
         notes: boxNotes.trim() || undefined,
       });
       if (ok) resetBoxForm();
@@ -136,6 +153,9 @@ export const CashBoxManagerModal: React.FC<CashBoxManagerModalProps> = ({
         name: trimmed,
         code: boxCode.trim() || undefined,
         opening_balance: openVal,
+        sales_ceiling: sCeil,
+        remittance_ceiling: rCeil,
+        require_approval_above: aThresh,
         notes: boxNotes.trim() || undefined,
       });
       if (ok) resetBoxForm();
@@ -307,6 +327,16 @@ export const CashBoxManagerModal: React.FC<CashBoxManagerModalProps> = ({
                                 {assignedUsers.map(u => u.name).join('، ')}
                               </span>
                             )}
+                            {box.sales_ceiling != null && (
+                              <span className="text-[9px] text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded">
+                                سقف بيع: {formatPrice(box.sales_ceiling)}
+                              </span>
+                            )}
+                            {box.remittance_ceiling != null && (
+                              <span className="text-[9px] text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded">
+                                سقف عهدة: {formatPrice(box.remittance_ceiling)}
+                              </span>
+                            )}
                           </div>
                         </div>
 
@@ -318,6 +348,9 @@ export const CashBoxManagerModal: React.FC<CashBoxManagerModalProps> = ({
                               setBoxName(box.name);
                               setBoxCode(box.code || '');
                               setOpeningBalance(String(box.opening_balance || 0));
+                              setSalesCeiling(box.sales_ceiling != null ? String(box.sales_ceiling) : '');
+                              setRemittanceCeiling(box.remittance_ceiling != null ? String(box.remittance_ceiling) : '');
+                              setApprovalThreshold(box.require_approval_above != null ? String(box.require_approval_above) : '');
                               setBoxNotes(box.notes || '');
                               setBoxError('');
                             }}
@@ -429,6 +462,84 @@ export const CashBoxManagerModal: React.FC<CashBoxManagerModalProps> = ({
                   </div>
                 </div>
 
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-black text-slate-600 block">سقف البيع ({currency})</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={salesCeiling}
+                      onChange={(e) => setSalesCeiling(e.target.value)}
+                      placeholder="بلا حد"
+                      className="w-full p-2 bg-white border border-slate-200 rounded-xl text-xs font-mono font-bold"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-black text-slate-600 block">سقف العهدة/التوريد</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={remittanceCeiling}
+                      onChange={(e) => setRemittanceCeiling(e.target.value)}
+                      placeholder="بلا حد"
+                      className="w-full p-2 bg-white border border-slate-200 rounded-xl text-xs font-mono font-bold"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-black text-slate-600 block">طلب اعتماد فوق مبلغ</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={approvalThreshold}
+                      onChange={(e) => setApprovalThreshold(e.target.value)}
+                      placeholder="تلقائي للفرعي"
+                      className="w-full p-2 bg-white border border-slate-200 rounded-xl text-xs font-mono font-bold"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-black text-slate-600 block">سقف البيع ({currency})</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={salesCeiling}
+                      onChange={(e) => setSalesCeiling(e.target.value)}
+                      placeholder="بلا حد"
+                      className="w-full p-2 bg-white border border-slate-200 rounded-xl text-xs font-mono font-bold"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-black text-slate-600 block">سقف العهدة/التوريد</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={remittanceCeiling}
+                      onChange={(e) => setRemittanceCeiling(e.target.value)}
+                      placeholder="بلا حد"
+                      className="w-full p-2 bg-white border border-slate-200 rounded-xl text-xs font-mono font-bold"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-black text-slate-600 block">طلب اعتماد فوق مبلغ</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={approvalThreshold}
+                      onChange={(e) => setApprovalThreshold(e.target.value)}
+                      placeholder="تلقائي للفرعي"
+                      className="w-full p-2 bg-white border border-slate-200 rounded-xl text-xs font-mono font-bold"
+                    />
+                  </div>
+                </div>
+
                 {boxError && (
                   <div className="flex items-center gap-1.5 text-rose-600 bg-rose-50 p-2 rounded-xl border border-rose-200 text-[11px] font-bold">
                     <AlertCircle className="w-4 h-4 shrink-0" />
@@ -535,6 +646,40 @@ export const CashBoxManagerModal: React.FC<CashBoxManagerModalProps> = ({
                     <span>تأكيد وتنفيذ التحويل النقدي بين الصناديق</span>
                   </Button>
                 </>
+              )}
+
+              {cashBoxTransfers.length > 0 && (
+                <div className="pt-3 border-t border-slate-200 space-y-2">
+                  <h4 className="text-xs font-black text-slate-700">سجل التحويلات النقدية وحالة الاعتماد</h4>
+                  <div className="space-y-1.5">
+                    {cashBoxTransfers.slice(0, 8).map((t) => {
+                      const fName = cashBoxes.find((b) => b.id === t.from_cash_box_id)?.name || `#${t.from_cash_box_id}`;
+                      const tName = cashBoxes.find((b) => b.id === t.to_cash_box_id)?.name || `#${t.to_cash_box_id}`;
+                      return (
+                        <div key={`cbt-${t.id}`} className="p-2.5 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between text-xs">
+                          <div>
+                            <span className="font-bold text-slate-800">{fName} ➔ {tName}</span>
+                            <span className="text-[10px] text-slate-500 block">
+                              {t.voucher_number ? `${t.voucher_number} • ` : ''}{t.created_by || 'المسؤول'}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono font-black text-slate-800">{formatPrice(t.amount)}</span>
+                            <span className={`text-[9px] font-black px-2 py-0.5 rounded-full ${
+                              t.approval_status === 'pending'
+                                ? 'bg-amber-100 text-amber-800'
+                                : t.approval_status === 'rejected'
+                                ? 'bg-rose-100 text-rose-800'
+                                : 'bg-emerald-100 text-emerald-800'
+                            }`}>
+                              {t.approval_status === 'pending' ? 'قيد الاعتماد ⏳' : t.approval_status === 'rejected' ? 'مرفوض ❌' : 'معتمد ✅'}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
               )}
             </form>
           )}
