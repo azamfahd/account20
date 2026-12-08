@@ -1,18 +1,20 @@
 /**
  * updateService.ts
- * In-App Direct GitHub & Dual Update System for APK & Web:
- * 1. Direct GitHub Releases API query for repository: azamfahd/account20
- * 2. OTA (Over-The-Air) for lightweight web & PWA UI updates
- * 3. Full APK Direct Download from GitHub Release Assets without losing local data
+ * Synchronized Repository & Release Verification System for Web/PWA & Android APK:
+ * 1. Reads the exact runtime version from the compiled bundle (Web/PWA) or Capacitor App.getInfo() (Android APK)
+ * 2. Verifies updates directly via verification manifest files:
+ *    - Android APK: GitHub Releases (latest-v2) version.json & release metadata for azamfahd/account20
+ *    - Web / PWA: Live origin /version.json verification manifest (bypassing Service Worker cache)
+ * 3. Guarantees zero false-positive update alerts when running the latest version
  */
 
 import { Capacitor } from '@capacitor/core';
 import { Filesystem, Directory } from '@capacitor/filesystem';
-import { getLatestAppVersion } from './firebase';
 
 export const GITHUB_REPO = 'azamfahd/account20';
 export const GITHUB_RELEASES_PAGE_URL = `https://github.com/${GITHUB_REPO}/releases`;
 export const GITHUB_RELEASES_API_URL = `https://api.github.com/repos/${GITHUB_REPO}/releases/tags/latest-v2`;
+export const GITHUB_RAW_VERSION_URL = `https://raw.githubusercontent.com/${GITHUB_REPO}/main/public/version.json`;
 
 let cachedReleaseApkUrl: string | null = null;
 
@@ -50,11 +52,18 @@ export interface VersionInfo {
   features?: string[];
 }
 
+export interface InstalledVersionInfo {
+  version: string;
+  versionCode: number;
+  isNative: boolean;
+}
+
 export interface UpdateCheckResult {
   hasUpdate: boolean;
+  verified: boolean;
   updateType: 'OTA' | 'APK_FULL' | 'NONE';
   currentVersion: string;
-  currentVersionCode?: number;
+  currentVersionCode: number;
   latestVersion: string;
   latestVersionCode: number;
   updateUrl: string;
@@ -62,24 +71,95 @@ export interface UpdateCheckResult {
   features: string[];
   isNativeApp: boolean;
   githubRelease?: GitHubReleaseInfo;
-  source: 'FIREBASE' | 'GITHUB' | 'LOCAL_CONFIG' | 'FALLBACK';
+  source: 'GITHUB_RELEASE' | 'WEB_MANIFEST' | 'REPO_MANIFEST' | 'OFFLINE';
   publishedAt?: string;
   hasDirectApk?: boolean;
+  errorMessage?: string;
 }
 
-const LOCAL_STORAGE_VERSION_KEY = 'app_installed_version_code';
+const LOCAL_STORAGE_VERSION_STR_KEY = 'app_installed_version_str';
+const LOCAL_STORAGE_VERSION_CODE_KEY = 'app_installed_version_code';
 
-export const UPDATE_SAFETY_NOTICE = 
-  'تحديث APK الموقّع بالمفتاح نفسه يثبت فوق النسخة الحالية ويحافظ على بياناتها. أما الانتقال من APK موقّع بشهادة مختلفة فيتطلب تصدير نسخة احتياطية قبل إزالة التطبيق القديم.';
+export const UPDATE_SAFETY_NOTICE =
+  'التحديث آمن ويثبت فوق النسخة الحالية مع الحفاظ التام على بياناتك وفواتيرك.';
 
 /**
- * Gets the direct APK download URL, checking:
- * 1. import.meta.env.VITE_APK_DOWNLOAD_URL
- * 2. Fallback provided URL
- * 3. Official GitHub Releases page
+ * Returns the exact build-time bundled version injected from public/version.json.
+ */
+export function getBundledWebVersion(): { version: string; versionCode: number } {
+  const bundledVersion =
+    typeof __BUNDLED_APP_VERSION__ !== 'undefined' && __BUNDLED_APP_VERSION__
+      ? String(__BUNDLED_APP_VERSION__).replace(/^v/i, '').trim()
+      : '1.0.0';
+  const bundledCode =
+    typeof __BUNDLED_VERSION_CODE__ !== 'undefined' && Number(__BUNDLED_VERSION_CODE__) > 0
+      ? Number(__BUNDLED_VERSION_CODE__)
+      : 1;
+  return {
+    version: bundledVersion,
+    versionCode: bundledCode,
+  };
+}
+
+/**
+ * Synchronizes runtime installed version metadata cleanly across Web & Android APK.
+ */
+export async function getInstalledVersionInfo(): Promise<InstalledVersionInfo> {
+  const bundled = getBundledWebVersion();
+  let isNative = false;
+  let currentVersion = bundled.version;
+  let currentCode = bundled.versionCode;
+
+  if (typeof window !== 'undefined') {
+    const cap = (window as any).Capacitor;
+    isNative = Boolean(
+      cap?.isNativePlatform?.() ||
+        cap?.getPlatform?.() === 'android' ||
+        (window as any).isAndroidApp === true ||
+        window.location.protocol.includes('capacitor') ||
+        window.location.protocol.includes('ionic')
+    );
+
+    if (isNative && cap?.isNativePlatform?.()) {
+      try {
+        const { App: CapApp } = await import('@capacitor/app');
+        const info = await CapApp.getInfo();
+        if (info.version) {
+          currentVersion = String(info.version).replace(/^v/i, '').trim();
+        }
+        const parsedBuild = info.build ? Number.parseInt(String(info.build), 10) : NaN;
+        if (Number.isFinite(parsedBuild) && parsedBuild > 0) {
+          currentCode = parsedBuild;
+        }
+      } catch (e) {
+        console.warn('[UpdateService] Capacitor App.getInfo error:', e);
+      }
+    }
+
+    try {
+      localStorage.setItem(LOCAL_STORAGE_VERSION_STR_KEY, currentVersion);
+      localStorage.setItem(LOCAL_STORAGE_VERSION_CODE_KEY, String(currentCode));
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  return {
+    version: currentVersion,
+    versionCode: currentCode,
+    isNative,
+  };
+}
+
+/**
+ * Gets the direct APK download URL from GitHub Releases (latest-v2).
  */
 export function getApkDownloadUrl(fallbackUrl?: string): string {
-  if (fallbackUrl && fallbackUrl.toLowerCase().includes('github.com/azamfahd/account20') && fallbackUrl.toLowerCase().includes('.apk')) {
+  if (
+    fallbackUrl &&
+    fallbackUrl.toLowerCase().includes(`github.com/${GITHUB_REPO}`) &&
+    fallbackUrl.toLowerCase().includes('.apk')
+  ) {
     return fallbackUrl;
   }
   if (cachedReleaseApkUrl) {
@@ -87,7 +167,7 @@ export function getApkDownloadUrl(fallbackUrl?: string): string {
   }
   if (typeof import.meta !== 'undefined' && import.meta.env?.VITE_APK_DOWNLOAD_URL) {
     const envUrl = import.meta.env.VITE_APK_DOWNLOAD_URL;
-    if (envUrl && envUrl.includes('github.com/azamfahd/account20') && envUrl.toLowerCase().includes('.apk')) {
+    if (envUrl && envUrl.includes(`github.com/${GITHUB_REPO}`) && envUrl.toLowerCase().includes('.apk')) {
       return envUrl;
     }
   }
@@ -95,37 +175,35 @@ export function getApkDownloadUrl(fallbackUrl?: string): string {
 }
 
 /**
- * Queries the isolated new-key migration release. Legacy APKs keep using the old /latest channel.
+ * Queries GitHub Releases API (tag: latest-v2) for Android APK release & version.json verification asset.
  */
 export async function fetchGitHubLatestRelease(): Promise<GitHubReleaseInfo | null> {
   const repo = GITHUB_REPO;
   try {
     let data: any = null;
 
-    // Query this exact tag so legacy installations are never offered an APK signed by the new key.
     try {
       const res = await fetch(`https://api.github.com/repos/${repo}/releases/tags/latest-v2?t=${Date.now()}`, {
         headers: {
-          'Accept': 'application/vnd.github.v3+json',
-          'Cache-Control': 'no-cache, no-store, must-revalidate',
+          Accept: 'application/vnd.github.v3+json',
         },
+        cache: 'no-store',
       });
 
       if (res.ok) {
         data = await res.json();
       }
     } catch (e) {
-      console.warn(`[UpdateService] Migration release fetch error for ${repo}:`, e);
+      console.warn(`[UpdateService] Release tag fetch error for ${repo}:`, e);
     }
 
-    // Fallback only to the exact migration tag; never select a legacy release by date.
     if (!data || !data.tag_name) {
       try {
         const listRes = await fetch(`https://api.github.com/repos/${repo}/releases?t=${Date.now()}`, {
           headers: {
-            'Accept': 'application/vnd.github.v3+json',
-            'Cache-Control': 'no-cache, no-store, must-revalidate',
+            Accept: 'application/vnd.github.v3+json',
           },
+          cache: 'no-store',
         });
         if (listRes.ok) {
           const list = await listRes.json();
@@ -139,10 +217,9 @@ export async function fetchGitHubLatestRelease(): Promise<GitHubReleaseInfo | nu
     }
 
     if (data && data.tag_name) {
-      const tagName = data.tag_name || 'latest';
-      let cleanVersion = tagName.replace(/^v/i, '').trim();
+      const tagName = String(data.tag_name);
+      const textSource = `${data.name || ''}\n${data.body || ''}`;
 
-      // Search assets for genuine .apk file and version.json
       const assets: GitHubReleaseAsset[] = Array.isArray(data.assets)
         ? data.assets.map((a: any) => ({
             name: a.name || '',
@@ -153,49 +230,56 @@ export async function fetchGitHubLatestRelease(): Promise<GitHubReleaseInfo | nu
           }))
         : [];
 
-      // Find apk asset (prioritize smart_account.apk or app-release.apk)
       const apkAsset = assets.find(
         (a) => a.name.toLowerCase().endsWith('.apk') || a.browser_download_url.toLowerCase().endsWith('.apk')
       );
 
       const hasDirectApk = Boolean(apkAsset && apkAsset.browser_download_url);
-      const apkUrl = hasDirectApk && apkAsset
-        ? apkAsset.browser_download_url
-        : `https://github.com/${repo}/releases/download/${tagName}/app-release.apk`;
+      const apkUrl =
+        hasDirectApk && apkAsset
+          ? apkAsset.browser_download_url
+          : `https://github.com/${repo}/releases/download/${tagName}/app-release.apk`;
 
-      // Cache resolved live APK download URL
       cachedReleaseApkUrl = apkUrl;
 
-      // Extract version info from version.json asset if present
+      let cleanVersion = '';
       let releaseVersionCode: number | undefined;
+
+      // 1. Parse version & versionCode directly from release title/body (CORS-free & fast)
+      const versionMatch = textSource.match(/v(\d+\.\d+\.\d+)/i);
+      if (versionMatch?.[1]) {
+        cleanVersion = versionMatch[1];
+      }
+      const codeMatch = textSource.match(/versionCode\s*[:=]\s*(\d+)/i);
+      if (codeMatch?.[1]) {
+        releaseVersionCode = Number.parseInt(codeMatch[1], 10);
+      }
+
+      // 2. Also attempt to verify directly against attached version.json asset when accessible
       const versionAsset = assets.find((a) => a.name.toLowerCase() === 'version.json');
-      if (versionAsset && versionAsset.browser_download_url) {
+      if (versionAsset?.browser_download_url) {
         try {
           const vRes = await fetch(versionAsset.browser_download_url, { cache: 'no-store' });
           if (vRes.ok) {
             const vData = await vRes.json();
-            if (vData.version) cleanVersion = vData.version;
-            if (vData.versionCode) releaseVersionCode = vData.versionCode;
+            if (vData.version) cleanVersion = String(vData.version).replace(/^v/i, '').trim();
+            if (vData.versionCode) releaseVersionCode = Number(vData.versionCode);
           }
-        } catch (e) {
-          console.warn('[UpdateService] Failed to parse version.json from release assets:', e);
+        } catch {
+          // Cross-origin redirect on github.com assets can be blocked in WebViews; title/body metadata remains valid.
         }
       }
 
-      // If cleanVersion is still 'latest' or non-numeric, extract from title or body
-      if (cleanVersion.toLowerCase() === 'latest') {
-        const titleMatch = (data.name + ' ' + (data.body || '')).match(/v?(\d+\.\d+(\.\d+)?)/i);
-        if (titleMatch) {
-          cleanVersion = titleMatch[1];
-        }
+      if (!cleanVersion) {
+        cleanVersion = tagName.replace(/^v/i, '').trim();
       }
 
       return {
         tag_name: tagName,
         versionName: cleanVersion,
         versionCode: releaseVersionCode,
-        name: data.name || `إصدار جديد من المستودع (${cleanVersion})`,
-        body: data.body || 'تحديث جديد صادر مباشرة من مستودع GitHub يتضمن تحسينات وميزات جديدة.',
+        name: data.name || `إصدار النظام (v${cleanVersion})`,
+        body: data.body || 'تحديث صادر من مستودع GitHub يتضمن تحسينات وإصلاحات.',
         published_at: data.published_at || new Date().toISOString(),
         html_url: data.html_url || `https://github.com/${repo}/releases/tag/${tagName}`,
         assets,
@@ -212,15 +296,18 @@ export async function fetchGitHubLatestRelease(): Promise<GitHubReleaseInfo | nu
 }
 
 /**
- * Fetch latest version metadata from public/version.json
+ * Fetches live verification manifest (/version.json) from Web origin (NetworkOnly).
  */
 export async function fetchRemoteVersionInfo(): Promise<VersionInfo | null> {
   try {
     const res = await fetch(`/version.json?t=${Date.now()}`, {
-      headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate' }
+      cache: 'no-store',
+      headers: {
+        'Cache-Control': 'no-cache, no-store, must-revalidate',
+        Pragma: 'no-cache',
+      },
     });
     if (!res.ok) {
-      console.warn('[UpdateService] Failed to fetch version.json, status:', res.status);
       return null;
     }
     const data: VersionInfo = await res.json();
@@ -229,141 +316,173 @@ export async function fetchRemoteVersionInfo(): Promise<VersionInfo | null> {
     }
     return data;
   } catch (err) {
-    console.warn('[UpdateService] Error fetching remote version info:', err);
+    console.warn('[UpdateService] Error fetching /version.json:', err);
     return null;
   }
 }
 
 /**
- * Checks for updates:
- * 1. Firebase Cloud Database (app_config/version_info) - Live & instant developer broadcast
- * 2. GitHub Releases API - Binary releases & tags
- * 3. Local version.json - Offline fallback
+ * Fetches raw public/version.json verification manifest from GitHub main branch as fallback.
+ */
+export async function fetchRepoManifestFallback(): Promise<VersionInfo | null> {
+  try {
+    const res = await fetch(`${GITHUB_RAW_VERSION_URL}?t=${Date.now()}`, {
+      cache: 'no-store',
+    });
+    if (!res.ok) return null;
+    const data: VersionInfo = await res.json();
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Checks for updates accurately by matching the active runtime version against its verification manifest:
+ * - Android APK: matches installed APK version/versionCode against GitHub Release (latest-v2)
+ * - Web / PWA: matches compiled bundle version/versionCode against live /version.json manifest
  */
 export async function checkAppUpdates(): Promise<UpdateCheckResult> {
-  let isNative = false;
-  let currentVersion = '1.0.4';
-  let currentCode = 4;
+  const installed = await getInstalledVersionInfo();
+  const currentVersion = installed.version;
+  const currentCode = installed.versionCode;
+  const isNative = installed.isNative;
 
-  if (typeof window !== 'undefined') {
-    if ((window as any).Capacitor?.isNativePlatform()) {
-      isNative = true;
-      try {
-        const { App: CapApp } = await import('@capacitor/app');
-        const info = await CapApp.getInfo();
-        if (info.version) currentVersion = info.version;
-        if (info.build) currentCode = parseInt(info.build, 10);
-      } catch (e) {
-        console.warn('[UpdateService] Capacitor getInfo error:', e);
-      }
-    }
-    const nativeRuntime = Boolean((window as any).Capacitor?.isNativePlatform?.());
-    if (!nativeRuntime) {
-      const savedInstalled = localStorage.getItem('app_installed_version_str');
-      if (savedInstalled) {
-        currentVersion = savedInstalled;
-      }
-      const savedCode = localStorage.getItem(LOCAL_STORAGE_VERSION_KEY);
-      if (savedCode) {
-        currentCode = parseInt(savedCode, 10) || currentCode;
-      }
-    }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return {
+      hasUpdate: false,
+      verified: false,
+      updateType: 'NONE',
+      currentVersion,
+      currentVersionCode: currentCode,
+      latestVersion: currentVersion,
+      latestVersionCode: currentCode,
+      updateUrl: getApkDownloadUrl(),
+      releaseNotes: '',
+      features: [],
+      isNativeApp: isNative,
+      source: 'OFFLINE',
+      errorMessage: 'أنت غير متصل بالإنترنت حالياً. تعذر التحقق من التحديثات.',
+    };
   }
 
-  // 1. Fetch potential updates from Firebase Cloud and GitHub Releases concurrently
-  const [cloudVersionConfig, githubRelease, remoteInfo] = await Promise.all([
-    getLatestAppVersion().catch(() => null),
-    fetchGitHubLatestRelease().catch(() => null),
+  if (isNative) {
+    const githubRelease = await fetchGitHubLatestRelease().catch(() => null);
+    if (!githubRelease) {
+      return {
+        hasUpdate: false,
+        verified: false,
+        updateType: 'NONE',
+        currentVersion,
+        currentVersionCode: currentCode,
+        latestVersion: currentVersion,
+        latestVersionCode: currentCode,
+        updateUrl: getApkDownloadUrl(),
+        releaseNotes: '',
+        features: [],
+        isNativeApp: true,
+        source: 'GITHUB_RELEASE',
+        errorMessage: 'تعذر الوصول إلى مستودع GitHub للتحقق من إصدار APK.',
+      };
+    }
+
+    const remoteVersion = githubRelease.versionName || currentVersion;
+    const remoteCode = githubRelease.versionCode ?? currentCode;
+    const isSemverNewer =
+      /^\d+\.\d+(\.\d+)?$/.test(remoteVersion) && compareSemver(remoteVersion, currentVersion) > 0;
+    const isCodeNewer = Number.isFinite(remoteCode) && remoteCode > currentCode;
+    const hasUpdate = isSemverNewer || isCodeNewer;
+
+    return {
+      hasUpdate,
+      verified: true,
+      updateType: hasUpdate ? 'APK_FULL' : 'NONE',
+      currentVersion,
+      currentVersionCode: currentCode,
+      latestVersion: remoteVersion,
+      latestVersionCode: remoteCode,
+      updateUrl: githubRelease.apkUrl || getApkDownloadUrl(),
+      releaseNotes: githubRelease.body || githubRelease.name,
+      features: githubRelease.name ? [githubRelease.name] : [],
+      isNativeApp: true,
+      githubRelease,
+      source: 'GITHUB_RELEASE',
+      publishedAt: githubRelease.published_at,
+      hasDirectApk: githubRelease.hasDirectApk,
+    };
+  }
+
+  // Web / PWA: compare compiled runtime version against live /version.json verification manifest
+  const [webManifest, githubRelease] = await Promise.all([
     fetchRemoteVersionInfo().catch(() => null),
+    fetchGitHubLatestRelease().catch(() => null),
   ]);
 
-  let bestVersionStr = currentVersion;
-  let bestSource: 'FIREBASE' | 'GITHUB' | 'LOCAL_CONFIG' | 'FALLBACK' = 'FALLBACK';
-  let bestUpdateUrl = getApkDownloadUrl();
-  let bestReleaseNotes = '';
-  let bestPublishedAt: string | undefined = undefined;
-  let hasDirectApk = false;
+  let activeManifest = webManifest;
+  let source: UpdateCheckResult['source'] = 'WEB_MANIFEST';
 
-  // Check Firebase first (most direct & immediate)
-  if (cloudVersionConfig && cloudVersionConfig.latestVersion) {
-    bestVersionStr = cloudVersionConfig.latestVersion;
-    bestSource = 'FIREBASE';
-    bestUpdateUrl = cloudVersionConfig.apkUrl || bestUpdateUrl;
-    bestReleaseNotes = cloudVersionConfig.updateMessage || 'يتوفر تحديث جديد يحتوي على تحسينات واسعة وإصلاحات للتطبيق.';
-    bestPublishedAt = cloudVersionConfig.updatedAt;
-    hasDirectApk = bestUpdateUrl.toLowerCase().includes('.apk');
+  if (!activeManifest) {
+    activeManifest = await fetchRepoManifestFallback().catch(() => null);
+    source = 'REPO_MANIFEST';
   }
 
-  // Check GitHub Releases (if newer than Firebase, prefer GitHub; otherwise keep Firebase)
-  if (githubRelease && githubRelease.versionName) {
-    const isNewerSemver = compareSemver(githubRelease.versionName, bestVersionStr) > 0;
-    const isNewerCode = Boolean(githubRelease.versionCode && githubRelease.versionCode > currentCode);
-    if (isNewerSemver || isNewerCode || bestSource === 'FALLBACK') {
-      bestVersionStr = githubRelease.versionName;
-      bestSource = 'GITHUB';
-      bestUpdateUrl = githubRelease.apkUrl;
-      bestReleaseNotes = githubRelease.body || githubRelease.name;
-      bestPublishedAt = githubRelease.published_at;
-      hasDirectApk = githubRelease.hasDirectApk;
-    }
+  if (!activeManifest || !activeManifest.version) {
+    return {
+      hasUpdate: false,
+      verified: false,
+      updateType: 'NONE',
+      currentVersion,
+      currentVersionCode: currentCode,
+      latestVersion: currentVersion,
+      latestVersionCode: currentCode,
+      updateUrl: githubRelease?.apkUrl || getApkDownloadUrl(),
+      releaseNotes: '',
+      features: [],
+      isNativeApp: false,
+      githubRelease: githubRelease || undefined,
+      source,
+      errorMessage: 'تعذر قراءة ملف التحقق من التحديثات حالياً.',
+    };
   }
 
-  // Check local/fallback remote info if neither was set
-  if (bestSource === 'FALLBACK' && remoteInfo && remoteInfo.version) {
-    bestVersionStr = remoteInfo.version;
-    bestSource = 'LOCAL_CONFIG';
-    bestUpdateUrl = getApkDownloadUrl(remoteInfo.updateUrl);
-    bestReleaseNotes = remoteInfo.releaseNotes || 'تحديث جديد يتضمن تحسينات بالاستقرار والأداء.';
-    hasDirectApk = remoteInfo.updateUrl.toLowerCase().includes('.apk');
-  }
-
-  // Native APKs must only receive APKs from the new-key channel. Web/PWA OTA
-  // metadata can still come from Firebase, but it must not override this APK URL.
-  if (isNative && githubRelease) {
-    bestVersionStr = githubRelease.versionName;
-    bestSource = 'GITHUB';
-    bestUpdateUrl = githubRelease.apkUrl;
-    bestReleaseNotes = githubRelease.body || githubRelease.name;
-    bestPublishedAt = githubRelease.published_at;
-    hasDirectApk = githubRelease.hasDirectApk;
-  }
-
-  const hasUpdate = compareSemver(bestVersionStr, currentVersion) > 0 ||
-    Boolean(githubRelease?.versionCode && githubRelease.versionCode > currentCode);
+  const remoteVersion = String(activeManifest.version).replace(/^v/i, '').trim();
+  const remoteCode = Number(activeManifest.versionCode) || currentCode;
+  const isSemverNewer = compareSemver(remoteVersion, currentVersion) > 0;
+  const isCodeNewer = remoteCode > currentCode;
+  const hasUpdate = isSemverNewer || isCodeNewer;
 
   return {
     hasUpdate,
-    updateType: hasUpdate ? (isNative ? 'APK_FULL' : 'OTA') : 'NONE',
+    verified: true,
+    updateType: hasUpdate ? 'OTA' : 'NONE',
     currentVersion,
     currentVersionCode: currentCode,
-    latestVersion: bestVersionStr,
-    latestVersionCode: githubRelease?.versionCode ?? remoteInfo?.versionCode ?? (currentCode + (hasUpdate ? 1 : 0)),
-    updateUrl: bestUpdateUrl,
-    releaseNotes: bestReleaseNotes || (cloudVersionConfig?.updateMessage) || 'تحديث جديد للنظام المحاسبي.',
-    features: githubRelease?.name ? [githubRelease.name] : (remoteInfo?.features || []),
-    isNativeApp: isNative,
+    latestVersion: remoteVersion,
+    latestVersionCode: remoteCode,
+    updateUrl: githubRelease?.apkUrl || getApkDownloadUrl(activeManifest.updateUrl),
+    releaseNotes:
+      activeManifest.releaseNotes || 'تم نشر إصدار أحدث يحتوي على تحسينات وإصلاحات للتطبيق.',
+    features: activeManifest.features || [],
+    isNativeApp: false,
     githubRelease: githubRelease || undefined,
-    source: bestSource,
-    publishedAt: bestPublishedAt,
-    hasDirectApk,
+    source,
+    publishedAt: activeManifest.releaseDate,
+    hasDirectApk: githubRelease?.hasDirectApk ?? true,
   };
 }
 
 /**
- * Applies immediate in-place update for Web, PWA, and APK WebView
- * Completely clears outdated cache storage, triggers service worker refresh, and reloads
+ * Applies immediate in-place update for Web & PWA by refreshing Service Worker caches and reloading.
  */
 export async function applyOTAUpdate(newVersionStr?: string, newVersionCode?: number): Promise<void> {
   if (typeof window === 'undefined') return;
 
   try {
-    // 1. Refresh service worker caches safely only when online
     if (typeof navigator !== 'undefined' && navigator.onLine && 'caches' in window) {
       const cacheNames = await caches.keys();
-      // Keep active workbox precache, delete stale legacy caches
       await Promise.all(
         cacheNames
-          .filter(name => !name.includes('precache-v2'))
+          .filter((name) => !name.includes('precache-v2'))
           .map((name) => caches.delete(name))
       );
     }
@@ -372,7 +491,6 @@ export async function applyOTAUpdate(newVersionStr?: string, newVersionCode?: nu
   }
 
   try {
-    // 2. Unregister or skip waiting on existing service workers
     if ('serviceWorker' in navigator) {
       const registrations = await navigator.serviceWorker.getRegistrations();
       for (const reg of registrations) {
@@ -387,30 +505,21 @@ export async function applyOTAUpdate(newVersionStr?: string, newVersionCode?: nu
   }
 
   try {
-    // 3. Record the updated version in localStorage
     if (newVersionStr) {
-      localStorage.setItem('app_installed_version_str', newVersionStr);
+      localStorage.setItem(LOCAL_STORAGE_VERSION_STR_KEY, newVersionStr);
     }
     if (newVersionCode) {
-      localStorage.setItem(LOCAL_STORAGE_VERSION_KEY, String(newVersionCode));
-    } else {
-      const remote = await fetchRemoteVersionInfo();
-      if (remote?.versionCode) {
-        localStorage.setItem(LOCAL_STORAGE_VERSION_KEY, String(remote.versionCode));
-      }
+      localStorage.setItem(LOCAL_STORAGE_VERSION_CODE_KEY, String(newVersionCode));
     }
   } catch {}
 
-  // 4. Force reload page with a cache-busting timestamp query parameter
   const targetUrl = new URL(window.location.href);
   targetUrl.searchParams.set('v_update', Date.now().toString());
   window.location.href = targetUrl.toString();
 }
 
 /**
- * Triggers APK download from GitHub Releases
- * STRICT VALIDATION: If URL is not an actual APK file (e.g. web page or release HTML),
- * opens the official GitHub Releases page in a new tab instead of downloading a corrupt file!
+ * Triggers APK download from GitHub Releases.
  */
 export function downloadDirectAPK(targetUrl?: string): void {
   const url = targetUrl || getApkDownloadUrl();
@@ -419,16 +528,11 @@ export function downloadDirectAPK(targetUrl?: string): void {
   const isDirectApk = url.toLowerCase().split('?')[0].endsWith('.apk') || url.toLowerCase().includes('.apk');
 
   if (!isDirectApk) {
-    // Open the official GitHub release page in a new tab
     const target = url.startsWith('http') ? url : GITHUB_RELEASES_PAGE_URL;
     window.open(target, '_blank', 'noopener,noreferrer');
     return;
   }
 
-  // Real direct APK download
-  // Note: We do NOT set link.download on cross-origin GitHub links because
-  // the HTML5 spec disallows it and it triggers service-worker navigation intercept resulting in .htm files!
-  // GitHub's servers already send Content-Disposition: attachment; filename="app-release.apk"
   try {
     const link = document.createElement('a');
     link.href = url;
@@ -439,7 +543,7 @@ export function downloadDirectAPK(targetUrl?: string): void {
     setTimeout(() => {
       if (document.body.contains(link)) document.body.removeChild(link);
     }, 1000);
-  } catch (e) {
+  } catch {
     window.open(url, '_blank', 'noopener,noreferrer');
   }
 }
@@ -447,7 +551,6 @@ export function downloadDirectAPK(targetUrl?: string): void {
 /**
  * Semantic version comparison helper
  */
-
 export function compareSemver(v1: string, v2: string): number {
   const p1 = (v1 || '0').replace(/[^0-9.]/g, '').split('.').map(Number);
   const p2 = (v2 || '0').replace(/[^0-9.]/g, '').split('.').map(Number);
@@ -460,9 +563,6 @@ export function compareSemver(v1: string, v2: string): number {
   return 0;
 }
 
-/**
- * Interface result returned by installDownloadedAPK
- */
 export interface ApkInstallResult {
   success: boolean;
   method: 'ANDROID_BRIDGE' | 'CAPACITOR_APP' | 'CAPACITOR_FILE' | 'DIRECT_BROWSER' | 'FALLBACK';
@@ -470,16 +570,7 @@ export interface ApkInstallResult {
 }
 
 /**
- * Universal Native In-Place APK Installer:
- * Installs/re-installs the new downloaded APK package on top of the existing app
- * without deleting user data or IndexedDB / SQLite storage.
- *
- * It utilizes:
- * 1. Android JavaScript Bridge (@JavascriptInterface methods if hosted in Android WebView APK)
- * 2. Capacitor App / Plugins (AppLauncher, Filesystem + FileOpener / Native Intent)
- * 3. Browser direct install intent / trigger fallback
- *
- * @param apkUrlOrPath The direct URL or device file path/URI of the APK package.
+ * Universal Native In-Place APK Installer
  */
 export async function installDownloadedAPK(apkUrlOrPath?: string): Promise<ApkInstallResult> {
   const url = apkUrlOrPath || getApkDownloadUrl();
@@ -490,21 +581,17 @@ export async function installDownloadedAPK(apkUrlOrPath?: string): Promise<ApkIn
     return { success: false, method: 'FALLBACK', message: 'البيئة الحالية غير مدعومة' };
   }
 
-  // -------------------------------------------------------------
-  // Method 1: Android Native Bridge (Custom WebView / Java Bridge)
-  // -------------------------------------------------------------
   const win = window as any;
   const androidBridge = win.Android || win.android || win.JSBridge || win.AndroidBridge;
 
   if (androidBridge) {
     try {
-      // 1. Direct install from downloaded file path / URL
       if (typeof androidBridge.installApk === 'function') {
         androidBridge.installApk(url);
         return {
           success: true,
           method: 'ANDROID_BRIDGE',
-          message: 'تم إرسال أمر تثبيت التحديث عبر واجهة الأندرويد البرمجية بنجاح.',
+          message: 'تم إرسال أمر تثبيت التحديث عبر واجهة الأندرويد بنجاح.',
         };
       }
       if (typeof androidBridge.installPackage === 'function') {
@@ -512,7 +599,7 @@ export async function installDownloadedAPK(apkUrlOrPath?: string): Promise<ApkIn
         return {
           success: true,
           method: 'ANDROID_BRIDGE',
-          message: 'تم إرسال أمر تثبيت الحزمة عبر واجهة الأندرويد البرمجية بنجاح.',
+          message: 'تم إرسال أمر تثبيت الحزمة عبر واجهة الأندرويد بنجاح.',
         };
       }
       if (typeof androidBridge.updateApp === 'function') {
@@ -520,7 +607,7 @@ export async function installDownloadedAPK(apkUrlOrPath?: string): Promise<ApkIn
         return {
           success: true,
           method: 'ANDROID_BRIDGE',
-          message: 'تم إرسال أمر تحديث التطبيق عبر واجهة الأندرويد البرمجية بنجاح.',
+          message: 'تم إرسال أمر تحديث التطبيق عبر واجهة الأندرويد بنجاح.',
         };
       }
       if (typeof androidBridge.openApkFile === 'function') {
@@ -536,16 +623,11 @@ export async function installDownloadedAPK(apkUrlOrPath?: string): Promise<ApkIn
     }
   }
 
-  // -------------------------------------------------------------
-  // Method 2: Capacitor Native Plugins (Capacitor.isNativePlatform())
-  // -------------------------------------------------------------
-  const isCapNative = typeof Capacitor !== 'undefined' && (Capacitor.isNativePlatform?.() || win.Capacitor?.isNativePlatform?.());
+  const isCapNative =
+    typeof Capacitor !== 'undefined' && (Capacitor.isNativePlatform?.() || win.Capacitor?.isNativePlatform?.());
 
   if (isCapNative) {
-    // 2.1 Check custom / community plugins or custom Registered Capacitor Plugin
     const capPlugins = win.Capacitor?.Plugins || {};
-
-    // Check if AppUpdate / FileOpener / AppInstaller plugin is registered
     const appInstallerPlugin = capPlugins.AppUpdate || capPlugins.FileOpener || capPlugins.AppInstaller;
     if (appInstallerPlugin) {
       try {
@@ -554,7 +636,7 @@ export async function installDownloadedAPK(apkUrlOrPath?: string): Promise<ApkIn
           return {
             success: true,
             method: 'CAPACITOR_APP',
-            message: 'تم بدء تثبيت التحديث عبر إضافة Capacitor App بنجاح.',
+            message: 'تم بدء تثبيت التحديث عبر نظام التثبيت المباشر بنجاح.',
           };
         }
         if (typeof appInstallerPlugin.open === 'function') {
@@ -565,7 +647,7 @@ export async function installDownloadedAPK(apkUrlOrPath?: string): Promise<ApkIn
           return {
             success: true,
             method: 'CAPACITOR_APP',
-            message: 'تم تشغيل برنامج تثبيت الحزم (Package Installer) بنجاح.',
+            message: 'تم تشغيل مثبت الحزم لتحديث التطبيق بنجاح.',
           };
         }
       } catch (capErr) {
@@ -573,9 +655,7 @@ export async function installDownloadedAPK(apkUrlOrPath?: string): Promise<ApkIn
       }
     }
 
-    // 2.2 Using Filesystem to check file and AppLauncher / OpenUrl with Android Intent
     try {
-      // If the URL is a remote web APK link, attempt downloading to device cache/documents
       let localUri = url;
       if (url.startsWith('http://') || url.startsWith('https://')) {
         try {
@@ -590,7 +670,6 @@ export async function installDownloadedAPK(apkUrlOrPath?: string): Promise<ApkIn
         } catch {}
       }
 
-      // Check AppLauncher or window.open intent
       const appLauncher = capPlugins.AppLauncher;
       if (appLauncher && typeof appLauncher.openUrl === 'function') {
         const canOpen = await appLauncher.canOpenUrl({ url: localUri }).catch(() => ({ value: true }));
@@ -599,7 +678,7 @@ export async function installDownloadedAPK(apkUrlOrPath?: string): Promise<ApkIn
           return {
             success: true,
             method: 'CAPACITOR_APP',
-            message: 'تم إطلاق برنامج تثبيت الحزم لتحديث التطبيق فوق النسخة الحالية.',
+            message: 'تم إطلاق مثبت الحزم لتحديث التطبيق فوق النسخة الحالية.',
           };
         }
       }
@@ -608,10 +687,6 @@ export async function installDownloadedAPK(apkUrlOrPath?: string): Promise<ApkIn
     }
   }
 
-  // -------------------------------------------------------------
-  // Method 3: Browser Download & Direct Trigger Fallback
-  // (Triggers Android Package Installer directly on download completion)
-  // -------------------------------------------------------------
   try {
     downloadDirectAPK(url);
     return {

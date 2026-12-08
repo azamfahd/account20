@@ -7,7 +7,8 @@ service cloud.firestore {
 
     function isOwner() {
       return isSignedIn()
-        && request.auth.token.email == 'azamfahd25@gmail.com'
+        && ('email' in request.auth.token)
+        && request.auth.token.email.lower() == 'azamfahd25@gmail.com'
         && request.auth.token.email_verified == true;
     }
 
@@ -25,6 +26,12 @@ service cloud.firestore {
       allow write: if isOwner();
     }
 
+    // Owner broadcast & targeted notices to app users: public read, Owner-only write/delete
+    match /user_notices/{noticeId} {
+      allow read: if true;
+      allow create, update, delete: if isOwner();
+    }
+
     // Google user profiles: user manages own profile without elevating isOwner
     match /user_profiles/{userId} {
       allow read: if isOwner() || (isSignedIn() && request.auth.uid == userId);
@@ -39,16 +46,17 @@ service cloud.firestore {
     match /activation_requests/{deviceId} {
       allow get: if true;
       allow list: if isOwner();
-      allow create: if request.resource.data.deviceId == deviceId
-        && request.resource.data.status == 'pending'
-        && !('licenseKey' in request.resource.data);
-      allow update: if isOwner() || (
-        resource.data.deviceId == deviceId
-        && resource.data.status == 'pending'
+      allow create, update: if isOwner() || (
+        request.resource.data.deviceId == deviceId
         && request.resource.data.status == 'pending'
         && !('licenseKey' in request.resource.data)
+        && !('approvedAt' in request.resource.data)
+        && !('durationDays' in request.resource.data)
       );
-      allow delete: if isOwner();
+      allow delete: if isOwner() || (
+        resource.data.deviceId == deviceId
+        && resource.data.status in ['pending', 'rejected']
+      );
     }
 
     // Public workspace lookup pointer keyed by short workspaceCode (no secrets stored here)

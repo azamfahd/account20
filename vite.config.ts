@@ -1,13 +1,35 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import fs from 'fs';
 import path from 'path';
 import {defineConfig, loadEnv} from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
+function readBundledVersionMeta() {
+  try {
+    const versionFilePath = path.resolve(__dirname, 'public', 'version.json');
+    if (fs.existsSync(versionFilePath)) {
+      const parsed = JSON.parse(fs.readFileSync(versionFilePath, 'utf8'));
+      return {
+        version: String(parsed.version || '1.0.0'),
+        versionCode: Number(parsed.versionCode) || 1,
+      };
+    }
+  } catch (err) {
+    console.warn('[Vite] Failed to read public/version.json:', err);
+  }
+  return { version: '1.0.0', versionCode: 1 };
+}
+
 export default defineConfig(({mode}) => {
   const env = loadEnv(mode, '.', '');
   const disableHmr = process.env.DISABLE_HMR === 'true';
+  const bundledVersionMeta = readBundledVersionMeta();
   return {
+    define: {
+      __BUNDLED_APP_VERSION__: JSON.stringify(bundledVersionMeta.version),
+      __BUNDLED_VERSION_CODE__: JSON.stringify(bundledVersionMeta.versionCode),
+    },
     plugins: [
       {
         name: 'safe-vite-client-ws',
@@ -201,13 +223,15 @@ export default defineConfig(({mode}) => {
             '**/assets/aistudio/**',
             '**/screenshot*.png',
             '**/node_modules/**',
-            '**/*.map'
+            '**/*.map',
+            '**/version.json'
           ],
           navigateFallback: 'index.html',
           navigateFallbackAllowlist: [/^(?!\/__).*/],
           navigateFallbackDenylist: [
             /\.apk$/i,
             /.*\.apk.*/i,
+            /\/version\.json/i,
             /^\/api\/.*/,
             /^https?:\/\/github\.com\/.*/i,
             /^https?:\/\/.*githubusercontent\.com\/.*/i
@@ -217,6 +241,10 @@ export default defineConfig(({mode}) => {
           clientsClaim: true,
           skipWaiting: true,
           runtimeCaching: [
+            {
+              urlPattern: ({ url }) => url.pathname.endsWith('/version.json'),
+              handler: 'NetworkOnly',
+            },
             {
               urlPattern: ({ request, url }) =>
                 url.origin === self.location.origin &&

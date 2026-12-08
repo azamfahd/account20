@@ -6,11 +6,11 @@ import {
   Home, Edit, ShieldCheck, Database, Download, Upload, 
   Sparkles, RefreshCw, Package, Camera, Key, Copy, Activity, 
   Check, Cloud, Lock, Trash2, Brain, Cpu, ThumbsUp, ThumbsDown, AlertTriangle, Shield, ExternalLink, Bell, Clock,
-  Wifi, CheckCircle2, XCircle
+  Wifi, CheckCircle2, XCircle, Crown
 } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
-import { CLOUD_PROJECT_ID } from '../../services/firebase';
+import { CLOUD_PROJECT_ID, isSuperOwner, extractUserEmail, verifyUserRoleFromDatabase } from '../../services/firebase';
 import type { CloudWorkspaceMetadata } from '../../services/workspaceCloud';
 import type { WorkspaceEntitlement } from '../../utils/licensing';
 import { FileSpreadsheet } from 'lucide-react';
@@ -67,6 +67,8 @@ export interface SettingsViewProps {
   workspaceEntitlement?: WorkspaceEntitlement | null;
   workspaceMeta?: CloudWorkspaceMetadata | null;
   authenticatedUser?: any;
+  authenticatedEmail?: string;
+  isOwnerVerified?: boolean;
   isSyncingWorkspace?: boolean;
   onGoogleSignIn?: () => void;
   onGoogleSignOut?: () => void;
@@ -86,7 +88,9 @@ export interface SettingsViewProps {
   handleDeactivateApp: () => void;
   onOpenExcelSyncCenter?: () => void;
   onOpenSecureExport?: () => void;
-  onOpenCheckUpdatesModal?: () => void;
+  onCheckForUpdates?: () => void;
+  isCheckingUpdates?: boolean;
+  hasPendingUpdate?: boolean;
   currentAppVersion?: string;
   latestCloudVersion?: string;
 }
@@ -120,7 +124,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   isBackupSyncing,
   onOpenExcelSyncCenter,
   onOpenSecureExport,
-  onOpenCheckUpdatesModal,
+  onCheckForUpdates,
+  isCheckingUpdates = false,
+  hasPendingUpdate = false,
   currentAppVersion,
   latestCloudVersion,
   autoBackupFileStatus,
@@ -137,6 +143,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   workspaceEntitlement,
   workspaceMeta,
   authenticatedUser,
+  authenticatedEmail,
+  isOwnerVerified = false,
   isSyncingWorkspace = false,
   onGoogleSignIn,
   onGoogleSignOut,
@@ -155,6 +163,49 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   handleRequestCloudActivation,
   handleDeactivateApp,
 }) => {
+  const resolvedUserEmail = extractUserEmail(authenticatedUser, authenticatedEmail);
+  const [dbOwnerStatus, setDbOwnerStatus] = React.useState<{
+    checked: boolean;
+    isOwner: boolean;
+    resolvedEmail: string;
+  }>({
+    checked: false,
+    isOwner: Boolean(isOwnerVerified),
+    resolvedEmail: resolvedUserEmail
+  });
+
+  React.useEffect(() => {
+    let active = true;
+    if (!authenticatedUser) {
+      setDbOwnerStatus({ checked: true, isOwner: false, resolvedEmail: '' });
+      return;
+    }
+    verifyUserRoleFromDatabase(authenticatedUser, authenticatedEmail)
+      .then((res) => {
+        if (!active) return;
+        setDbOwnerStatus({
+          checked: true,
+          isOwner: res.isOwner,
+          resolvedEmail: res.resolvedEmail || resolvedUserEmail
+        });
+      })
+      .catch(() => {
+        if (!active) return;
+        setDbOwnerStatus({
+          checked: true,
+          isOwner: Boolean(isOwnerVerified || isSuperOwner(authenticatedUser) || isSuperOwner(resolvedUserEmail)),
+          resolvedEmail: resolvedUserEmail
+        });
+      });
+    return () => {
+      active = false;
+    };
+  }, [authenticatedUser, authenticatedEmail, isOwnerVerified, resolvedUserEmail]);
+
+  const isSuperOwnerUser = Boolean(
+    authenticatedUser &&
+    (isOwnerVerified || dbOwnerStatus.isOwner || isSuperOwner(authenticatedUser) || isSuperOwner(resolvedUserEmail))
+  );
   const [embeddingMode, setEmbeddingMode] = React.useState<'auto' | 'server' | 'local'>(() => embeddingManager.getMode());
   const [isReindexing, setIsReindexing] = React.useState(false);
   const [showEditInfo, setShowEditInfo] = React.useState(false);
@@ -732,18 +783,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div className="flex justify-between items-center">
                 <span>إصدار النظام الحالي:</span>
                 <div className="flex items-center gap-1.5">
-                  <span className="font-mono font-extrabold text-slate-800">v{currentAppVersion || '1.0.4'}</span>
-                  {latestCloudVersion && latestCloudVersion !== (currentAppVersion || '1.0.4') && (
+                  <span className="font-mono font-extrabold text-slate-800">v{currentAppVersion || '1.0.0'}</span>
+                  {hasPendingUpdate && latestCloudVersion ? (
                     <button
                       type="button"
-                      onClick={onOpenCheckUpdatesModal}
+                      onClick={onCheckForUpdates}
                       className="text-[10px] font-bold bg-amber-100 hover:bg-amber-200 text-amber-800 px-2 py-0.5 rounded-full cursor-pointer transition-colors flex items-center gap-1 shadow-2xs"
-                      title="اضغط لمعاينة وتثبيت التحديث"
+                      title="عرض تنبيه التحديث المتاح"
                     >
                       <Sparkles className="w-2.5 h-2.5 text-amber-600 animate-pulse" />
                       <span>يتوفر تحديث v{latestCloudVersion}</span>
                     </button>
-                  )}
+                  ) : onCheckForUpdates ? (
+                    <button
+                      type="button"
+                      disabled={isCheckingUpdates}
+                      onClick={onCheckForUpdates}
+                      className="text-[10px] font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full cursor-pointer transition-colors disabled:opacity-60"
+                      title="فحص التحديث"
+                    >
+                      {isCheckingUpdates ? 'جاري الفحص...' : 'فحص التحديث'}
+                    </button>
+                  ) : null}
                 </div>
               </div>
               <div className="flex justify-between items-center">
@@ -1022,22 +1083,34 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     )}
 
                     {cloudRequest.status === 'approved' && (
-                      <div className="bg-emerald-50 border border-emerald-100 p-2.5 rounded-xl space-y-1 text-center">
+                      <div className="bg-emerald-50 border border-emerald-100 p-2.5 rounded-xl space-y-2 text-center">
                         <div className="flex items-center justify-center gap-1 text-emerald-800 font-bold mb-1">
-                          <span>{isActivated ? '✓ تمت الموافقة على طلب تجديد الترخيص!' : '✓ تمت الموافقة على طلب التفعيل!'}</span>
+                          <span>{isActivated ? '✓ تمت الموافقة على طلب التفعيل / التجديد!' : '✓ تمت الموافقة على طلب التفعيل!'}</span>
                         </div>
                         <p className="text-[10px] text-slate-500 font-bold mb-1.5">المفتاح الصادر: <span className="font-mono text-indigo-600">{cloudRequest.licenseKey}</span></p>
+                        {cloudRequest.licenseKey && activationDetails?.licenseKey !== cloudRequest.licenseKey && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (cloudRequest.licenseKey) {
+                                setActivationKeyInput(cloudRequest.licenseKey);
+                                setTimeout(() => handleActivateApp(cloudRequest.licenseKey), 100);
+                              }
+                            }}
+                            className="w-full py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg transition-colors cursor-pointer text-xs flex items-center justify-center gap-1"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>{isActivated ? 'تطبيق التجديد والتمديد فورياً ⚡' : 'تنشيط فوري للبرنامج ⚡'}</span>
+                          </button>
+                        )}
                         <button
-                          onClick={() => {
-                            if (cloudRequest.licenseKey) {
-                              setActivationKeyInput(cloudRequest.licenseKey);
-                              setTimeout(() => handleActivateApp(cloudRequest.licenseKey), 100);
-                            }
-                          }}
-                          className="w-full py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg transition-colors cursor-pointer text-xs flex items-center justify-center gap-1"
+                          type="button"
+                          disabled={isSubmittingRequest}
+                          onClick={() => handleRequestCloudActivation(userRequestedDuration, true)}
+                          className="w-full py-1.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-55 text-white font-bold rounded-lg transition-colors cursor-pointer text-xs flex items-center justify-center gap-1"
                         >
-                          <Check className="w-3.5 h-3.5" />
-                          <span>{isActivated ? 'تطبيق التجديد والتمديد فورياً ⚡' : 'تنشيط فوري للبرنامج ⚡'}</span>
+                          <Cloud className="w-3.5 h-3.5" />
+                          <span>{isSubmittingRequest ? 'جاري إرسال طلب التجديد...' : 'إرسال طلب تجديد / تمديد جديد 📡'}</span>
                         </button>
                       </div>
                     )}
@@ -1203,8 +1276,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       <div className="w-10 h-10 rounded-full bg-emerald-100 text-emerald-700 font-black flex items-center justify-center">G</div>
                     )}
                     <div className="min-w-0 flex-1 text-right">
-                      <p className="font-black text-slate-800 truncate">{authenticatedUser.displayName || 'مستخدم Google'}</p>
-                      <p className="text-[11px] font-mono text-slate-500 truncate">{authenticatedUser.email}</p>
+                      <div className="flex items-center gap-1.5 justify-start">
+                        <p className="font-black text-slate-800 truncate">{authenticatedUser.displayName || 'مستخدم Google'}</p>
+                        {isSuperOwnerUser && (
+                          <span className="px-1.5 py-0.5 bg-amber-100 text-amber-800 border border-amber-300 rounded text-[9px] font-black shrink-0">
+                            المالك 👑
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] font-mono text-slate-500 truncate">
+                        {resolvedUserEmail || dbOwnerStatus.resolvedEmail || 'حساب Google مرتبط'}
+                      </p>
                     </div>
                   </div>
                   <div className="flex gap-2">

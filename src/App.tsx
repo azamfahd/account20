@@ -66,20 +66,25 @@ import {
   getUserProductStockLimit
 } from './utils/cashBox';
 import { InstallAppModal } from './components/InstallAppModal';
-import { CheckUpdatesModal } from './components/modals/CheckUpdatesModal';
 import { GoogleAccountModal } from './components/modals/GoogleAccountModal';
 import { OwnerDashboardModal } from './components/modals/OwnerDashboardModal';
-import { OwnerSecurityVerificationModal } from './components/modals/OwnerSecurityVerificationModal';
 import {
   signInWithGoogle,
   signOutGoogle,
   subscribeToAuth,
   isSuperOwner,
-  ensureDefaultAppVersionConfig
+  extractUserEmail,
 } from './services/firebase';
 import { UpdateNotificationBanner } from './components/UpdateNotificationBanner';
 import { BrowserInstallBanner } from './components/BrowserInstallBanner';
-import { checkAppUpdates, applyOTAUpdate, downloadDirectAPK, installDownloadedAPK, getApkDownloadUrl, compareSemver } from './services/updateService';
+import {
+  checkAppUpdates,
+  applyOTAUpdate,
+  installDownloadedAPK,
+  getApkDownloadUrl,
+  getBundledWebVersion,
+  getInstalledVersionInfo,
+} from './services/updateService';
 import { DownloadToast } from './components/DownloadToast';
 import { 
   Scan, QrCode, Smartphone, FileSpreadsheet,
@@ -144,7 +149,8 @@ import {
   Crown,
   User,
   ArrowLeftRight,
-  CheckSquare
+  CheckSquare,
+  Megaphone
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { App as CapApp } from '@capacitor/app';
@@ -168,11 +174,13 @@ import {
   submitActivationRequest, 
   subscribeToDeviceActivation, 
   subscribeToAllActivationRequests, 
+  fetchAllActivationRequestsOnce,
   approveRequestInCloud, 
   rejectRequestInCloud, 
   deleteRequestFromCloud,
-  subscribeToAppVersion,
+  subscribeToOwnerNotices,
   type AppVersionConfig,
+  type OwnerNotice,
   type ActivationRequest
 } from './services/firebase';
 import {
@@ -989,6 +997,17 @@ export default function App() {
   const [cloudRequest, setCloudRequest] = useState<ActivationRequest | null>(null);
   const [isSubmittingRequest, setIsSubmittingRequest] = useState<boolean>(false);
   const [allCloudRequests, setAllCloudRequests] = useState<ActivationRequest[]>([]);
+  const [cloudRequestsError, setCloudRequestsError] = useState<string>('');
+  const [processingCloudRequestId, setProcessingCloudRequestId] = useState<string | null>(null);
+  const [ownerNotices, setOwnerNotices] = useState<OwnerNotice[]>([]);
+  const [dismissedNoticeIds, setDismissedNoticeIds] = useState<string[]>(() => {
+    try {
+      const saved = typeof localStorage !== 'undefined' ? localStorage.getItem('dismissed_owner_notices') : null;
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
   const [workspaceEntitlement, setWorkspaceEntitlement] = useState<WorkspaceEntitlement | null>(null);
   const [workspaceMeta, setWorkspaceMeta] = useState<CloudWorkspaceMetadata | null>(() => getSavedPrimaryWorkspaceMeta());
   const [isSyncingWorkspace, setIsSyncingWorkspace] = useState<boolean>(false);
@@ -1066,20 +1085,23 @@ export default function App() {
   }, []);
 
   const [showInstallModal, setShowInstallModal] = useState(false);
-  const [showCheckUpdatesModal, setShowCheckUpdatesModal] = useState(false);
+  const [isCheckingUpdates, setIsCheckingUpdates] = useState(false);
   const [showOwnerModal, setShowOwnerModal] = useState(false);
-  const [showOwner2FAModal, setShowOwner2FAModal] = useState(false);
   const [authenticatedUser, setAuthenticatedUser] = useState<any>(null);
+  const [authenticatedEmail, setAuthenticatedEmail] = useState<string>('');
   const [isSuperOwnerLoggedIn, setIsSuperOwnerLoggedIn] = useState(false);
+  const [googleAuthError, setGoogleAuthError] = useState<string>('');
+  const isSuperOwnerUser = useMemo(() => {
+    return Boolean(
+      authenticatedUser &&
+      (isSuperOwnerLoggedIn || isSuperOwner(authenticatedUser) || isSuperOwner(authenticatedEmail))
+    );
+  }, [authenticatedUser, isSuperOwnerLoggedIn, authenticatedEmail]);
   const [hasPendingUpdate, setHasPendingUpdate] = useState(false);
   const [showUpdateBanner, setShowUpdateBanner] = useState(false);
   const [remoteAppConfig, setRemoteAppConfig] = useState<AppVersionConfig | null>(null);
-  const [currentAppVersion, setCurrentAppVersion] = useState<string>(() => {
-    if (typeof localStorage !== 'undefined') {
-      return localStorage.getItem('app_installed_version_str') || '1.0.4';
-    }
-    return '1.0.4';
-  });
+  const [remoteVersionCode, setRemoteVersionCode] = useState<number | undefined>(undefined);
+  const [currentAppVersion, setCurrentAppVersion] = useState<string>(() => getBundledWebVersion().version);
   const [isNativeAndroid, setIsNativeAndroid] = useState(() => {
     if (typeof window === 'undefined') return false;
     return Boolean(
@@ -1134,12 +1156,6 @@ export default function App() {
       const update = await checkAppUpdates();
       apkUrl = update.updateUrl || getApkDownloadUrl();
     }
-    if (remoteAppConfig?.latestVersion && !isNativeAndroid) {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem('app_installed_version_str', remoteAppConfig.latestVersion);
-      }
-      setCurrentAppVersion(remoteAppConfig.latestVersion);
-    }
     showNotification('جاري بدء تحميل وتثبيت حزمة الـ APK مباشرة من مستودع GitHub... (تثبيت آمن مع الاحتفاظ بكافة بياناتك)', 'success');
     const res = await installDownloadedAPK(apkUrl);
     if (res.message && res.method !== 'DIRECT_BROWSER') {
@@ -1147,25 +1163,61 @@ export default function App() {
     }
   };
 
+  const handleManualCheckUpdates = async () => {
+    if (isCheckingUpdates) return;
+    setIsCheckingUpdates(true);
+    try {
+      const res = await checkAppUpdates();
+      setCurrentAppVersion(res.currentVersion);
+      setIsNativeAndroid(res.isNativeApp);
+
+      if (!res.verified) {
+        showNotification(res.errorMessage || 'تعذر التحقق من التحديثات حالياً، تأكد من اتصال الإنترنت.', 'error');
+        return;
+      }
+
+      if (res.hasUpdate) {
+        setHasPendingUpdate(true);
+        setRemoteVersionCode(res.latestVersionCode);
+        setRemoteAppConfig({
+          latestVersion: res.latestVersion,
+          apkUrl: res.updateUrl,
+          updateMessage: res.releaseNotes,
+          mandatory: false,
+          updatedAt: res.publishedAt || new Date().toISOString(),
+        });
+        setUpdateBannerMessage(res.releaseNotes || `يتوفر إصدار أحدث v${res.latestVersion}`);
+        setShowUpdateBanner(true);
+        setIsSidebarOpen(false);
+      } else {
+        setHasPendingUpdate(false);
+        setRemoteAppConfig(null);
+        setRemoteVersionCode(undefined);
+        setShowUpdateBanner(false);
+        showNotification(`التطبيق محدث بالفعل على آخر إصدار (v${res.currentVersion})`, 'success');
+      }
+    } catch {
+      showNotification('تعذر التحقق من التحديثات حالياً، تأكد من اتصال الإنترنت.', 'error');
+    } finally {
+      setIsCheckingUpdates(false);
+    }
+  };
+
   const handleUpdateAppNow = async () => {
     if (isNativeAndroid) {
       const update = await checkAppUpdates();
       if (!update.hasUpdate) {
-        showNotification('لم يتم العثور على إصدار APK أحدث حالياً.', 'success');
+        setHasPendingUpdate(false);
+        setShowUpdateBanner(false);
+        showNotification(`التطبيق محدث بالفعل على آخر إصدار (v${update.currentVersion})`, 'success');
         return;
       }
       const result = await installDownloadedAPK(update.updateUrl);
       showNotification(result.message, result.success ? 'success' : 'error');
       return;
     }
-    if (remoteAppConfig?.latestVersion) {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem('app_installed_version_str', remoteAppConfig.latestVersion);
-      }
-      setCurrentAppVersion(remoteAppConfig.latestVersion);
-    }
-    showNotification('جاري تثبيت وتطبيق التحديث الجديد مباشرة من المستودع...', 'success');
-    await applyOTAUpdate(remoteAppConfig?.latestVersion);
+    showNotification('جاري تطبيق التحديث الجديد وإعادة تحميل التطبيق...', 'success');
+    await applyOTAUpdate(remoteAppConfig?.latestVersion, remoteVersionCode);
   };
 
   const [storeName, setStoreName] = useState<string>(() => {
@@ -1753,24 +1805,19 @@ export default function App() {
 
   // 1. Subscribe to client's own activation status in the Cloud
   useEffect(() => {
-    if (!deviceID) return;
-    
-    // Skip subscribing if offline to ensure 100% resilient offline operation
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      return;
-    }
+    if (!deviceID || !isOnline) return;
     
     const unsubscribe = subscribeToDeviceActivation(deviceID, (request) => {
       if (!request) {
-        // Missing request or offline snapshot -> Keep local activation state untouched!
+        // Missing request -> Keep local activation state untouched and reset request state
         setCloudRequest(null);
         return;
       }
 
       setCloudRequest(request);
       
-      // Auto-deactivation ONLY if explicitly rejected by owner while connected
-      if (request.status === 'rejected') {
+      // Auto-deactivation ONLY if explicitly rejected by owner while connected and device currently activated
+      if (request.status === 'rejected' && (isActivated || activationDetails)) {
         performSilentDeactivation();
       }
       
@@ -1784,18 +1831,18 @@ export default function App() {
     });
     
     return () => unsubscribe();
-  }, [deviceID, activationDetails]);
+  }, [deviceID, activationDetails, isActivated, isOnline]);
 
-  // 2. Listen for Google Auth state changes & automatically detect Super Owner or Primary Workspace
+  // 2. Listen for Google Auth state changes & verify role from Firestore Database
   useEffect(() => {
-    const unsubscribe = subscribeToAuth(async (user) => {
+    const unsubscribe = subscribeToAuth(async (user, isOwnerFromDb, _role, resolvedEmail) => {
       setAuthenticatedUser(user);
-      const isOwner = Boolean(user && isSuperOwner(user.email));
+      const effectiveEmail = resolvedEmail || extractUserEmail(user);
+      setAuthenticatedEmail(effectiveEmail);
+      const isOwner = Boolean(
+        user && (isOwnerFromDb || isSuperOwner(user) || isSuperOwner(effectiveEmail))
+      );
       setIsSuperOwnerLoggedIn(isOwner);
-
-      if (isOwner) {
-        ensureDefaultAppVersionConfig().catch(() => {});
-      }
 
       if (user && !isOwner && typeof navigator !== 'undefined' && navigator.onLine) {
         try {
@@ -1811,20 +1858,73 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
-  // 3. Subscribe to all cloud activation requests ONLY when Super Owner is verified via Google Auth
+  const handleRefreshCloudRequests = async () => {
+    if (!isSuperOwnerUser) return;
+    setCloudRequestsError('');
+    try {
+      if (authenticatedUser && typeof authenticatedUser.getIdToken === 'function') {
+        await authenticatedUser.getIdToken(true).catch(() => {});
+      }
+      const list = await fetchAllActivationRequestsOnce();
+      setAllCloudRequests(list);
+    } catch (err: any) {
+      const code = err?.code || '';
+      const msg = code === 'permission-denied'
+        ? 'تم رفض قراءة الطلبات من Firestore. تأكد من تسجيل الدخول بحساب المالك المعتمد (azamfahd25@gmail.com) ومن نشر قواعد الحماية.'
+        : (err?.message || 'تعذر الاتصال بقاعدة البيانات لجلب طلبات التفعيل.');
+      setCloudRequestsError(msg);
+      throw err;
+    }
+  };
+
+  // 3. Subscribe to all cloud activation requests ONLY when Super Owner is verified via Google Auth & Firestore
   useEffect(() => {
-    if (!isSuperOwnerLoggedIn || !authenticatedUser || !isSuperOwner(authenticatedUser.email)) {
+    if (!isSuperOwnerUser || !authenticatedUser) {
       setAllCloudRequests([]);
+      setCloudRequestsError('');
       return;
     }
-    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    if (!isOnline) return;
 
-    const unsubscribe = subscribeToAllActivationRequests((requests) => {
-      setAllCloudRequests(requests);
-    });
+    let cancelled = false;
+    let unsubscribe: (() => void) | null = null;
 
-    return () => unsubscribe();
-  }, [isSuperOwnerLoggedIn, authenticatedUser]);
+    const startSubscription = async () => {
+      try {
+        if (typeof authenticatedUser.getIdToken === 'function') {
+          await authenticatedUser.getIdToken().catch(() => {});
+        }
+      } catch {}
+      if (cancelled) return;
+
+      setCloudRequestsError('');
+      unsubscribe = subscribeToAllActivationRequests(
+        (requests) => {
+          if (!cancelled) {
+            setCloudRequestsError('');
+            setAllCloudRequests(requests);
+          }
+        },
+        (err) => {
+          if (!cancelled) {
+            const code = err?.code || '';
+            setCloudRequestsError(
+              code === 'permission-denied'
+                ? 'تم رفض الصلاحية لقراءة الطلبات. تأكد من أن الحساب الحالي هو حساب المالك المعتمد وأن البريد مؤكد.'
+                : (err?.message || 'تعذر مزامنة طلبات التفعيل السحابية.')
+            );
+          }
+        }
+      );
+    };
+
+    startSubscription();
+
+    return () => {
+      cancelled = true;
+      if (unsubscribe) unsubscribe();
+    };
+  }, [isSuperOwnerUser, authenticatedUser?.uid, isOnline, showOwnerModal]);
 
   useEffect(() => {
     // 1. Auto-request persistent storage for IndexedDB/Dexie on Android/Desktop
@@ -1911,53 +2011,75 @@ export default function App() {
     };
   }, []);
 
-  // Fetch native app version
+  // Sync exact runtime version (Web bundle or Android APK) & verify updates once against repository manifest
   useEffect(() => {
-    if (typeof window !== 'undefined' && (window as any).Capacitor?.isNativePlatform()) {
-      setIsNativeAndroid(true);
-      CapApp.getInfo().then(info => {
+    let active = true;
+    getInstalledVersionInfo()
+      .then((info) => {
+        if (!active) return;
         setCurrentAppVersion(info.version);
-      }).catch(console.warn);
-    }
+        setIsNativeAndroid(info.isNative);
+      })
+      .catch(console.warn);
+
+    checkAppUpdates()
+      .then((res) => {
+        if (!active) return;
+        setCurrentAppVersion(res.currentVersion);
+        setIsNativeAndroid(res.isNativeApp);
+        if (res.verified && res.hasUpdate) {
+          setHasPendingUpdate(true);
+          setRemoteVersionCode(res.latestVersionCode);
+          setRemoteAppConfig({
+            latestVersion: res.latestVersion,
+            apkUrl: res.updateUrl,
+            updateMessage: res.releaseNotes,
+            mandatory: false,
+            updatedAt: res.publishedAt || new Date().toISOString(),
+          });
+          setUpdateBannerMessage(res.releaseNotes || `يتوفر إصدار أحدث v${res.latestVersion}`);
+          setShowUpdateBanner(true);
+        } else {
+          setHasPendingUpdate(false);
+          setShowUpdateBanner(false);
+        }
+      })
+      .catch(console.warn);
+
+    return () => {
+      active = false;
+    };
   }, []);
 
-  // Subscribe to remote app version in Firebase & Check Dual In-App Updates
   useEffect(() => {
-    // 1. Dual In-App update check via GitHub Releases API directly first
-    checkAppUpdates().then((res) => {
-      if (res.hasUpdate) {
-        setHasPendingUpdate(true);
-        setRemoteAppConfig({
-          latestVersion: res.latestVersion,
-          apkUrl: res.updateUrl,
-          updateMessage: res.releaseNotes,
-          mandatory: false,
-          updatedAt: new Date().toISOString()
-        });
-        setUpdateBannerMessage(`🎉 يتوفر تحديث جديد v${res.latestVersion}!\n${res.releaseNotes}`);
-        setShowUpdateBanner(true);
-      }
-    }).catch(console.warn);
-
-    // 2. Fallback / Live Firebase version broadcast
-    const unsub = subscribeToAppVersion((config) => {
-      // Native APK releases are checked against the isolated latest-v2 GitHub channel.
-      // Do not let a stale Firestore version document hide that APK update banner.
-      if (typeof window !== 'undefined' && (window as any).Capacitor?.isNativePlatform()) {
-        return;
-      }
-      if (config) {
-        // Ignore stale/equal Firebase metadata; GitHub Releases is the versioned source of truth.
-        if (config.latestVersion && currentAppVersion && compareSemver(config.latestVersion, currentAppVersion) > 0) {
-          setRemoteAppConfig(config);
-          setHasPendingUpdate(true);
-          setUpdateBannerMessage(config.updateMessage || 'يتوفر تحديث جديد للنظام.');
-          setShowUpdateBanner(true);
-        }
-      }
+    if (!isOnline) return;
+    const unsub = subscribeToOwnerNotices((notices) => {
+      setOwnerNotices(notices);
     });
     return () => unsub();
-  }, [isNativeAndroid, currentAppVersion]);
+  }, [isOnline]);
+
+  const visibleOwnerNotices = useMemo(() => {
+    return ownerNotices.filter((n) => {
+      if (n.isActive === false) return false;
+      if (dismissedNoticeIds.includes(n.id)) return false;
+      const target = (n.targetDeviceId || 'all').trim();
+      if (!target || target === 'all') return true;
+      return Boolean(deviceID && target.toUpperCase() === deviceID.toUpperCase());
+    });
+  }, [ownerNotices, dismissedNoticeIds, deviceID]);
+
+  const handleDismissOwnerNotice = (noticeId: string) => {
+    setDismissedNoticeIds((prev) => {
+      const next = prev.includes(noticeId) ? prev : [...prev, noticeId];
+      try {
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem('dismissed_owner_notices', JSON.stringify(next));
+        }
+      } catch {}
+      return next;
+    });
+  };
 
   const isPopStateRef = useRef<boolean>(false);
 
@@ -2063,7 +2185,7 @@ export default function App() {
       clearTimeout(notificationTimeoutRef.current);
     }
     setNotification({ message, type, action });
-    const duration = action ? 6000 : 3000;
+    const duration = action ? 8000 : (type === 'error' ? 8000 : 3000);
     notificationTimeoutRef.current = setTimeout(() => {
       setNotification(null);
     }, duration);
@@ -2152,10 +2274,6 @@ export default function App() {
       if (rejectingDevice) {
         setRejectingDevice(null);
         setRejectReasonText('');
-        return true;
-      }
-      if (showOwner2FAModal) {
-        setShowOwner2FAModal(false);
         return true;
       }
       if (showOwnerModal) {
@@ -2624,8 +2742,16 @@ export default function App() {
   }, [cloudRequest]);
 
   const handleRequestCloudActivation = async (customDuration?: number, forcedRenewal?: boolean) => {
+    if (!deviceID) {
+      showNotification('جاري تهيئة معرف الجهاز، أعد المحاولة بعد لحظة.', 'error');
+      return;
+    }
     if (!storeName.trim()) {
       showNotification('يرجى إدخال اسم المتجر أولاً!', 'error');
+      return;
+    }
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      showNotification('أنت غير متصل بالإنترنت حالياً. اتصل بالإنترنت لإرسال الطلب السحابي.', 'error');
       return;
     }
 
@@ -2644,16 +2770,21 @@ export default function App() {
     
     setIsSubmittingRequest(true);
     try {
-      await submitActivationRequest(deviceID, storeName, storePhone, reqType, durationToUse);
+      const submitted = await submitActivationRequest(deviceID, storeName, storePhone, reqType, durationToUse);
+      setCloudRequest(submitted);
       showNotification(
         reqType === 'renewal'
           ? 'تم إرسال طلب تجديد وتمديد الاشتراك إلى المدير بنجاح!'
           : 'تم إرسال طلب التفعيل الرقمي بنجاح وهو قيد المراجعة الآن!',
         'success'
       );
-    } catch (e) {
+    } catch (e: any) {
       console.error(e);
-      showNotification('حدث خطأ أثناء إرسال الطلب، يرجى التحقق من اتصالك بالإنترنت والتحميل مجدداً', 'error');
+      const code = e?.code || '';
+      const msg = code === 'permission-denied'
+        ? 'تم رفض إرسال الطلب من قاعدة البيانات (صلاحيات غير كافية). حاول مجدداً بعد لحظات.'
+        : 'حدث خطأ أثناء إرسال الطلب، يرجى التحقق من اتصالك بالإنترنت والمحاولة مجدداً';
+      showNotification(msg, 'error');
     } finally {
       setIsSubmittingRequest(false);
     }
@@ -2677,33 +2808,28 @@ export default function App() {
   const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
   const handleOpenOwnerPortal = () => {
-    if (!authenticatedUser || !isSuperOwnerLoggedIn || !isSuperOwner(authenticatedUser.email)) {
-      showNotification('هذه اللوحة محصورة بحساب مالك النظام المعتمد عبر Google.', 'error');
+    if (!isSuperOwnerUser) {
+      showNotification('هذه اللوحة محصورة بحساب مالك النظام المعتمد عبر Google وقاعدة البيانات.', 'error');
       return;
     }
-    const is2fa = typeof sessionStorage !== 'undefined' && sessionStorage.getItem('owner_2fa_verified') === 'true';
-    if (!is2fa) {
-      setShowOwner2FAModal(true);
-    } else {
-      setShowOwnerModal(true);
-    }
+    setShowOwnerModal(true);
   };
 
   const handleGoogleSignIn = async () => {
+    setGoogleAuthError('');
     try {
-      const { user, isOwner } = await signInWithGoogle();
+      const { user, isOwner, resolvedEmail } = await signInWithGoogle();
+      const effectiveEmail = resolvedEmail || extractUserEmail(user);
+      const confirmedOwner = Boolean(isOwner || isSuperOwner(user) || isSuperOwner(effectiveEmail));
       setAuthenticatedUser(user);
-      setIsSuperOwnerLoggedIn(isOwner);
-      if (isOwner) {
-        showNotification('👑 أهلاً بك مالك النظام! جاري فتح لوحة إدارة البرنامج السحابية الخاصة بك...', 'success');
-        const is2fa = typeof sessionStorage !== 'undefined' && sessionStorage.getItem('owner_2fa_verified') === 'true';
-        if (is2fa) {
-          setShowOwnerModal(true);
-        } else {
-          setShowOwner2FAModal(true);
-        }
+      setAuthenticatedEmail(effectiveEmail);
+      setIsSuperOwnerLoggedIn(confirmedOwner);
+      setGoogleAuthError('');
+      if (confirmedOwner) {
+        showNotification('👑 أهلاً بك مالك النظام! تم التحقق من قاعدة البيانات وجاري فتح لوحة الإدارة السحابية...', 'success');
+        setShowOwnerModal(true);
       } else {
-        showNotification(`☁️ تم ربط حساب Google بنجاح: ${user.email}`, 'success');
+        showNotification(`☁️ تم ربط حساب Google بنجاح: ${effectiveEmail || user.displayName || 'مستخدم Google'}`, 'success');
         if (activationDetails?.licenseKey) {
           const vAlloc = await db.stockAllocations?.toArray().catch(() => []);
           const meta = await publishPrimaryWorkspaceToCloud({
@@ -2712,7 +2838,7 @@ export default function App() {
             subscriptionExpiresAt: activationDetails.expiresAt,
             storeName,
             ownerUid: user.uid,
-            ownerEmail: user.email || '',
+            ownerEmail: effectiveEmail || '',
             ownerDisplayName: user.displayName || '',
             cashBoxes: allCashBoxes,
             appUsers: allAppUsers,
@@ -2727,17 +2853,17 @@ export default function App() {
         }
       }
     } catch (err: any) {
-      showNotification(err?.message || 'تعذر تسجيل الدخول عبر Google، تأكد من الاتصال بالإنترنت.', 'error');
+      const errMessage = err?.message || 'تعذر تسجيل الدخول عبر Google، تأكد من الاتصال بالإنترنت.';
+      setGoogleAuthError(errMessage);
+      showNotification(errMessage, 'error');
     }
   };
 
   const handleGoogleSignOut = async () => {
     await signOutGoogle();
     setAuthenticatedUser(null);
+    setAuthenticatedEmail('');
     setIsSuperOwnerLoggedIn(false);
-    if (typeof sessionStorage !== 'undefined') {
-      sessionStorage.removeItem('owner_2fa_verified');
-    }
     showNotification('تم تسجيل الخروج من حساب Google بنجاح.', 'success');
   };
 
@@ -2763,7 +2889,7 @@ export default function App() {
         subscriptionExpiresAt: activationDetails.expiresAt,
         storeName,
         ownerUid: authenticatedUser.uid,
-        ownerEmail: authenticatedUser.email || '',
+        ownerEmail: extractUserEmail(authenticatedUser, authenticatedEmail) || '',
         ownerDisplayName: authenticatedUser.displayName || '',
         cashBoxes: allCashBoxes,
         appUsers: allAppUsers,
@@ -2863,13 +2989,20 @@ export default function App() {
   };
 
   const handleApproveCloudRequest = async (req: ActivationRequest, duration: number) => {
+    setProcessingCloudRequestId(req.deviceId);
     try {
       const key = generateLicenseKey(req.deviceId, duration);
       await approveRequestInCloud(req.deviceId, duration, key);
-      showNotification(`تمت الموافقة وتوليد الترخيص لـ ${req.storeName} بنجاح!`, 'success');
-    } catch (e) {
+      showNotification(`تمت الموافقة وتوليد الترخيص لـ ${req.storeName || req.deviceId} بنجاح!`, 'success');
+      await handleRefreshCloudRequests().catch(() => {});
+    } catch (e: any) {
       console.error(e);
-      showNotification('حدث خطأ أثناء الموافقة على الطلب في السحابة', 'error');
+      const msg = e?.code === 'permission-denied'
+        ? 'تم رفض العملية: تأكد من تسجيل الدخول بحساب المالك المعتمد.'
+        : (e?.message || 'حدث خطأ أثناء الموافقة على الطلب في السحابة');
+      showNotification(msg, 'error');
+    } finally {
+      setProcessingCloudRequestId(null);
     }
   };
 
@@ -2880,14 +3013,19 @@ export default function App() {
 
   const confirmRejectCloudRequest = async () => {
     if (!rejectingDevice) return;
+    const target = rejectingDevice;
+    setProcessingCloudRequestId(target.deviceId);
     try {
-      await rejectRequestInCloud(rejectingDevice.deviceId, rejectReasonText || 'تم إلغاء تفعيل الترخيص من قبل الإدارة لسبب غير محدد');
-      showNotification(`تم تجميد وإلغاء ترخيص ${rejectingDevice.storeName} بنجاح`, 'success');
+      await rejectRequestInCloud(target.deviceId, rejectReasonText || 'تم إلغاء تفعيل الترخيص من قبل الإدارة لسبب غير محدد');
+      showNotification(`تم تجميد وإلغاء ترخيص ${target.storeName || target.deviceId} بنجاح`, 'success');
       setRejectingDevice(null);
       setRejectReasonText('');
-    } catch (e) {
+      await handleRefreshCloudRequests().catch(() => {});
+    } catch (e: any) {
       console.error(e);
-      showNotification('حدث خطأ أثناء إلغاء الترخيص', 'error');
+      showNotification(e?.message || 'حدث خطأ أثناء إلغاء أو رفض الطلب', 'error');
+    } finally {
+      setProcessingCloudRequestId(null);
     }
   };
 
@@ -2896,12 +3034,21 @@ export default function App() {
       title: 'حذف طلب تفعيل من السحابة',
       message: 'هل أنت متأكد من حذف هذا الطلب بالكامل من السحابة؟ لا يمكن التراجع عن هذا الإجراء.',
       onConfirm: async () => {
+        setProcessingCloudRequestId(deviceId);
         try {
           await deleteRequestFromCloud(deviceId);
+          if (deviceId === deviceID) {
+            setCloudRequest(null);
+          }
           showNotification('تم حذف طلب التفعيل من السحابة', 'success');
-        } catch (e) {
+          if (isSuperOwnerUser) {
+            await handleRefreshCloudRequests().catch(() => {});
+          }
+        } catch (e: any) {
           console.error(e);
-          showNotification('حدث خطأ أثناء حذف الطلب', 'error');
+          showNotification(e?.message || 'حدث خطأ أثناء حذف الطلب', 'error');
+        } finally {
+          setProcessingCloudRequestId(null);
         }
         setConfirmAction(null);
       }
@@ -6805,6 +6952,35 @@ export default function App() {
             </div>
           </div>
 
+          {visibleOwnerNotices.slice(0, 2).map((notice) => (
+            <div
+              key={`trial-notice-${notice.id}`}
+              className={`p-3.5 rounded-2xl border text-right space-y-1.5 ${
+                notice.priority === 'important'
+                  ? 'bg-rose-950/60 border-rose-500/50 text-rose-100'
+                  : notice.priority === 'warning'
+                    ? 'bg-amber-950/60 border-amber-500/50 text-amber-100'
+                    : 'bg-sky-950/60 border-sky-500/50 text-sky-100'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleDismissOwnerNotice(notice.id)}
+                  className="text-[11px] opacity-75 hover:opacity-100 cursor-pointer"
+                  title="إخفاء الملاحظة"
+                >
+                  ✕
+                </button>
+                <div className="flex items-center gap-1.5 font-black text-xs">
+                  <span>{notice.title}</span>
+                  <Megaphone className="w-3.5 h-3.5 shrink-0" />
+                </div>
+              </div>
+              <p className="text-[11px] leading-relaxed opacity-90 whitespace-pre-line">{notice.message}</p>
+            </div>
+          ))}
+
           {/* Device ID Card */}
           <div className="bg-slate-950 border border-slate-800/60 rounded-2xl p-4 space-y-1.5">
             <p className="text-[10px] font-black text-slate-400 uppercase tracking-wider text-right">معرّف الجهاز الفريد (Device ID)</p>
@@ -6881,13 +7057,38 @@ export default function App() {
                 <div className="bg-emerald-950/40 border border-emerald-900/50 rounded-2xl p-4 space-y-3 text-right">
                   <div className="flex items-center gap-2 text-emerald-400">
                     <CheckCircle2 className="w-5 h-5 animate-bounce" />
-                    <h4 className="text-sm font-black">تهانينا! تمت الموافقة بنجاح 🎉</h4>
+                    <h4 className="text-sm font-black">
+                      {activationDetails?.licenseKey === cloudRequest.licenseKey
+                        ? 'تم تطبيق هذا الترخيص مسبقاً وانتهت مدته'
+                        : 'تهانينا! تمت الموافقة بنجاح 🎉'}
+                    </h4>
                   </div>
                   <p className="text-xs text-emerald-200/80 leading-relaxed font-bold">
-                    تم إصدار ترخيص معتمد لجهازك سحابياً. يقوم النظام الآن بفتح وتنشيط البرنامج تلقائياً...
+                    {activationDetails?.licenseKey === cloudRequest.licenseKey
+                      ? 'يمكنك إرسال طلب تجديد وتمديد جديد إلى مالك البرنامج ليصدر لك مفتاحاً جديداً.'
+                      : 'تم إصدار ترخيص معتمد لجهازك سحابياً. يقوم النظام الآن بفتح وتنشيط البرنامج تلقائياً...'}
                   </p>
                   <div className="p-2.5 bg-slate-950 rounded-xl font-mono text-center text-[11px] text-emerald-400 border border-emerald-900/40">
                     {cloudRequest.licenseKey}
+                  </div>
+                  <div className="flex gap-2">
+                    {cloudRequest.licenseKey && activationDetails?.licenseKey !== cloudRequest.licenseKey && (
+                      <button
+                        type="button"
+                        onClick={() => handleActivateApp(cloudRequest.licenseKey, true)}
+                        className="flex-1 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold cursor-pointer"
+                      >
+                        تنشيط فوري ⚡
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={isSubmittingRequest}
+                      onClick={() => handleRequestCloudActivation(requestedRenewalDuration, true)}
+                      className="flex-1 py-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white rounded-xl text-xs font-bold cursor-pointer"
+                    >
+                      {isSubmittingRequest ? 'جاري الإرسال...' : 'طلب تجديد وتمديد جديد 📡'}
+                    </button>
                   </div>
                 </div>
               )}
@@ -7105,14 +7306,15 @@ export default function App() {
                     </button>
                   ) : (
                     <>
-                      {isSuperOwnerLoggedIn && isSuperOwner(authenticatedUser.email) && (
+                      {isSuperOwnerUser && (
                         <button
                           type="button"
                           onClick={handleOpenOwnerPortal}
                           className="flex-1 py-2.5 px-4 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 rounded-xl text-xs font-black shadow-lg transition-all cursor-pointer flex items-center justify-center gap-1.5"
+                          title="نافذة إدارة البرنامج"
                         >
                           <Crown className="w-4 h-4" />
-                          <span>لوحة تحكم المالك 👑</span>
+                          <span>نافذة المالك</span>
                         </button>
                       )}
                       <button
@@ -7120,42 +7322,166 @@ export default function App() {
                         onClick={handleGoogleSignOut}
                         className="px-3 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-bold cursor-pointer"
                       >
-                        خروج ({authenticatedUser.email?.split('@')[0]})
+                        خروج ({(extractUserEmail(authenticatedUser, authenticatedEmail) || authenticatedUser.displayName || 'Google').split('@')[0]})
                       </button>
                     </>
                   )}
                 </div>
+                {googleAuthError && (
+                  <div className="p-3 bg-rose-950/80 border border-rose-500/40 rounded-xl text-right space-y-2">
+                    <p className="text-[11px] font-bold text-rose-200 leading-relaxed">{googleAuthError}</p>
+                    {typeof window !== 'undefined' && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(window.location.hostname);
+                            showNotification('تم نسخ اسم النطاق إلى الحافظة ✅', 'success');
+                          }}
+                          className="px-2.5 py-1 bg-rose-500/20 hover:bg-rose-500/30 text-rose-100 border border-rose-400/30 rounded-lg text-[10px] font-black cursor-pointer"
+                        >
+                          نسخ النطاق ({window.location.hostname})
+                        </button>
+                        <a
+                          href={window.location.href}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-2.5 py-1 bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/30 rounded-lg text-[10px] font-black"
+                        >
+                          فتح في تبويب مستقل ↗
+                        </a>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </div>
         </div>
 
-        <OwnerSecurityVerificationModal
-          isOpen={showOwner2FAModal}
-          onClose={() => setShowOwner2FAModal(false)}
-          currentUser={authenticatedUser}
-          onSuccess={() => setShowOwnerModal(true)}
-          showNotification={showNotification}
-        />
+        {notification && (
+          <div
+            className={`fixed top-4 left-4 right-4 z-[160] p-4 rounded-2xl shadow-2xl flex items-center gap-3 max-w-md mx-auto ${
+              notification.type === 'success'
+                ? 'bg-slate-900 border border-slate-700 text-white'
+                : 'bg-red-600 text-white'
+            }`}
+          >
+            {notification.type === 'success' ? (
+              <CheckCircle2 className="text-emerald-400 shrink-0 w-5 h-5" />
+            ) : (
+              <AlertCircle className="shrink-0 w-5 h-5 text-white" />
+            )}
+            <p className="font-bold text-xs sm:text-sm leading-relaxed">{notification.message}</p>
+          </div>
+        )}
+
         <OwnerDashboardModal
           isOpen={showOwnerModal}
           onClose={() => setShowOwnerModal(false)}
           currentUser={authenticatedUser}
           allCloudRequests={allCloudRequests}
+          requestsError={cloudRequestsError}
+          onRefreshRequests={handleRefreshCloudRequests}
+          processingDeviceId={processingCloudRequestId}
           onApproveRequest={(req, dur) => handleApproveCloudRequest(req, dur)}
           onRejectRequest={(devId, sName) => handleRejectCloudRequest(devId, sName)}
           onDeleteRequest={(devId) => handleDeleteCloudRequest(devId)}
           onSignOut={handleGoogleSignOut}
           showNotification={showNotification}
-          onVersionPublished={(newConfig) => {
-            setRemoteAppConfig(newConfig);
-            if (newConfig.latestVersion && newConfig.latestVersion !== currentAppVersion) {
-              setHasPendingUpdate(true);
-              setUpdateBannerMessage(newConfig.updateMessage || 'يتوفر تحديث جديد للنظام.');
-              setShowUpdateBanner(true);
-            }
-          }}
         />
+
+        {confirmAction && (
+          <div className="fixed inset-0 bg-black/50 z-[140] flex items-center justify-center p-4">
+            <div className="bg-white w-full max-w-sm rounded-3xl p-6 space-y-4 shadow-2xl text-right" dir="rtl">
+              <h3 className="text-xl font-bold text-slate-800">{confirmAction.title}</h3>
+              <p className="text-slate-500 text-sm leading-relaxed">{confirmAction.message}</p>
+              <div className="flex flex-col gap-2 pt-2">
+                <div className="flex gap-2">
+                  <Button className="flex-1" variant="danger" onClick={confirmAction.onConfirm}>
+                    {confirmAction.confirmLabel || 'تأكيد'}
+                  </Button>
+                  <Button className="flex-1" variant="secondary" onClick={() => {
+                    if (confirmAction.onCancel) confirmAction.onCancel();
+                    setConfirmAction(null);
+                  }}>إلغاء</Button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {rejectingDevice && (
+          <div className="fixed inset-0 bg-black/60 z-[140] flex items-center justify-center p-4 backdrop-blur-xs">
+            <div className="bg-white w-full max-w-md rounded-3xl p-6 space-y-5 shadow-2xl text-right" dir="rtl">
+              <div className="flex items-center gap-2 justify-start border-b border-slate-100 pb-3">
+                <div className="w-9 h-9 rounded-full bg-rose-50 flex items-center justify-center text-rose-600">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-black text-slate-800">تجميد ترخيص العميل وحظر البرنامج 🔒</h3>
+                  <p className="text-[11px] text-slate-400 font-bold">اسم المتجر: {rejectingDevice.storeName}</p>
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                <label className="text-xs font-extrabold text-slate-500 block">اختر سبب تجميد التفعيل السريع:</label>
+                <div className="grid grid-cols-1 gap-2">
+                  {[
+                    'انتهت فترة الاشتراك التجريبي أو السنوي للبرنامج ولم يتم التجديد.',
+                    'تم تجميد الترخيص مؤقتاً لعدم سداد المستحقات المالية.',
+                    'مخالفة بنود الاستخدام ومحاولة تشغيل الترخيص على جهاز آخر.',
+                    'بناءً على طلب مباشر من صاحب المتجر لإيقاف أو نقل الخدمة.',
+                  ].map((reason, index) => (
+                    <button
+                      key={`trial-reject-reason-${index}`}
+                      type="button"
+                      onClick={() => setRejectReasonText(reason)}
+                      className={`p-2.5 text-xs text-right rounded-xl border font-bold transition-all ${
+                        rejectReasonText === reason 
+                          ? 'bg-rose-50 border-rose-300 text-rose-700 shadow-xs' 
+                          : 'bg-slate-50 border-slate-100 text-slate-600 hover:bg-slate-100/50'
+                      }`}
+                    >
+                      {reason}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="space-y-1.5 pt-2">
+                  <label className="text-xs font-extrabold text-slate-500 block">أو اكتب نصاً مخصصاً يظهر للعميل:</label>
+                  <textarea
+                    value={rejectReasonText}
+                    onChange={(e) => setRejectReasonText(e.target.value)}
+                    placeholder="اكتب هنا سبب إيقاف التفعيل بالتفصيل..."
+                    rows={3}
+                    className="w-full p-3 text-xs bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-rose-300 focus:bg-white font-medium text-slate-700 transition-colors resize-none"
+                  />
+                </div>
+              </div>
+
+              <div className="flex gap-2.5 pt-2 border-t border-slate-100">
+                <button 
+                  type="button"
+                  onClick={confirmRejectCloudRequest}
+                  className="flex-1 py-2.5 bg-rose-600 hover:bg-rose-700 active:scale-98 text-white rounded-xl text-xs font-bold transition-all shadow-md shadow-rose-600/10 cursor-pointer"
+                >
+                  تأكيد إلغاء التفعيل وحظر الجهاز 🚫
+                </button>
+                <button 
+                  type="button"
+                  onClick={() => {
+                    setRejectingDevice(null);
+                    setRejectReasonText('');
+                  }}
+                  className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl text-xs font-bold transition-all cursor-pointer"
+                >
+                  تراجع وإلغاء
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -7415,29 +7741,27 @@ export default function App() {
               isLocked={Boolean(permissionsEnabled && protectedActions?.smart_import)}
             />
             <SidebarButton 
-              active={showCheckUpdatesModal} 
-              onClick={() => {
-                setShowCheckUpdatesModal(true);
-                setIsSidebarOpen(false);
-              }} 
-              icon={<RefreshCw className={`w-4 h-4 ${hasPendingUpdate ? 'text-amber-500 animate-spin' : 'text-emerald-500'}`} />} 
-              label="فحص تحديثات الـ APK 🚀" 
-              badge={hasPendingUpdate ? "إصدار جديد" : undefined}
-              badgeColor={hasPendingUpdate ? "red" : "emerald"}
+              active={false} 
+              onClick={handleManualCheckUpdates} 
+              icon={
+                <RefreshCw
+                  className={`w-4 h-4 ${
+                    isCheckingUpdates
+                      ? 'animate-spin text-emerald-600'
+                      : hasPendingUpdate
+                        ? 'text-amber-500'
+                        : 'text-emerald-500'
+                  }`}
+                />
+              } 
+              label={isCheckingUpdates ? 'جاري الفحص...' : 'فحص التحديث'} 
+              badge={
+                hasPendingUpdate && remoteAppConfig?.latestVersion
+                  ? `جديد v${remoteAppConfig.latestVersion}`
+                  : `v${currentAppVersion}`
+              }
+              badgeColor={hasPendingUpdate ? 'amber' : 'emerald'}
             />
-            {authenticatedUser && isSuperOwnerLoggedIn && isSuperOwner(authenticatedUser.email) && (
-              <SidebarButton
-                active={showOwnerModal}
-                onClick={() => {
-                  setIsSidebarOpen(false);
-                  handleOpenOwnerPortal();
-                }}
-                icon={<Crown className="w-4 h-4 text-amber-500" />}
-                label="لوحة تحكم المالك 👑"
-                badge="المالك"
-                badgeColor="amber"
-              />
-            )}
           </div>
 
         </nav>
@@ -7504,34 +7828,6 @@ export default function App() {
             </button>
           </div>
           
-          {/* GitHub Update Direct Check Bar */}
-          <button
-            onClick={() => {
-              setShowCheckUpdatesModal(true);
-              setIsSidebarOpen(false);
-            }}
-            className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl transition-all mt-2 cursor-pointer shadow-sm bg-gradient-to-r from-slate-900 via-slate-900 to-emerald-950 hover:from-slate-800 hover:to-emerald-900 text-white border border-emerald-500/40 font-bold"
-          >
-            <div className="flex items-center gap-2">
-              <div className="p-1.5 rounded-lg bg-emerald-500/20 text-emerald-400">
-                <RefreshCw className={`w-3.5 h-3.5 ${hasPendingUpdate ? 'animate-spin text-amber-400' : ''}`} />
-              </div>
-              <div className="text-right">
-                <span className="text-[10px] font-black block leading-none text-white">
-                  فحص تحديثات الـ APK المباشرة
-                </span>
-                <span className="text-[8px] block font-medium mt-0.5 text-emerald-300">
-                  {hasPendingUpdate ? '🚀 يتوفر إصدار جديد جاهز للتحميل' : 'فحص فوري للنسخة وتنزيل الـ APK المباشر'}
-                </span>
-              </div>
-            </div>
-            <span className={`text-[8px] font-black px-1.5 py-0.5 rounded-full ${
-              hasPendingUpdate ? 'bg-amber-400 text-slate-950 animate-pulse' : 'bg-emerald-500/20 text-emerald-300'
-            }`}>
-              {hasPendingUpdate ? 'تحديث' : 'فحص'}
-            </span>
-          </button>
-
           {/* زر تثبيت البرنامج وتحميل APK بجانب الإعدادات - يظهر فقط لمتصفح الويب والـ PWA ويختفي داخل تطبيق الـ APK */}
           {!isStandaloneMode && !isNativeAndroid && (
             <button 
@@ -7744,15 +8040,20 @@ export default function App() {
                 )}
               </button>
             )}
-            {authenticatedUser && isSuperOwnerLoggedIn && isSuperOwner(authenticatedUser.email) && (
+            {isSuperOwnerUser && (
               <button
                 type="button"
                 onClick={handleOpenOwnerPortal}
-                className="px-2.5 py-1.5 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-white rounded-xl shadow-sm transition-all cursor-pointer flex items-center gap-1 text-[11px] font-black"
-                title="لوحة تحكم وإدارة مالك البرنامج"
+                className="px-2.5 py-1.5 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 rounded-xl shadow-sm transition-all cursor-pointer flex items-center gap-1 text-[11px] font-black"
+                title="نافذة إدارة البرنامج"
               >
                 <Crown className="w-3.5 h-3.5 shrink-0" />
-                <span className="hidden sm:inline">لوحة المالك</span>
+                <span>نافذة المالك</span>
+                {allCloudRequests.filter(r => r.status === 'pending').length > 0 && (
+                  <span className="px-1.5 py-0.2 bg-rose-600 text-white rounded-full text-[9px] font-mono">
+                    {allCloudRequests.filter(r => r.status === 'pending').length}
+                  </span>
+                )}
               </button>
             )}
             <button
@@ -7763,7 +8064,7 @@ export default function App() {
                   ? 'bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border-indigo-200 shadow-xs'
                   : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200/80'
               }`}
-              title={authenticatedUser ? `متصل كـ ${authenticatedUser.email} (اضغط لإدارة الحساب ومساحة العمل)` : 'تسجيل الدخول بحساب Google ومساحة العمل'}
+              title={authenticatedUser ? `متصل كـ ${extractUserEmail(authenticatedUser, authenticatedEmail) || authenticatedUser.displayName || 'Google'} (اضغط لإدارة الحساب ومساحة العمل)` : 'تسجيل الدخول بحساب Google ومساحة العمل'}
             >
               {authenticatedUser?.photoURL ? (
                 <img src={authenticatedUser.photoURL} alt="Google" className="w-4 h-4 rounded-full border border-indigo-300 object-cover" />
@@ -7782,33 +8083,39 @@ export default function App() {
       </header>
 
       <main className="p-4 max-w-lg mx-auto pb-10">
-        {authenticatedUser && isSuperOwnerLoggedIn && isSuperOwner(authenticatedUser.email) && (
-          <div className="mb-4 bg-gradient-to-r from-slate-900 via-slate-800 to-amber-950 border border-amber-500/40 rounded-2xl p-3.5 text-white shadow-lg flex flex-wrap items-center justify-between gap-2.5 text-right">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-400/40 flex items-center justify-center shrink-0">
-                <Crown className="w-5 h-5 text-amber-400" />
-              </div>
-              <div className="min-w-0">
-                <p className="text-xs font-black text-amber-300 flex items-center gap-1.5">
-                  <span>وضع المالك العام مفعل</span>
-                  {allCloudRequests.filter(r => r.status === 'pending').length > 0 && (
-                    <span className="px-1.5 py-0.5 bg-rose-500 text-white rounded-md text-[10px]">
-                      {allCloudRequests.filter(r => r.status === 'pending').length} طلب معلق
-                    </span>
-                  )}
-                </p>
-                <p className="text-[10px] text-slate-300 truncate">{authenticatedUser.email}</p>
+        {visibleOwnerNotices.map((notice) => (
+          <div
+            key={`main-notice-${notice.id}`}
+            className={`mb-4 rounded-2xl p-3.5 border shadow-xs text-right space-y-1.5 ${
+              notice.priority === 'important'
+                ? 'bg-rose-50 border-rose-200 text-rose-950'
+                : notice.priority === 'warning'
+                  ? 'bg-amber-50 border-amber-200 text-amber-950'
+                  : 'bg-sky-50 border-sky-200 text-sky-950'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => handleDismissOwnerNotice(notice.id)}
+                className="px-2 py-0.5 rounded-lg text-[10px] font-black bg-white/80 hover:bg-white border border-black/10 cursor-pointer shrink-0"
+              >
+                تمت القراءة ✕
+              </button>
+              <div className="flex items-center gap-1.5 font-black text-xs">
+                <span>{notice.title}</span>
+                <Megaphone className={`w-4 h-4 shrink-0 ${
+                  notice.priority === 'important'
+                    ? 'text-rose-600'
+                    : notice.priority === 'warning'
+                      ? 'text-amber-600'
+                      : 'text-sky-600'
+                }`} />
               </div>
             </div>
-            <button
-              type="button"
-              onClick={handleOpenOwnerPortal}
-              className="px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-xl text-[11px] font-black transition-all cursor-pointer shrink-0"
-            >
-              إدارة المستخدمين والتفعيلات والسحابة 👑
-            </button>
+            <p className="text-xs leading-relaxed font-medium whitespace-pre-line">{notice.message}</p>
           </div>
-        )}
+        ))}
         {false ? null : (
           <>
             {/* 1. Free Trial Banner */}
@@ -8187,6 +8494,8 @@ export default function App() {
                 workspaceEntitlement={workspaceEntitlement}
                 workspaceMeta={workspaceMeta}
                 authenticatedUser={authenticatedUser}
+                authenticatedEmail={authenticatedEmail}
+                isOwnerVerified={isSuperOwnerUser}
                 isSyncingWorkspace={isSyncingWorkspace}
                 onGoogleSignIn={handleGoogleSignIn}
                 onGoogleSignOut={handleGoogleSignOut}
@@ -8204,7 +8513,9 @@ export default function App() {
                 handleDeactivateApp={handleDeactivateApp}
                 onOpenExcelSyncCenter={() => setShowExcelSyncModal(true)}
                 onOpenSecureExport={() => setShowSecureBackupModal(true)}
-                onOpenCheckUpdatesModal={() => setShowCheckUpdatesModal(true)}
+                onCheckForUpdates={handleManualCheckUpdates}
+                isCheckingUpdates={isCheckingUpdates}
+                hasPendingUpdate={hasPendingUpdate}
                 currentAppVersion={currentAppVersion}
                 latestCloudVersion={remoteAppConfig?.latestVersion}
               />
@@ -8247,7 +8558,7 @@ export default function App() {
               initial={{ opacity: 0, y: -50 }}
               animate={{ opacity: 1, y: 20 }}
               exit={{ opacity: 0, y: -50 }}
-              className={`fixed top-4 left-4 right-4 z-[100] p-4 rounded-2xl shadow-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 max-w-md mx-auto transition-all ${
+              className={`fixed top-4 left-4 right-4 z-[160] p-4 rounded-2xl shadow-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 max-w-md mx-auto transition-all ${
                 notification.type === 'success' 
                   ? 'bg-slate-900 border border-slate-800 text-white' 
                   : 'bg-red-600 text-white'
@@ -8277,7 +8588,7 @@ export default function App() {
           )}
 
           {confirmAction && (
-            <div key="modal-confirm" className="fixed inset-0 bg-black/50 z-[90] flex items-center justify-center p-4">
+            <div key="modal-confirm" className="fixed inset-0 bg-black/50 z-[140] flex items-center justify-center p-4">
               <motion.div 
                 initial={{ scale: 0.9, opacity: 0 }}
                 animate={{ scale: 1, opacity: 1 }}
@@ -8315,7 +8626,7 @@ export default function App() {
           )}
 
           {rejectingDevice && (
-            <div key="modal-reject-reason" className="fixed inset-0 bg-black/60 z-[90] flex items-center justify-center p-4 backdrop-blur-xs">
+            <div key="modal-reject-reason" className="fixed inset-0 bg-black/60 z-[140] flex items-center justify-center p-4 backdrop-blur-xs">
               <motion.div 
                 initial={{ scale: 0.9, opacity: 0 }}
                 animate={{ scale: 1, opacity: 1 }}
@@ -9368,11 +9679,12 @@ export default function App() {
           />
         )}
 
-        {/* راية تنبيه التحديثات والإصدارات الجديدة */}
+        {/* راية تنبيه التحديثات والإصدارات الجديدة (الواجهة الموحدة الوحيدة للتحديث) */}
         <UpdateNotificationBanner 
           key="global-update-notification-banner"
           show={showUpdateBanner}
           updateMessage={updateBannerMessage}
+          currentVersion={currentAppVersion}
           versionName={remoteAppConfig?.latestVersion}
           isNativeAndroid={isNativeAndroid}
           onUpdateNow={handleUpdateAppNow}
@@ -9390,23 +9702,14 @@ export default function App() {
           isStandalone={isStandaloneMode}
         />
 
-        {/* نافذة فحص التحديثات المباشرة من GitHub */}
-        <CheckUpdatesModal
-          key="global-check-updates-modal"
-          isOpen={showCheckUpdatesModal}
-          onClose={() => setShowCheckUpdatesModal(false)}
-          onUpdateDetected={(res) => {
-            setHasPendingUpdate(res.hasUpdate);
-          }}
-        />
-
         {/* نافذة إدارة حساب Google ومساحة العمل */}
         <GoogleAccountModal
           key="global-google-account-modal"
           isOpen={showGoogleAccountModal}
           onClose={() => setShowGoogleAccountModal(false)}
           authenticatedUser={authenticatedUser}
-          isSuperOwnerLoggedIn={isSuperOwnerLoggedIn}
+          resolvedEmail={authenticatedEmail}
+          isSuperOwnerLoggedIn={isSuperOwnerUser}
           isSuperOwner={isSuperOwner}
           onGoogleSignIn={handleGoogleSignIn}
           onGoogleSignOut={handleGoogleSignOut}
@@ -9421,36 +9724,20 @@ export default function App() {
           showNotification={showNotification}
         />
 
-        {/* التحقق الأمني الثنائي الإضافي للمالك (2FA / PIN) */}
-        <OwnerSecurityVerificationModal
-          isOpen={showOwner2FAModal}
-          onClose={() => setShowOwner2FAModal(false)}
-          currentUser={authenticatedUser}
-          onSuccess={() => {
-            setShowOwnerModal(true);
-          }}
-          showNotification={showNotification}
-        />
-
-        {/* لوحة تحكم وإدارة المالك الشاملة (عصام فهد) */}
+        {/* لوحة تحكم وإدارة المالك الشاملة (أستاذ عزام) */}
         <OwnerDashboardModal
           isOpen={showOwnerModal}
           onClose={() => setShowOwnerModal(false)}
           currentUser={authenticatedUser}
           allCloudRequests={allCloudRequests}
+          requestsError={cloudRequestsError}
+          onRefreshRequests={handleRefreshCloudRequests}
+          processingDeviceId={processingCloudRequestId}
           onApproveRequest={(req, dur) => handleApproveCloudRequest(req, dur)}
           onRejectRequest={(devId, sName) => handleRejectCloudRequest(devId, sName)}
           onDeleteRequest={(devId) => handleDeleteCloudRequest(devId)}
           onSignOut={handleGoogleSignOut}
           showNotification={showNotification}
-          onVersionPublished={(newConfig) => {
-            setRemoteAppConfig(newConfig);
-            if (newConfig.latestVersion && newConfig.latestVersion !== currentAppVersion) {
-              setHasPendingUpdate(true);
-              setUpdateBannerMessage(newConfig.updateMessage || 'يتوفر تحديث جديد للنظام.');
-              setShowUpdateBanner(true);
-            }
-          }}
         />
 
         {/* إشعار وزر تنزيل الملف الفوري المباشر */}

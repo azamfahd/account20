@@ -2,14 +2,15 @@ import React from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { X, User, Cloud, Crown, LogOut, CheckCircle2, ShieldCheck, Copy } from 'lucide-react';
 import { Button } from '../ui/Button';
-import { CLOUD_PROJECT_ID } from '../../services/firebase';
+import { CLOUD_PROJECT_ID, extractUserEmail } from '../../services/firebase';
 
 interface GoogleAccountModalProps {
   isOpen: boolean;
   onClose: () => void;
   authenticatedUser: any;
+  resolvedEmail?: string;
   isSuperOwnerLoggedIn: boolean;
-  isSuperOwner: (email?: string | null) => boolean;
+  isSuperOwner: (emailOrUser?: any) => boolean;
   onGoogleSignIn: () => void;
   onGoogleSignOut: () => void;
   onSyncWorkspaceNow: () => void;
@@ -24,6 +25,7 @@ export const GoogleAccountModal: React.FC<GoogleAccountModalProps> = ({
   isOpen,
   onClose,
   authenticatedUser,
+  resolvedEmail,
   isSuperOwnerLoggedIn,
   isSuperOwner,
   onGoogleSignIn,
@@ -37,7 +39,10 @@ export const GoogleAccountModal: React.FC<GoogleAccountModalProps> = ({
 }) => {
   if (!isOpen) return null;
 
-  const isOwner = authenticatedUser && isSuperOwnerLoggedIn && isSuperOwner(authenticatedUser.email);
+  const displayEmail = extractUserEmail(authenticatedUser, resolvedEmail);
+  const isOwner = Boolean(
+    authenticatedUser && (isSuperOwnerLoggedIn || isSuperOwner(authenticatedUser) || isSuperOwner(displayEmail))
+  );
   const code = workspaceMeta?.workspaceCode || workspaceEntitlement?.workspaceCode;
 
   return (
@@ -87,7 +92,7 @@ export const GoogleAccountModal: React.FC<GoogleAccountModalProps> = ({
                   )}
                   <div className="min-w-0 flex-1">
                     <p className="font-black text-slate-900 text-sm truncate">{authenticatedUser.displayName || 'مستخدم Google'}</p>
-                    <p className="text-xs font-mono text-slate-500 truncate">{authenticatedUser.email}</p>
+                    <p className="text-xs font-mono text-slate-500 truncate">{displayEmail || 'حساب Google مرتبط'}</p>
                     <span className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-black">
                       <CheckCircle2 className="w-3 h-3" /> متصل سحابياً ✅
                     </span>
@@ -113,7 +118,7 @@ export const GoogleAccountModal: React.FC<GoogleAccountModalProps> = ({
                       className="w-full py-2.5 bg-slate-950 hover:bg-slate-900 text-amber-400 font-black text-xs rounded-xl shadow transition-all cursor-pointer flex items-center justify-center gap-1.5"
                     >
                       <Crown className="w-4 h-4" />
-                      <span>فتح لوحة إدارة المالك الشاملة 👑</span>
+                      <span>نافذة إدارة البرنامج (نافذة المالك)</span>
                     </button>
                   </div>
                 )}

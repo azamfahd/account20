@@ -5,25 +5,43 @@ import {
   doc, 
   setDoc, 
   getDoc, 
-  updateDoc, 
+  getDocs,
   deleteDoc, 
   onSnapshot, 
   collection, 
   query, 
-  orderBy,
   setLogLevel
 } from 'firebase/firestore';
 import {
   getAuth,
   signInWithPopup,
   signInWithRedirect,
+  signInWithCredential,
   getRedirectResult,
+  getAdditionalUserInfo,
   GoogleAuthProvider,
   signOut as firebaseSignOut,
   onAuthStateChanged,
   type User
 } from 'firebase/auth';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import firebaseConfig from '../../firebase-applet-config.json';
+
+interface NativeGoogleAuthResult {
+  idToken: string;
+  email?: string;
+  displayName?: string;
+  photoUrl?: string;
+}
+
+interface NativeGoogleAuthPlugin {
+  signIn(options?: { webClientId?: string }): Promise<NativeGoogleAuthResult>;
+  signOut(): Promise<void>;
+  getSigningSha1(): Promise<{ sha1: string }>;
+}
+
+const NativeGoogleAuth = registerPlugin<NativeGoogleAuthPlugin>('NativeGoogleAuth');
+const ANDROID_WEB_CLIENT_ID = '215196388756-amn359v7k8tfa50q26kqjtophqcidii3.apps.googleusercontent.com';
 
 // Suppress non-critical connection retry warnings in offline/sandbox environments
 try {
@@ -63,39 +81,240 @@ export function getCloudAuth(): any {
   return authInstance;
 }
 
-export const cloudAuth = null;
-export const googleAuthProvider = null;
-
 export const OWNER_EMAIL = 'azamfahd25@gmail.com';
 
 /**
- * Checks if a given email is the system Super Owner
+ * Safely extracts a user's email from Firebase User, providerData, or fallback string.
  */
-export function isSuperOwner(email?: string | null): boolean {
-  if (!email) return false;
-  return email.trim().toLowerCase() === OWNER_EMAIL.toLowerCase();
+export function extractUserEmail(userOrEmail?: any, fallbackEmail?: string | null): string {
+  if (!userOrEmail) return (fallbackEmail || '').trim();
+  if (typeof userOrEmail === 'string') return userOrEmail.trim();
+  if (typeof userOrEmail.resolvedEmail === 'string' && userOrEmail.resolvedEmail.trim()) {
+    return userOrEmail.resolvedEmail.trim();
+  }
+  if (typeof userOrEmail.email === 'string' && userOrEmail.email.trim()) {
+    return userOrEmail.email.trim();
+  }
+  if (Array.isArray(userOrEmail.providerData)) {
+    for (const p of userOrEmail.providerData) {
+      if (p && typeof p.email === 'string' && p.email.trim()) {
+        return p.email.trim();
+      }
+    }
+  }
+  return (fallbackEmail || '').trim();
 }
 
 /**
- * Signs in using Google Popup (Web & PWA supported)
+ * Resolves user email including Firebase ID Token JWT claims (same claims used by Firestore Rules).
  */
-export async function signInWithGoogle(): Promise<{ user: User; isOwner: boolean }> {
+export async function resolveUserEmailAsync(user: User | null | undefined, fallbackEmail?: string | null): Promise<string> {
+  const syncEmail = extractUserEmail(user, fallbackEmail);
+  if (syncEmail) return syncEmail;
+  if (user && typeof user.getIdTokenResult === 'function') {
+    try {
+      const tokenRes = await user.getIdTokenResult();
+      const claimEmail = tokenRes?.claims?.email;
+      if (typeof claimEmail === 'string' && claimEmail.trim()) {
+        return claimEmail.trim();
+      }
+    } catch {}
+  }
+  return '';
+}
+
+/**
+ * Checks if a given email or Firebase User object is the system Super Owner
+ */
+export function isSuperOwner(emailOrUser?: string | any | null): boolean {
+  const email = extractUserEmail(emailOrUser);
+  if (!email) return false;
+  return email.toLowerCase() === OWNER_EMAIL.toLowerCase();
+}
+
+/**
+ * Verifies user role directly from Firestore Database (user_profiles collection)
+ * Checks whether the account is registered as 'owner' or 'user' in the cloud database.
+ */
+export async function verifyUserRoleFromDatabase(
+  user: User,
+  fallbackEmail?: string | null
+): Promise<{
+  isOwner: boolean;
+  role: 'owner' | 'user';
+  profile: UserProfile | null;
+  resolvedEmail: string;
+}> {
+  const resolvedEmail = await resolveUserEmailAsync(user, fallbackEmail);
+  const isOwnerByEmail = isSuperOwner(resolvedEmail);
+
+  try {
+    const docRef = doc(cloudDb, 'user_profiles', user.uid);
+    const docSnap = await getDoc(docRef);
+
+    let profile: UserProfile;
+    if (docSnap.exists()) {
+      const data = docSnap.data() as UserProfile;
+      const isOwner = isOwnerByEmail || data.isOwner === true || data.role === 'owner' || isSuperOwner(data.email);
+      const effectiveEmail = resolvedEmail || data.email || '';
+      profile = {
+        ...data,
+        uid: user.uid,
+        email: effectiveEmail,
+        displayName: user.displayName || data.displayName || 'مستخدم النظام',
+        photoURL: user.photoURL || data.photoURL || '',
+        isOwner,
+        role: isOwner ? 'owner' : 'user',
+        lastLoginAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      };
+      await setDoc(docRef, profile, { merge: true }).catch(() => {});
+    } else {
+      profile = {
+        uid: user.uid,
+        displayName: user.displayName || 'مستخدم النظام',
+        email: resolvedEmail,
+        photoURL: user.photoURL || '',
+        isOwner: isOwnerByEmail,
+        role: isOwnerByEmail ? 'owner' : 'user',
+        createdAt: new Date().toISOString(),
+        lastLoginAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      };
+      await setDoc(docRef, profile, { merge: true }).catch(() => {});
+    }
+
+    const isConfirmedOwner = Boolean(profile.isOwner === true || profile.role === 'owner' || isOwnerByEmail);
+    return {
+      isOwner: isConfirmedOwner,
+      role: isConfirmedOwner ? 'owner' : 'user',
+      profile,
+      resolvedEmail: profile.email || resolvedEmail
+    };
+  } catch (err) {
+    console.warn("verifyUserRoleFromDatabase error:", err);
+    return {
+      isOwner: isOwnerByEmail,
+      role: isOwnerByEmail ? 'owner' : 'user',
+      profile: null,
+      resolvedEmail
+    };
+  }
+}
+
+/**
+ * Signs in using Google Popup (with Redirect fallback) and verifies role from Firestore Database
+ */
+export async function signInWithGoogle(): Promise<{
+  user: User;
+  isOwner: boolean;
+  role: 'owner' | 'user';
+  profile: UserProfile | null;
+  resolvedEmail: string;
+}> {
   const auth = getCloudAuth();
   if (!auth) {
     throw new Error('خدمة المصادقة السحابية غير متوفرة حالياً.');
   }
+
+  // 1. Native Android APK Path: Jetpack Credential Manager (eliminates WebView OAuth 403 blocks)
+  if (Capacitor.isNativePlatform()) {
+    try {
+      const nativeRes = await NativeGoogleAuth.signIn({ webClientId: ANDROID_WEB_CLIENT_ID });
+      if (!nativeRes?.idToken) {
+        throw new Error('لم يتم استلام رمز التحقق من حساب Google.');
+      }
+      const credential = GoogleAuthProvider.credential(nativeRes.idToken);
+      const result = await signInWithCredential(auth, credential);
+      const dbCheck = await verifyUserRoleFromDatabase(result.user, nativeRes.email || undefined);
+      return {
+        user: result.user,
+        isOwner: dbCheck.isOwner,
+        role: dbCheck.role,
+        profile: dbCheck.profile,
+        resolvedEmail: dbCheck.resolvedEmail
+      };
+    } catch (nativeErr: any) {
+      const errCode = nativeErr?.code || '';
+      const errMsg = String(nativeErr?.message || '');
+      if (errCode === 'USER_CANCELLED') {
+        throw new Error('تم إلغاء تسجيل الدخول بحساب Google.');
+      }
+      if (errCode !== 'UNIMPLEMENTED') {
+        const shaMatch = errMsg.match(/SHA1=([A-F0-9:]+)/i);
+        const shaHint = shaMatch ? `\nبصمة التوقيع الحالية (SHA-1): ${shaMatch[1]}` : '';
+        if (errCode === 'NO_CREDENTIAL' || errMsg.includes('10:') || errMsg.toLowerCase().includes('developer')) {
+          throw new Error(
+            `تعذر تسجيل الدخول عبر Google في تطبيق الأندرويد. تأكد من وجود حساب Google مضاف على الهاتف وتحديث خدمات Google Play، وإذا كانت هذه نسخة APK بتوقيع جديد أضف بصمة SHA-1 في Firebase Console.${shaHint}`
+          );
+        }
+        throw new Error(errMsg || 'تعذر تسجيل الدخول بحساب Google على الأندرويد.');
+      }
+      // Fall through to web redirect only if running an older APK binary without NativeGoogleAuth plugin
+    }
+  }
+
+  // 2. Web / PWA Path: Standard Popup with Redirect fallback
   const provider = new GoogleAuthProvider();
   try {
     provider.addScope('email');
     provider.addScope('profile');
+    provider.setCustomParameters({ prompt: 'select_account' });
   } catch {}
 
   try {
     const result = await signInWithPopup(auth, provider);
     const user = result.user;
-    const isOwner = isSuperOwner(user.email);
-    return { user, isOwner };
+    let extraEmail: string | undefined;
+    try {
+      const info = getAdditionalUserInfo(result);
+      if (info?.profile && typeof (info.profile as any).email === 'string') {
+        extraEmail = (info.profile as any).email;
+      }
+    } catch {}
+    const dbCheck = await verifyUserRoleFromDatabase(user, extraEmail);
+    return {
+      user,
+      isOwner: dbCheck.isOwner,
+      role: dbCheck.role,
+      profile: dbCheck.profile,
+      resolvedEmail: dbCheck.resolvedEmail
+    };
   } catch (err: any) {
+    const code = err?.code || '';
+    const hostname = typeof window !== 'undefined' ? window.location.hostname : '';
+    let isEmbeddedIframe = false;
+    try {
+      isEmbeddedIframe = typeof window !== 'undefined' && window.self !== window.top;
+    } catch {
+      isEmbeddedIframe = true;
+    }
+
+    if (code === 'auth/unauthorized-domain') {
+      throw new Error(
+        `النطاق الحالي (${hostname}) غير مضاف ضمن Authorized domains في إعدادات Firebase Authentication. أضف هذا النطاق في لوحة Firebase ثم أعد المحاولة.`
+      );
+    }
+    if (code === 'auth/popup-blocked') {
+      if (isEmbeddedIframe) {
+        throw new Error(
+          'نافذة المعاينة المدمجة تمنع نافذة تسجيل دخول Google. افتح رابط التطبيق في تبويب متصفح مستقل جديد ثم أعد المحاولة.'
+        );
+      }
+      await signInWithRedirect(auth, provider);
+      throw new Error('تم التحويل إلى صفحة تسجيل الدخول بحساب Google...');
+    }
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      throw new Error('تم إغلاق نافذة تسجيل الدخول بحساب Google قبل إتمام العملية.');
+    }
+    if (code === 'auth/operation-not-supported-in-this-environment') {
+      throw new Error(
+        'البيئة الحالية (نافذة المعاينة المدمجة أو التصفح الخاص) لا تدعم نافذة Google المنبثقة. افتح رابط التطبيق في تبويب متصفح مستقل.'
+      );
+    }
+    if (code === 'auth/network-request-failed') {
+      throw new Error('تعذر الاتصال بخدمات المصادقة في Google. تأكد من الإنترنت أو إيقاف إضافات حظر النوافذ.');
+    }
     console.warn("Popup sign in error:", err);
     throw err;
   }
@@ -107,21 +326,14 @@ try {
   if (auth) {
     getRedirectResult(auth).then(async (result) => {
       if (result?.user) {
-        const user = result.user;
-        const isOwner = isSuperOwner(user.email);
+        let extraEmail: string | undefined;
         try {
-          const userDocRef = doc(cloudDb, 'user_profiles', user.uid);
-          await setDoc(userDocRef, {
-            uid: user.uid,
-            displayName: user.displayName || 'مستخدم النظام',
-            email: user.email || '',
-            photoURL: user.photoURL || '',
-            isOwner,
-            role: isOwner ? 'owner' : 'user',
-            lastLoginAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString()
-          }, { merge: true });
+          const info = getAdditionalUserInfo(result);
+          if (info?.profile && typeof (info.profile as any).email === 'string') {
+            extraEmail = (info.profile as any).email;
+          }
         } catch {}
+        await verifyUserRoleFromDatabase(result.user, extraEmail).catch(() => {});
       }
     }).catch(() => {});
   }
@@ -132,6 +344,9 @@ try {
  */
 export async function signOutGoogle(): Promise<void> {
   try {
+    if (Capacitor.isNativePlatform()) {
+      await NativeGoogleAuth.signOut().catch(() => {});
+    }
     const auth = getCloudAuth();
     if (auth) {
       await firebaseSignOut(auth);
@@ -142,23 +357,36 @@ export async function signOutGoogle(): Promise<void> {
 }
 
 /**
- * Listens for auth state changes (Login / Logout)
+ * Listens for auth state changes & verifies role directly from Firestore Database
  */
-export function subscribeToAuth(callback: (user: User | null, isOwner: boolean) => void): () => void {
+export function subscribeToAuth(
+  callback: (user: User | null, isOwner: boolean, role: 'owner' | 'user', resolvedEmail?: string) => void
+): () => void {
   try {
     const auth = getCloudAuth();
     if (!auth) {
-      callback(null, false);
+      callback(null, false, 'user', '');
       return () => {};
     }
-    return onAuthStateChanged(auth, (user) => {
-      callback(user, isSuperOwner(user?.email));
+    return onAuthStateChanged(auth, async (user) => {
+      if (!user) {
+        callback(null, false, 'user', '');
+        return;
+      }
+      try {
+        const dbCheck = await verifyUserRoleFromDatabase(user);
+        callback(user, dbCheck.isOwner, dbCheck.role, dbCheck.resolvedEmail);
+      } catch {
+        const resolvedEmail = await resolveUserEmailAsync(user);
+        const ownerFlag = isSuperOwner(resolvedEmail);
+        callback(user, ownerFlag, ownerFlag ? 'owner' : 'user', resolvedEmail);
+      }
     }, (err) => {
       console.warn("Auth state change error:", err);
-      callback(null, false);
+      callback(null, false, 'user', '');
     });
   } catch {
-    callback(null, false);
+    callback(null, false, 'user', '');
     return () => {};
   }
 }
@@ -179,23 +407,26 @@ export interface UserProfile {
 /**
  * Listens for all user profiles in Firestore (Admin/Owner only)
  */
-export function subscribeToAllUserProfiles(callback: (profiles: UserProfile[]) => void): () => void {
+export function subscribeToAllUserProfiles(
+  callback: (profiles: UserProfile[]) => void,
+  onError?: (err: any) => void
+): () => void {
   try {
     const colRef = collection(cloudDb, 'user_profiles');
     const q = query(colRef);
     return onSnapshot(q, (snapshot) => {
       const profiles: UserProfile[] = [];
-      snapshot.forEach((doc) => {
-        profiles.push(doc.data() as UserProfile);
+      snapshot.forEach((docSnap) => {
+        profiles.push(docSnap.data() as UserProfile);
       });
       callback(profiles);
     }, (err) => {
       console.warn("Firestore subscribeToAllUserProfiles error:", err);
-      callback([]);
+      onError?.(err);
     });
   } catch (e) {
     console.warn("Firestore subscribeToAllUserProfiles failed:", e);
-    callback([]);
+    onError?.(e);
     return () => {};
   }
 }
@@ -215,8 +446,16 @@ export interface ActivationRequest {
   requestedDuration?: number;
 }
 
+function sortActivationRequestsDesc(requests: ActivationRequest[]): ActivationRequest[] {
+  return [...requests].sort((a, b) => {
+    const ta = a?.requestedAt ? new Date(a.requestedAt).getTime() : 0;
+    const tb = b?.requestedAt ? new Date(b.requestedAt).getTime() : 0;
+    return (Number.isFinite(tb) ? tb : 0) - (Number.isFinite(ta) ? ta : 0);
+  });
+}
+
 /**
- * Creates or updates an activation request in Firestore
+ * Creates or replaces an activation request in Firestore cleanly without stale approval fields
  */
 export async function submitActivationRequest(
   deviceId: string, 
@@ -224,21 +463,22 @@ export async function submitActivationRequest(
   phone: string,
   requestType: 'initial' | 'renewal' = 'initial',
   requestedDuration: number = 365
-): Promise<void> {
+): Promise<ActivationRequest> {
   try {
     const docRef = doc(cloudDb, 'activation_requests', deviceId);
     const requestData: ActivationRequest = {
       id: deviceId,
       deviceId,
-      storeName: storeName || 'محل تجاري جديد',
-      phone: phone || '',
+      storeName: storeName.trim() || 'محل تجاري جديد',
+      phone: phone.trim() || '',
       requestedAt: new Date().toISOString(),
       status: 'pending',
       requestType,
       requestedDuration
     };
 
-    await setDoc(docRef, requestData, { merge: true });
+    await setDoc(docRef, requestData);
+    return requestData;
   } catch (err) {
     console.warn("Firestore submitActivationRequest warning:", err);
     throw err;
@@ -265,47 +505,83 @@ export async function getActivationRequest(deviceId: string): Promise<Activation
 
 /**
  * Subscribes to changes on a specific device's activation request.
- * Useful for real-time auto-activation when owner approves.
+ * Useful for real-time auto-activation when owner approves or resets UI when deleted.
  */
-export function subscribeToDeviceActivation(deviceId: string, callback: (request: ActivationRequest | null) => void) {
+export function subscribeToDeviceActivation(
+  deviceId: string,
+  callback: (request: ActivationRequest | null) => void,
+  onError?: (err: any) => void
+) {
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     return () => {};
   }
   try {
     const docRef = doc(cloudDb, 'activation_requests', deviceId);
     return onSnapshot(docRef, (docSnap) => {
+      const isFromCache = docSnap.metadata?.fromCache;
       if (docSnap.exists()) {
         callback(docSnap.data() as ActivationRequest);
+      } else if (!isFromCache) {
+        callback(null);
       }
     }, (error) => {
       console.warn("Firestore listening error (handled gracefully):", error);
+      onError?.(error);
     });
   } catch (err) {
     console.warn("Failed to subscribe to device activation:", err);
+    onError?.(err);
     return () => {};
   }
 }
 
 /**
+ * One-shot fetch of all activation requests (Owner manual refresh / fallback)
+ */
+export async function fetchAllActivationRequestsOnce(): Promise<ActivationRequest[]> {
+  const snapshot = await getDocs(collection(cloudDb, 'activation_requests'));
+  const requests: ActivationRequest[] = [];
+  snapshot.forEach((docSnap) => {
+    const data = docSnap.data() as ActivationRequest;
+    requests.push({
+      ...data,
+      id: data.id || docSnap.id,
+      deviceId: data.deviceId || docSnap.id
+    });
+  });
+  return sortActivationRequestsDesc(requests);
+}
+
+/**
  * Subscribes to all activation requests (for the developer/admin dashboard)
  */
-export function subscribeToAllActivationRequests(callback: (requests: ActivationRequest[]) => void) {
+export function subscribeToAllActivationRequests(
+  callback: (requests: ActivationRequest[]) => void,
+  onError?: (err: any) => void
+) {
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     return () => {};
   }
   try {
-    const q = query(collection(cloudDb, 'activation_requests'), orderBy('requestedAt', 'desc'));
-    return onSnapshot(q, (querySnapshot) => {
+    const colRef = collection(cloudDb, 'activation_requests');
+    return onSnapshot(colRef, (querySnapshot) => {
       const requests: ActivationRequest[] = [];
-      querySnapshot.forEach((doc) => {
-        requests.push(doc.data() as ActivationRequest);
+      querySnapshot.forEach((docSnap) => {
+        const data = docSnap.data() as ActivationRequest;
+        requests.push({
+          ...data,
+          id: data.id || docSnap.id,
+          deviceId: data.deviceId || docSnap.id
+        });
       });
-      callback(requests);
+      callback(sortActivationRequestsDesc(requests));
     }, (error) => {
-      console.warn("Firestore loading requests error (handled gracefully):", error);
+      console.warn("Firestore loading requests error:", error);
+      onError?.(error);
     });
   } catch (err) {
     console.warn("Failed to subscribe to all activation requests:", err);
+    onError?.(err);
     return () => {};
   }
 }
@@ -316,12 +592,15 @@ export function subscribeToAllActivationRequests(callback: (requests: Activation
 export async function approveRequestInCloud(deviceId: string, durationDays: number, licenseKey: string): Promise<void> {
   try {
     const docRef = doc(cloudDb, 'activation_requests', deviceId);
-    await updateDoc(docRef, {
+    await setDoc(docRef, {
+      id: deviceId,
+      deviceId,
       status: 'approved',
       licenseKey,
       durationDays,
-      approvedAt: new Date().toISOString()
-    });
+      approvedAt: new Date().toISOString(),
+      rejectReason: ''
+    }, { merge: true });
   } catch (err) {
     console.warn("Firestore approveRequestInCloud warning:", err);
     throw err;
@@ -334,12 +613,14 @@ export async function approveRequestInCloud(deviceId: string, durationDays: numb
 export async function rejectRequestInCloud(deviceId: string, rejectReason?: string): Promise<void> {
   try {
     const docRef = doc(cloudDb, 'activation_requests', deviceId);
-    await updateDoc(docRef, {
+    await setDoc(docRef, {
+      id: deviceId,
+      deviceId,
       status: 'rejected',
       approvedAt: null,
       licenseKey: null,
       rejectReason: rejectReason || ''
-    });
+    }, { merge: true });
   } catch (err) {
     console.warn("Firestore rejectRequestInCloud warning:", err);
     throw err;
@@ -367,6 +648,89 @@ export interface AppVersionConfig {
   updatedAt: string;
 }
 
+export interface OwnerNotice {
+  id: string;
+  title: string;
+  message: string;
+  priority: 'info' | 'warning' | 'important';
+  targetDeviceId: string; // 'all' or specific deviceId
+  createdAt: string;
+  createdBy?: string;
+  isActive: boolean;
+}
+
+/**
+ * Publishes a notice/note from the Owner to all users or a specific device
+ */
+export async function publishOwnerNotice(input: {
+  title: string;
+  message: string;
+  priority: 'info' | 'warning' | 'important';
+  targetDeviceId?: string;
+  createdBy?: string;
+}): Promise<OwnerNotice> {
+  const colRef = collection(cloudDb, 'user_notices');
+  const docRef = doc(colRef);
+  const notice: OwnerNotice = {
+    id: docRef.id,
+    title: input.title.trim() || 'ملاحظة من إدارة البرنامج',
+    message: input.message.trim(),
+    priority: input.priority || 'info',
+    targetDeviceId: (input.targetDeviceId || 'all').trim() || 'all',
+    createdAt: new Date().toISOString(),
+    createdBy: input.createdBy || OWNER_EMAIL,
+    isActive: true
+  };
+  await setDoc(docRef, notice);
+  return notice;
+}
+
+/**
+ * Deletes an owner notice from Firestore
+ */
+export async function deleteOwnerNotice(noticeId: string): Promise<void> {
+  const docRef = doc(cloudDb, 'user_notices', noticeId);
+  await deleteDoc(docRef);
+}
+
+/**
+ * Subscribes to owner notices in real-time (sorted newest first)
+ */
+export function subscribeToOwnerNotices(
+  callback: (notices: OwnerNotice[]) => void,
+  onError?: (err: any) => void
+): () => void {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return () => {};
+  }
+  try {
+    const colRef = collection(cloudDb, 'user_notices');
+    return onSnapshot(colRef, (snapshot) => {
+      const list: OwnerNotice[] = [];
+      snapshot.forEach((docSnap) => {
+        const data = docSnap.data() as OwnerNotice;
+        list.push({
+          ...data,
+          id: data.id || docSnap.id
+        });
+      });
+      list.sort((a, b) => {
+        const ta = a?.createdAt ? new Date(a.createdAt).getTime() : 0;
+        const tb = b?.createdAt ? new Date(b.createdAt).getTime() : 0;
+        return (Number.isFinite(tb) ? tb : 0) - (Number.isFinite(ta) ? ta : 0);
+      });
+      callback(list);
+    }, (error) => {
+      console.warn("Firestore subscribeToOwnerNotices error:", error);
+      onError?.(error);
+    });
+  } catch (err) {
+    console.warn("Failed to subscribe to owner notices:", err);
+    onError?.(err);
+    return () => {};
+  }
+}
+
 /**
  * Subscribes to app version configuration updates from Firestore.
  */
@@ -388,22 +752,6 @@ export function subscribeToAppVersion(callback: (config: AppVersionConfig | null
   } catch (err) {
     console.warn("Failed to subscribe to app version:", err);
     return () => {};
-  }
-}
-
-/**
- * Updates the latest app version configuration in Firestore (Admin only).
- */
-export async function updateLatestAppVersion(config: Omit<AppVersionConfig, 'updatedAt'>): Promise<void> {
-  try {
-    const docRef = doc(cloudDb, 'app_config', 'version_info');
-    await setDoc(docRef, {
-      ...config,
-      updatedAt: new Date().toISOString()
-    }, { merge: true });
-  } catch (err) {
-    console.warn("Firestore updateLatestAppVersion warning:", err);
-    throw err;
   }
 }
 
@@ -434,7 +782,7 @@ export async function ensureDefaultAppVersionConfig(): Promise<void> {
     return;
   }
   const auth = getCloudAuth();
-  if (!auth?.currentUser || !isSuperOwner(auth.currentUser.email)) {
+  if (!auth?.currentUser || !isSuperOwner(auth.currentUser)) {
     return;
   }
   try {

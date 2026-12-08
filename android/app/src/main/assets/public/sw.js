@@ -67,7 +67,7 @@ if (!self.define) {
     });
   };
 }
-define(['./workbox-435d9fc8'], (function (workbox) { 'use strict';
+define(['./workbox-932c7012'], (function (workbox) { 'use strict';
 
   self.skipWaiting();
   workbox.clientsClaim();
@@ -78,9 +78,6 @@ define(['./workbox-435d9fc8'], (function (workbox) { 'use strict';
    * See https://goo.gl/S9QRab
    */
   workbox.precacheAndRoute([{
-    "url": "version.json",
-    "revision": "b99501a189531151f9545c7313047f92"
-  }, {
     "url": "manifest.webmanifest",
     "revision": "19c81fa7b8bc0167260e78c17501ee50"
   }, {
@@ -88,7 +85,7 @@ define(['./workbox-435d9fc8'], (function (workbox) { 'use strict';
     "revision": "ff79d4a5e43d65b3b56d2ee6d9f42467"
   }, {
     "url": "index.html",
-    "revision": "08ede1eb7c043e32dd8d7f51dc7bbc56"
+    "revision": "b2431ede5d5c12a1937a723da663c87d"
   }, {
     "url": "icon.svg",
     "revision": "00d4b7713fc05c8160de1d0418c900bf"
@@ -174,43 +171,43 @@ define(['./workbox-435d9fc8'], (function (workbox) { 'use strict';
     "url": "fonts/font_1.woff2",
     "revision": "72fc5452fa477d3831af7c78736adabc"
   }, {
-    "url": "assets/vendor-E_cUzrby.js",
+    "url": "assets/vendor-8qezjkit.js",
     "revision": null
   }, {
-    "url": "assets/vectorEngine-IKnAiTrr.js",
+    "url": "assets/vectorEngine-Bz69CxMz.js",
     "revision": null
   }, {
-    "url": "assets/index-ztFUSKxL.js",
+    "url": "assets/index-ChmtoOEP.js",
     "revision": null
   }, {
-    "url": "assets/index-DSZy6OX7.js",
+    "url": "assets/index-Cet1evNF.js",
     "revision": null
   }, {
-    "url": "assets/index-CLToEr9T.css",
+    "url": "assets/index-BPXt3ou8.js",
     "revision": null
   }, {
-    "url": "assets/index-Bov0wnMT.js",
+    "url": "assets/index-BJrdi6xb.css",
     "revision": null
   }, {
-    "url": "assets/icons-BtuASuIy.js",
+    "url": "assets/icons-Ce6PnD34.js",
     "revision": null
   }, {
-    "url": "assets/firebase-DqtTyHEB.js",
+    "url": "assets/firebase-Gi-RXu0w.js",
     "revision": null
   }, {
-    "url": "assets/db-52vsjUsR.js",
+    "url": "assets/db-C4LdOVUZ.js",
     "revision": null
   }, {
-    "url": "assets/charts-5NB8ydM3.js",
+    "url": "assets/charts-CeGZ5P3O.js",
     "revision": null
   }, {
-    "url": "assets/SmartImport-CYdo_yF4.js",
+    "url": "assets/SmartImport-OF1YnfTS.js",
     "revision": null
   }, {
-    "url": "assets/SmartAnalytics-Cmp6mpdF.js",
+    "url": "assets/SmartAnalytics-Dy8do3nE.js",
     "revision": null
   }, {
-    "url": "assets/SettingsView-CIpML-4L.js",
+    "url": "assets/SettingsView-pWSfsKm_.js",
     "revision": null
   }, {
     "url": "icon.png",
@@ -242,8 +239,11 @@ define(['./workbox-435d9fc8'], (function (workbox) { 'use strict';
   workbox.cleanupOutdatedCaches();
   workbox.registerRoute(new workbox.NavigationRoute(workbox.createHandlerBoundToURL("index.html"), {
     allowlist: [/^(?!\/__).*/],
-    denylist: [/\.apk$/i, /.*\.apk.*/i, /^\/api\/.*/, /^https?:\/\/github\.com\/.*/i, /^https?:\/\/.*githubusercontent\.com\/.*/i]
+    denylist: [/\.apk$/i, /.*\.apk.*/i, /\/version\.json/i, /^\/api\/.*/, /^https?:\/\/github\.com\/.*/i, /^https?:\/\/.*githubusercontent\.com\/.*/i]
   }));
+  workbox.registerRoute(({
+    url
+  }) => url.pathname.endsWith("/version.json"), new workbox.NetworkOnly(), 'GET');
   workbox.registerRoute(({
     request,
     url
