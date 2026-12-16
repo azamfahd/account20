@@ -11,7 +11,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist build",
     "lint": "tsc --noEmit",
-    "test": "tsx --test tests/accounting.test.ts tests/cashBox.test.ts tests/workspaceVouchers.test.ts tests/formatters.test.ts tests/pin.test.ts tests/productBadge.test.ts"
+    "test": "tsx --test tests/accounting.test.ts tests/cashBox.test.ts tests/workspaceVouchers.test.ts tests/formatters.test.ts tests/pin.test.ts tests/productBadge.test.ts tests/selectors.test.ts"
   },
   "dependencies": {
     "@capacitor-community/sqlite": "^8.1.1",

@@ -7,6 +7,17 @@ import { SidebarButton } from './components/sidebar/SidebarButton';
 import { formatDateTimeWithDay, formatDateWithDay } from './utils/formatters';
 import { applyPriceRounding } from './utils/formatters';
 import { getProductBadgeStyles } from './utils/productBadge';
+import {
+  enrichSalesWithCustomerNames,
+  enrichSupplierPaymentsWithNames,
+  filterSettlementsForCashBox,
+  filterVisibleOwnerNotices,
+  computeCustomerStats,
+  buildCustomerLedgerEntries,
+  deriveProductCategories,
+  countProductsByCategory,
+  computePosProducts,
+} from './utils/selectors';
 import { hashPIN, isSHA256 } from './utils/pin';
 const SmartAnalytics = lazy(() => import('./components/SmartAnalytics'));
 const SmartImport = lazy(() => import('./components/SmartImport'));
@@ -758,23 +769,9 @@ export default function App() {
     };
   }, [allSalesForDetails, allSaleItemsForDetails, products]);
 
-  const enrichedSales = React.useMemo(() => {
-    const customerMap = new Map(customers.map(c => [c.id, c.name]));
-    return sales.map(s => ({
-      ...s,
-      customer_name: s.customer_id ? customerMap.get(s.customer_id) : 'زبون نقدي'
-    }));
-  }, [sales, customers]);
+  const enrichedSales = React.useMemo(() => enrichSalesWithCustomerNames(sales, customers), [sales, customers]);
 
-  const enrichedSupplierPayments = React.useMemo(() => {
-    const supplierMap = new Map(suppliers.map(s => [s.id, s.name]));
-    return [...supplierPayments]
-      .map(p => ({
-        ...p,
-        supplier_name: supplierMap.get(p.supplier_id) || 'مورد مجهول'
-      }))
-      .sort((a, b) => new Date(b.payment_date).getTime() - new Date(a.payment_date).getTime());
-  }, [supplierPayments, suppliers]);
+  const enrichedSupplierPayments = React.useMemo(() => enrichSupplierPaymentsWithNames(supplierPayments, suppliers), [supplierPayments, suppliers]);
 
   const [summary, setSummary] = useState<Summary>(() => {
     const cached = localStorage.getItem('cached_summary');
@@ -1459,15 +1456,7 @@ export default function App() {
       .reduce((sum, s) => sum + Math.max(0, Number(s.total_amount || 0)), 0);
   }, [activeUser, effectiveOperationBoxId, enterpriseCashSummary]);
 
-  const posProducts = React.useMemo(() => {
-    if (!activeUser || activeUser.role === 'admin' || !activeUser.offline_stock_only) {
-      return products;
-    }
-    return products.map(p => ({
-      ...p,
-      stock_quantity: getUserProductStockLimit({ user: activeUser, product: p, allocations: allStockAllocations })
-    }));
-  }, [products, activeUser, allStockAllocations]);
+  const posProducts = React.useMemo(() => computePosProducts(products, activeUser, allStockAllocations), [products, activeUser, allStockAllocations]);
 
   const { perBoxStates, consolidatedState: consolidatedCashBoxState } = enterpriseCashSummary;
 
@@ -1482,10 +1471,7 @@ export default function App() {
     return perBoxStates[settlementTargetBoxId] ?? cashBoxState;
   }, [perBoxStates, settlementTargetBoxId, cashBoxState]);
 
-  const filteredSettlementsForView = React.useMemo(() => {
-    if (viewedCashBoxId == null) return salesSettlements;
-    return salesSettlements.filter(s => (s.cash_box_id ?? defaultMainBoxId) === viewedCashBoxId);
-  }, [salesSettlements, viewedCashBoxId, defaultMainBoxId]);
+  const filteredSettlementsForView = React.useMemo(() => filterSettlementsForCashBox(salesSettlements, viewedCashBoxId, defaultMainBoxId), [salesSettlements, viewedCashBoxId, defaultMainBoxId]);
 
   const {
     lastSettleDate,
@@ -2064,15 +2050,7 @@ export default function App() {
     return () => unsub();
   }, [isOnline]);
 
-  const visibleOwnerNotices = useMemo(() => {
-    return ownerNotices.filter((n) => {
-      if (n.isActive === false) return false;
-      if (dismissedNoticeIds.includes(n.id)) return false;
-      const target = (n.targetDeviceId || 'all').trim();
-      if (!target || target === 'all') return true;
-      return Boolean(deviceID && target.toUpperCase() === deviceID.toUpperCase());
-    });
-  }, [ownerNotices, dismissedNoticeIds, deviceID]);
+  const visibleOwnerNotices = useMemo(() => filterVisibleOwnerNotices(ownerNotices, dismissedNoticeIds, deviceID), [ownerNotices, dismissedNoticeIds, deviceID]);
 
   const handleDismissOwnerNotice = (noticeId: string) => {
     setDismissedNoticeIds((prev) => {
@@ -3063,32 +3041,9 @@ export default function App() {
 
 
 
-  const customerStats = React.useMemo(() => {
-    if (!showCustomerDetails) return { totalPurchased: 0, totalPaid: 0 };
-    // Total purchases: sum of sales + standalone debt adjustments (type === 'purchase')
-    const salesTotal = customerHistory.sales.reduce((sum, s) => sum + (Number(s.total_amount) || 0), 0);
-    const manualDebtIncreases = customerHistory.debts
-      .filter(d => !d.sale_id && d.type === 'purchase')
-      .reduce((sum, d) => sum + (Number(d.amount) || 0), 0);
-    const totalPurchased = salesTotal + manualDebtIncreases;
+  const customerStats = React.useMemo(() => computeCustomerStats(customerHistory, showCustomerDetails, getSaleCheckoutCashPaid), [customerHistory, showCustomerDetails]);
 
-    // Total payments: standalone debt payments + capped sale payments (excess > total_amount is already counted in directPayments/debts)
-    const directPayments = customerHistory.debts
-      .filter(d => (!d.sale_id && d.type === 'payment') || (d.sale_id && d.type === 'payment'))
-      .reduce((sum, d) => sum + (Number(d.amount) || 0), 0);
-    const salesPaid = customerHistory.sales.reduce((sum, s) => sum + getSaleCheckoutCashPaid(s), 0);
-    const totalPaid = directPayments + salesPaid;
-
-    return { totalPurchased, totalPaid };
-  }, [customerHistory, showCustomerDetails]);
-
-  const ledgerEntries = React.useMemo(() => {
-    const entries = [
-      ...customerHistory.sales.map(s => ({ ...s, entryType: 'sale' })),
-      ...customerHistory.debts.filter(d => !d.sale_id).map(d => ({ ...d, entryType: 'debt_entry' }))
-    ];
-    return entries.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
-  }, [customerHistory]);
+  const ledgerEntries = React.useMemo(() => buildCustomerLedgerEntries(customerHistory), [customerHistory]);
 
   useEffect(() => {
     const init = async () => {
@@ -3098,11 +3053,7 @@ export default function App() {
     init();
   }, []); // Empty dependency array ensures this runs only once on mount
 
-  const categories: string[] = React.useMemo(() => {
-    const rawCategories = Array.from(new Set(products.map(p => p.category).filter(Boolean) as string[]));
-    const filtered = rawCategories.filter(cat => cat !== 'الكل');
-    return ['الكل', ...filtered];
-  }, [products]);
+  const categories: string[] = React.useMemo(() => deriveProductCategories(products), [products]);
 
   const categoryIcons: Record<string, React.ReactNode> = {
     'الكل': <Package className="w-4 h-4" />,
@@ -3117,16 +3068,7 @@ export default function App() {
     'خبز': <Croissant className="w-4 h-4" />,
   };
 
-  const categoryCounts = React.useMemo(() => {
-    const counts: Record<string, number> = {};
-    products.forEach(p => {
-      const cat = p.category || 'عام';
-      counts[cat] = (counts[cat] || 0) + 1;
-    });
-    // For 'الكل', count all products
-    counts['الكل'] = products.length;
-    return counts;
-  }, [products]);
+  const categoryCounts = React.useMemo(() => countProductsByCategory(products), [products]);
 
   const fetchProductHistory = async (product: Product) => {
     const history = await db.inventoryLogs
