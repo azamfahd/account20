@@ -3,6 +3,11 @@ import * as XLSX from 'xlsx';
 import html2pdf from 'html2pdf.js';
 import { ConnectionStatus } from './components/ConnectionStatus';
 import BarcodeScanner from './components/BarcodeScanner';
+import { SidebarButton } from './components/sidebar/SidebarButton';
+import { formatDateTimeWithDay, formatDateWithDay } from './utils/formatters';
+import { applyPriceRounding } from './utils/formatters';
+import { getProductBadgeStyles } from './utils/productBadge';
+import { hashPIN, isSHA256 } from './utils/pin';
 const SmartAnalytics = lazy(() => import('./components/SmartAnalytics'));
 const SmartImport = lazy(() => import('./components/SmartImport'));
 const SettingsView = lazy(() => import('./features/settings/SettingsView'));
@@ -2790,16 +2795,7 @@ export default function App() {
     }
   };
 
-  const hashPIN = async (pin: string): Promise<string> => {
-    const msgBuffer = new TextEncoder().encode(pin);
-    const hashBuffer = await window.crypto.subtle.digest('SHA-256', msgBuffer);
-    const hashArray = Array.from(new Uint8Array(hashBuffer));
-    return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
-  };
 
-  const isSHA256 = (str: string): boolean => {
-    return typeof str === 'string' && /^[a-f0-9]{64}$/i.test(str);
-  };
 
   const verifyPinMatches = async (input: string, storedHashOrPlain: string): Promise<boolean> => {
     return verifySaltedSecret(input, storedHashOrPlain);
@@ -3055,12 +3051,8 @@ export default function App() {
     });
   };
 
-  const applyCurrencyRounding = (price: number): number => {
-    if (roundingFactor && roundingFactor > 0) {
-      return Math.round(price / roundingFactor) * roundingFactor;
-    }
-    return Number(price.toFixed(2));
-  };
+
+  const applyCurrencyRounding = (price: number): number => applyPriceRounding(price, roundingFactor);
 
   const formatPrice = (price: number) => {
     const val = typeof price === 'number' && !isNaN(price) ? price : 0;
@@ -3068,67 +3060,8 @@ export default function App() {
     return `${roundedPrice.toLocaleString('en-US')} ${currency}`;
   };
 
-  const formatDateTimeWithDay = (dateInput: string | Date | number | undefined | null) => {
-    if (!dateInput) return '';
-    const dateObj = new Date(dateInput);
-    if (isNaN(dateObj.getTime())) return '';
-    
-    const daysOfWeek = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
-    const dayName = daysOfWeek[dateObj.getDay()];
-    
-    const day = String(dateObj.getDate()).padStart(2, '0');
-    const month = String(dateObj.getMonth() + 1).padStart(2, '0');
-    const year = dateObj.getFullYear();
-    
-    let hours = dateObj.getHours();
-    const minutes = String(dateObj.getMinutes()).padStart(2, '0');
-    const ampm = hours >= 12 ? 'م' : 'ص';
-    hours = hours % 12;
-    hours = hours ? hours : 12;
-    const formattedTime = `${String(hours).padStart(2, '0')}:${minutes} ${ampm}`;
-    
-    return `${dayName}، ${year}/${month}/${day} - ${formattedTime}`;
-  };
 
-  const formatDateWithDay = (dateInput: string | Date | number | undefined | null) => {
-    if (!dateInput) return '';
-    const dateObj = new Date(dateInput);
-    if (isNaN(dateObj.getTime())) return '';
-    
-    const daysOfWeek = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
-    const dayName = daysOfWeek[dateObj.getDay()];
-    
-    const day = String(dateObj.getDate()).padStart(2, '0');
-    const month = String(dateObj.getMonth() + 1).padStart(2, '0');
-    const year = dateObj.getFullYear();
-    
-    return `${dayName}، ${year}/${month}/${day}`;
-  };
 
-  const getProductBadgeStyles = (name: string) => {
-    const colors = [
-      { bg: 'bg-indigo-50/70 text-indigo-700 border-indigo-100', dot: 'bg-indigo-500' },
-      { bg: 'bg-emerald-50/70 text-emerald-700 border-emerald-100', dot: 'bg-emerald-500' },
-      { bg: 'bg-blue-50/70 text-blue-700 border-blue-100', dot: 'bg-blue-500' },
-      { bg: 'bg-amber-50/70 text-amber-700 border-amber-100', dot: 'bg-amber-500' },
-      { bg: 'bg-rose-50/70 text-rose-700 border-rose-100', dot: 'bg-rose-500' },
-      { bg: 'bg-purple-50/70 text-purple-700 border-purple-100', dot: 'bg-purple-500' },
-      { bg: 'bg-teal-50/70 text-teal-700 border-teal-100', dot: 'bg-teal-500' },
-      { bg: 'bg-cyan-50/70 text-cyan-700 border-cyan-100', dot: 'bg-cyan-500' },
-      { bg: 'bg-orange-50/70 text-orange-700 border-orange-100', dot: 'bg-orange-500' },
-      { bg: 'bg-violet-50/70 text-violet-700 border-violet-100', dot: 'bg-violet-500' },
-      { bg: 'bg-pink-50/70 text-pink-700 border-pink-100', dot: 'bg-pink-500' },
-    ];
-    
-    if (!name) return colors[0];
-    
-    let hash = 0;
-    for (let i = 0; i < name.length; i++) {
-      hash = name.charCodeAt(i) + ((hash << 5) - hash);
-    }
-    const index = Math.abs(hash) % colors.length;
-    return colors[index];
-  };
 
   const customerStats = React.useMemo(() => {
     if (!showCustomerDetails) return { totalPurchased: 0, totalPaid: 0 };
@@ -9747,44 +9680,3 @@ export default function App() {
   );
 }
 
-const SidebarButton = ({ active, onClick, icon, label, badge, badgeColor = 'emerald', isLocked }: any) => (
-  <button 
-    onClick={onClick}
-    className={`w-full flex items-center justify-between p-2 rounded-xl transition-all duration-200 cursor-pointer text-right group ${
-      active 
-        ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/10 font-bold translate-x-[-1px]' 
-        : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900 border border-transparent hover:border-slate-100/50'
-    }`}
-  >
-    <div className="flex items-center gap-3">
-      <span className={`w-4 h-4 flex items-center justify-center transition-transform duration-200 group-hover:scale-105 ${active ? 'text-white' : 'text-slate-400 group-hover:text-emerald-600'}`}>
-        {icon}
-      </span>
-      <span className="text-[11px] sm:text-xs font-bold leading-none">{label}</span>
-    </div>
-    {isLocked ? (
-      <span className={`text-[9px] font-black px-1.5 py-0.5 rounded-md flex items-center gap-0.5 shrink-0 ${
-        active 
-          ? 'bg-white/20 text-white' 
-          : 'bg-amber-50 text-amber-700 border border-amber-200/80 shadow-2xs'
-      }`}>
-        <Lock className="w-2.5 h-2.5" />
-        <span>محمي</span>
-      </span>
-    ) : badge ? (
-      <span className={`text-[9px] font-black px-1.5 py-0.5 rounded-md ${
-        active 
-          ? 'bg-white/20 text-white' 
-          : badgeColor === 'red' 
-            ? 'bg-red-50 text-red-650 border border-red-100' 
-            : badgeColor === 'amber'
-              ? 'bg-amber-50 text-amber-650 border border-amber-100'
-              : badgeColor === 'violet'
-                ? 'bg-violet-50 text-violet-650 border border-violet-100'
-                : 'bg-emerald-50 text-emerald-700 border border-emerald-100'
-      }`}>
-        {badge}
-      </span>
-    ) : null}
-  </button>
-);
