@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useRef, useEffect } from 'react';
 import { motion } from 'motion/react';
 import { X, Lock, ShieldAlert, KeyRound } from 'lucide-react';
 import { Button } from '../ui/Button';
@@ -30,21 +30,32 @@ export const PinVerificationModal: React.FC<PinVerificationModalProps> = ({
   updatePermissionsEnabled,
   showNotification,
 }) => {
+  const hasSucceededRef = useRef(false);
+
+  useEffect(() => {
+    hasSucceededRef.current = false;
+  }, [pinModal.isOpen, pinModal.actionType]);
+
   if (!pinModal.isOpen) return null;
+
+  const triggerSuccessOnce = (callback: () => void) => {
+    if (hasSucceededRef.current) return;
+    hasSucceededRef.current = true;
+    setPinModal((prev: any) => ({ ...prev, isOpen: false }));
+    callback();
+  };
 
   const handleAppendChar = (char: string) => {
     setPinModal((p: any) => {
       const newVal = p.inputVal + char;
       if (newVal.length > 32) return p;
-      
+
       if (p.actionType !== 'setup_first') {
         verifyPinMatches(newVal, adminPin).then(isMatch => {
-          if (isMatch) {
+          if (isMatch && !hasSucceededRef.current) {
             setTimeout(() => {
-              const successCb = p.onSuccess;
-              setPinModal((prev: any) => ({ ...prev, isOpen: false }));
-              successCb();
-            }, 50);
+              triggerSuccessOnce(p.onSuccess);
+            }, 40);
           }
         });
       }
@@ -61,6 +72,7 @@ export const PinVerificationModal: React.FC<PinVerificationModalProps> = ({
   };
 
   const handleConfirm = () => {
+    if (hasSucceededRef.current) return;
     if (pinModal.actionType === 'setup_first') {
       if (pinModal.inputVal.length < 4) {
         setPinModal((p: any) => ({ ...p, error: 'يجب أن تكون كلمة السر أو الرمز من 4 خانات على الأقل' }));
@@ -69,15 +81,11 @@ export const PinVerificationModal: React.FC<PinVerificationModalProps> = ({
       updateAdminPin(pinModal.inputVal);
       updatePermissionsEnabled(true);
       showNotification('🔑 تم تعيين رمز أمان المدير وتفعيل نظام الحماية بنجاح!', 'success');
-      const successCb = pinModal.onSuccess;
-      setPinModal((p: any) => ({ ...p, isOpen: false }));
-      successCb();
+      triggerSuccessOnce(pinModal.onSuccess);
     } else {
       verifyPinMatches(pinModal.inputVal, adminPin).then(isMatch => {
         if (isMatch) {
-          const successCb = pinModal.onSuccess;
-          setPinModal((p: any) => ({ ...p, isOpen: false }));
-          successCb();
+          triggerSuccessOnce(pinModal.onSuccess);
         } else {
           setPinModal((p: any) => ({ ...p, error: '❌ رمز المرور غير صحيح! يرجى المحاولة مرة أخرى.' }));
         }
@@ -130,12 +138,10 @@ export const PinVerificationModal: React.FC<PinVerificationModalProps> = ({
                 setPinModal((p: any) => ({ ...p, inputVal: e.target.value, error: '' }));
                 if (pinModal.actionType !== 'setup_first') {
                   verifyPinMatches(e.target.value, adminPin).then(isMatch => {
-                    if (isMatch) {
+                    if (isMatch && !hasSucceededRef.current) {
                       setTimeout(() => {
-                        const successCb = pinModal.onSuccess;
-                        setPinModal((prev: any) => ({ ...prev, isOpen: false }));
-                        successCb();
-                      }, 50);
+                        triggerSuccessOnce(pinModal.onSuccess);
+                      }, 40);
                     }
                   });
                 }

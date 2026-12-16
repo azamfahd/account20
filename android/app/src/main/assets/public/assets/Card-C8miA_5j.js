@@ -1,0 +1,1 @@
+import{N as r}from"./vendor-IUG7u1zV.js";const o=({children:e,className:s="",...a})=>r.jsxDEV("div",{className:`glass-card p-4 ${s}`,...a,children:e},void 0,!1,{fileName:"/app/applet/src/components/ui/Card.tsx",lineNumber:9,columnNumber:3},void 0);export{o as C};

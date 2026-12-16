@@ -30,6 +30,7 @@ import { Button } from '../../components/ui/Button';
 import { stripFormattingForPreview } from '../../utils/noteFormatting';
 import type { CashBox, AppUser } from '../../db';
 import type { CashBoxMovement, CashBoxState } from '../../utils/cashBox';
+import { isUserActionAllowed } from '../../utils/permissions';
 
 interface NotesViewProps {
   setActiveTab: (tab: string) => void;
@@ -163,7 +164,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const canManageBoxes = !activeUser || activeUser.role === 'admin';
   const canTransfer =
     activeBoxes.length >= 2 &&
-    (!activeUser || activeUser.role === 'admin' || activeUser.can_transfer_between_boxes !== false);
+    isUserActionAllowed({ actionType: 'transfer_between_boxes', activeUser });
   const [noteSearchQuery, setNoteSearchQuery] = useState('');
   const [viewSection, setViewSection] = useState<'all' | 'notes' | 'withdrawals' | 'settlement'>('all');
   const [categoryFilter, setCategoryFilter] = useState<'all' | 'cashier' | 'external_account' | 'living_expenses' | 'personal_diary' | 'todo'>('all');

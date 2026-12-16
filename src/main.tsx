@@ -46,10 +46,7 @@ if (typeof window !== 'undefined') {
   }
 }
 
-// Initialize SQLite real-time database sync for native platforms (standalone APK)
-initializeSQLiteSync().catch((err) => {
-  console.error('Failed to initialize SQLite sync:', err);
-});
+// SQLite sync is deferred slightly after first React render (below) so APK UI paints immediately.
 
 // Catch and ignore benign HMR, websocket, and offline/auth network failures
 if (typeof window !== 'undefined') {
@@ -264,3 +261,16 @@ createRoot(document.getElementById('root')!).render(
     <ErrorBoundary><App /></ErrorBoundary>
   </StrictMode>,
 );
+
+if (typeof window !== 'undefined') {
+  const startSqlite = () => {
+    initializeSQLiteSync().catch((err) => {
+      console.error('Failed to initialize SQLite sync:', err);
+    });
+  };
+  if (typeof window.requestAnimationFrame === 'function') {
+    window.requestAnimationFrame(() => setTimeout(startSqlite, 0));
+  } else {
+    setTimeout(startSqlite, 0);
+  }
+}

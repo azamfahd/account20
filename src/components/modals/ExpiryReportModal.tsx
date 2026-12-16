@@ -15,7 +15,6 @@ import {
   CheckCircle2,
   TrendingDown
 } from 'lucide-react';
-import * as XLSX from 'xlsx';
 import { downloadWorkbook, exportHtmlToPdfFile } from '../../utils/fileSaver';
 
 export interface ExpiryReportModalProps {
@@ -140,6 +139,7 @@ export const ExpiryReportModal: React.FC<ExpiryReportModalProps> = ({
   const handleExportExcel = async () => {
     try {
       setIsExporting(true);
+      const XLSX = await import('xlsx');
       const wb = XLSX.utils.book_new();
 
       const tabTitleMap = {

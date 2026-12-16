@@ -85,7 +85,7 @@ define(['./workbox-932c7012'], (function (workbox) { 'use strict';
     "revision": "ff79d4a5e43d65b3b56d2ee6d9f42467"
   }, {
     "url": "index.html",
-    "revision": "b2431ede5d5c12a1937a723da663c87d"
+    "revision": "95a78c4411ec56b9abbd8f37732370c9"
   }, {
     "url": "icon.svg",
     "revision": "00d4b7713fc05c8160de1d0418c900bf"
@@ -103,7 +103,7 @@ define(['./workbox-932c7012'], (function (workbox) { 'use strict';
     "revision": "b40954c3aedfadda560e5bda16c2ca89"
   }, {
     "url": "fonts/fonts.css",
-    "revision": "259e1271fa4d23f4b75951af83160409"
+    "revision": "ce07fac6d34c18f670b20cd7ea97d8e8"
   }, {
     "url": "fonts/font_9.woff2",
     "revision": "3c577e3e44483c7aa38a883944ff6793"
@@ -171,43 +171,232 @@ define(['./workbox-932c7012'], (function (workbox) { 'use strict';
     "url": "fonts/font_1.woff2",
     "revision": "72fc5452fa477d3831af7c78736adabc"
   }, {
-    "url": "assets/vendor-8qezjkit.js",
+    "url": "assets/xlsx-CkFp8p6R.js",
     "revision": null
   }, {
-    "url": "assets/vectorEngine-Bz69CxMz.js",
+    "url": "assets/vendor-IUG7u1zV.js",
     "revision": null
   }, {
-    "url": "assets/index-ChmtoOEP.js",
+    "url": "assets/vectorEngine-CPFDp8ZM.js",
     "revision": null
   }, {
-    "url": "assets/index-Cet1evNF.js",
+    "url": "assets/trainingManager-CwlxY2Yi.js",
     "revision": null
   }, {
-    "url": "assets/index-BPXt3ou8.js",
+    "url": "assets/qr-scanner-CgynIvtM.js",
     "revision": null
   }, {
-    "url": "assets/index-BJrdi6xb.css",
+    "url": "assets/printUtils-CQMxuiAf.js",
     "revision": null
   }, {
-    "url": "assets/icons-Ce6PnD34.js",
+    "url": "assets/pdf-export-BZgaw7z5.js",
     "revision": null
   }, {
-    "url": "assets/firebase-Gi-RXu0w.js",
+    "url": "assets/noteFormatting-BO1ftIBm.js",
     "revision": null
   }, {
-    "url": "assets/db-C4LdOVUZ.js",
+    "url": "assets/motion-CJeeRWTN.js",
     "revision": null
   }, {
-    "url": "assets/charts-CeGZ5P3O.js",
+    "url": "assets/math-engine-BjxkXGjk.js",
     "revision": null
   }, {
-    "url": "assets/SmartImport-OF1YnfTS.js",
+    "url": "assets/index-DW3m6Twz.js",
     "revision": null
   }, {
-    "url": "assets/SmartAnalytics-Dy8do3nE.js",
+    "url": "assets/index-DH6IvhB_.js",
     "revision": null
   }, {
-    "url": "assets/SettingsView-pWSfsKm_.js",
+    "url": "assets/index-DE6l_z3y.css",
+    "revision": null
+  }, {
+    "url": "assets/index-CHzSGJxB.js",
+    "revision": null
+  }, {
+    "url": "assets/icons-npWXgGdy.js",
+    "revision": null
+  }, {
+    "url": "assets/firebase-C4E-gI7f.js",
+    "revision": null
+  }, {
+    "url": "assets/excelSync-BQ7owpNO.js",
+    "revision": null
+  }, {
+    "url": "assets/encryptedBackup-cNHRnyHN.js",
+    "revision": null
+  }, {
+    "url": "assets/db-D8rY7Uk4.js",
+    "revision": null
+  }, {
+    "url": "assets/dataSanitizer-Bbmvi3cj.js",
+    "revision": null
+  }, {
+    "url": "assets/charts-CZQdZCJY.js",
+    "revision": null
+  }, {
+    "url": "assets/WithdrawModal--MPewKQ6.js",
+    "revision": null
+  }, {
+    "url": "assets/VoucherModal-BOCLoefv.js",
+    "revision": null
+  }, {
+    "url": "assets/VoucherCenterModal-xlnfB9hU.js",
+    "revision": null
+  }, {
+    "url": "assets/VisualModelsExtension-MpK-8ww9.js",
+    "revision": null
+  }, {
+    "url": "assets/SuppliersView-DUW8m2-h.js",
+    "revision": null
+  }, {
+    "url": "assets/SupplierSummaryModal-Dt5uOy_o.js",
+    "revision": null
+  }, {
+    "url": "assets/SupplierPaymentModal-Cr2q8s-j.js",
+    "revision": null
+  }, {
+    "url": "assets/SupplierPaymentDetailsModal-DOo2El6A.js",
+    "revision": null
+  }, {
+    "url": "assets/SupplierDetailsModal-BCcrJSBo.js",
+    "revision": null
+  }, {
+    "url": "assets/StockTransferModal-9Mfhs6Ys.js",
+    "revision": null
+  }, {
+    "url": "assets/SmartImport-DQ6CEC88.js",
+    "revision": null
+  }, {
+    "url": "assets/SmartAnalytics-CjeJhLEW.js",
+    "revision": null
+  }, {
+    "url": "assets/SmartAdvisorModal-VAETtIXC.js",
+    "revision": null
+  }, {
+    "url": "assets/SettleModal-BPL2fGAz.js",
+    "revision": null
+  }, {
+    "url": "assets/SettingsView-vPvE0C6b.js",
+    "revision": null
+  }, {
+    "url": "assets/SecurityTeamView-DQd9x-CI.js",
+    "revision": null
+  }, {
+    "url": "assets/SecureBackupModal-WN3302YQ.js",
+    "revision": null
+  }, {
+    "url": "assets/SalesSummaryModal-D7PZeYup.js",
+    "revision": null
+  }, {
+    "url": "assets/ReceiptModal-afdyypLC.js",
+    "revision": null
+  }, {
+    "url": "assets/ProfitSummaryModal-Cqwob-x5.js",
+    "revision": null
+  }, {
+    "url": "assets/ProductsView-Cgp9-eTZ.js",
+    "revision": null
+  }, {
+    "url": "assets/PosView-0ioCZq4l.js",
+    "revision": null
+  }, {
+    "url": "assets/PinVerificationModal-DsYmz0ni.js",
+    "revision": null
+  }, {
+    "url": "assets/OwnerDashboardModal-CtvfaGbh.js",
+    "revision": null
+  }, {
+    "url": "assets/NotesView-QyN9e8cy.js",
+    "revision": null
+  }, {
+    "url": "assets/NoteDetailsModal-BwxHBDYd.js",
+    "revision": null
+  }, {
+    "url": "assets/MonthlySalesDetailsModal-BTee8dVo.js",
+    "revision": null
+  }, {
+    "url": "assets/InventoryDetailsModal-j3Iw_lts.js",
+    "revision": null
+  }, {
+    "url": "assets/InstallAppModal-BsBl9_lO.js",
+    "revision": null
+  }, {
+    "url": "assets/HistoryView-DJV04DGh.js",
+    "revision": null
+  }, {
+    "url": "assets/GoogleAccountModal-BDSSQH45.js",
+    "revision": null
+  }, {
+    "url": "assets/ExpensesModal-Bp4_805x.js",
+    "revision": null
+  }, {
+    "url": "assets/ExcelSyncCenterModal-CYX_abX1.js",
+    "revision": null
+  }, {
+    "url": "assets/EditProductModal-DSmSa883.js",
+    "revision": null
+  }, {
+    "url": "assets/EditCustomerModal--T4NXE7e.js",
+    "revision": null
+  }, {
+    "url": "assets/DecryptBackupModal-BOILq5ac.js",
+    "revision": null
+  }, {
+    "url": "assets/DataAuditReportModal-91jX-gxH.js",
+    "revision": null
+  }, {
+    "url": "assets/DashboardView-CW988TZH.js",
+    "revision": null
+  }, {
+    "url": "assets/DailyLogModal-DBf9gZH5.js",
+    "revision": null
+  }, {
+    "url": "assets/CustomersView-DFZG-Myx.js",
+    "revision": null
+  }, {
+    "url": "assets/CustomerStatementPrintModal-YXzp5axP.js",
+    "revision": null
+  }, {
+    "url": "assets/CustomerReceivablesModal-D-sEOWUq.js",
+    "revision": null
+  }, {
+    "url": "assets/CustomerPaymentModal-DI-Wu1UV.js",
+    "revision": null
+  }, {
+    "url": "assets/CustomerDetailsModal-dbbMqRQu.js",
+    "revision": null
+  }, {
+    "url": "assets/CustomerAdjustmentModal-CVACkdYi.js",
+    "revision": null
+  }, {
+    "url": "assets/CashBoxManagerModal-C4ptBY2m.js",
+    "revision": null
+  }, {
+    "url": "assets/Card-C8miA_5j.js",
+    "revision": null
+  }, {
+    "url": "assets/BarcodeScanner-DJGvporW.js",
+    "revision": null
+  }, {
+    "url": "assets/BackupOptionsModal-DtPIfWxE.js",
+    "revision": null
+  }, {
+    "url": "assets/ApprovalInboxModal-CI59JDwX.js",
+    "revision": null
+  }, {
+    "url": "assets/AnomalyReviewModal-P-8ZeDlH.js",
+    "revision": null
+  }, {
+    "url": "assets/AddSupplierModal-u3PDRmH-.js",
+    "revision": null
+  }, {
+    "url": "assets/AddProductModal-mk16Wu59.js",
+    "revision": null
+  }, {
+    "url": "assets/AddNoteModal-CCl5OG13.js",
+    "revision": null
+  }, {
+    "url": "assets/AddCustomerModal-TpRxzgGZ.js",
     "revision": null
   }, {
     "url": "icon.png",
@@ -220,7 +409,7 @@ define(['./workbox-932c7012'], (function (workbox) { 'use strict';
     "revision": "ff79d4a5e43d65b3b56d2ee6d9f42467"
   }, {
     "url": "fonts/fonts.css",
-    "revision": "259e1271fa4d23f4b75951af83160409"
+    "revision": "ce07fac6d34c18f670b20cd7ea97d8e8"
   }, {
     "url": "icons/apple-touch-icon.png",
     "revision": "b40954c3aedfadda560e5bda16c2ca89"
@@ -273,24 +462,6 @@ define(['./workbox-932c7012'], (function (workbox) { 'use strict';
     plugins: [new workbox.ExpirationPlugin({
       maxEntries: 100,
       maxAgeSeconds: 5184000
-    }), new workbox.CacheableResponsePlugin({
-      statuses: [0, 200]
-    })]
-  }), 'GET');
-  workbox.registerRoute(/^https:\/\/fonts\.googleapis\.com\/.*/i, new workbox.CacheFirst({
-    "cacheName": "google-fonts-stylesheets",
-    plugins: [new workbox.ExpirationPlugin({
-      maxEntries: 10,
-      maxAgeSeconds: 31536000
-    }), new workbox.CacheableResponsePlugin({
-      statuses: [0, 200]
-    })]
-  }), 'GET');
-  workbox.registerRoute(/^https:\/\/fonts\.gstatic\.com\/.*/i, new workbox.CacheFirst({
-    "cacheName": "google-fonts-webfonts",
-    plugins: [new workbox.ExpirationPlugin({
-      maxEntries: 30,
-      maxAgeSeconds: 31536000
     }), new workbox.CacheableResponsePlugin({
       statuses: [0, 200]
     })]

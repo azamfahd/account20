@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { motion } from 'motion/react';
-import { X, CheckCircle2, XCircle, Clock, ShieldCheck, ArrowLeftRight, Receipt, Package } from 'lucide-react';
+import { X, CheckCircle2, XCircle, Clock, ShieldCheck, ArrowLeftRight, Receipt, Package, Radio, Smartphone, ShoppingBag } from 'lucide-react';
 import type { AccountingVoucher, AppUser, CashBox, CashBoxTransfer, StockTransfer } from '../../db';
+import type { CloudBranchActivity } from '../../services/workspaceCloud';
 
 export interface ApprovalInboxModalProps {
   isOpen: boolean;
@@ -12,6 +13,8 @@ export interface ApprovalInboxModalProps {
   cashBoxes: CashBox[];
   activeUser: AppUser | null;
   formatPrice: (val: number) => string;
+  liveActivities?: CloudBranchActivity[];
+  currentDeviceId?: string;
   onApproveVoucher: (voucher: AccountingVoucher) => Promise<void>;
   onRejectVoucher: (voucher: AccountingVoucher, reason: string) => Promise<void>;
   onApproveCashTransfer: (transfer: CashBoxTransfer) => Promise<void>;
@@ -29,6 +32,8 @@ export const ApprovalInboxModal: React.FC<ApprovalInboxModalProps> = ({
   cashBoxes,
   activeUser,
   formatPrice,
+  liveActivities = [],
+  currentDeviceId,
   onApproveVoucher,
   onRejectVoucher,
   onApproveCashTransfer,
@@ -36,9 +41,21 @@ export const ApprovalInboxModal: React.FC<ApprovalInboxModalProps> = ({
   onApproveStockTransfer,
   onRejectStockTransfer
 }) => {
-  const [tab, setTab] = useState<'pending' | 'history'>('pending');
+  const [tab, setTab] = useState<'pending' | 'history' | 'live_feed'>('pending');
+  const [liveFilter, setLiveFilter] = useState<'all' | 'sale' | 'finance' | 'stock' | 'device'>('all');
   const [rejectReasons, setRejectReasons] = useState<Record<string, string>>({});
   const [busyKey, setBusyKey] = useState<string | null>(null);
+
+  const filteredLiveActivities = useMemo(() => {
+    return liveActivities.filter((item) => {
+      if (liveFilter === 'all') return true;
+      if (liveFilter === 'sale') return item.kind === 'sale';
+      if (liveFilter === 'finance') return item.kind === 'voucher' || item.kind === 'cash_transfer';
+      if (liveFilter === 'stock') return item.kind === 'stock_transfer' || item.kind === 'stock_adjustment';
+      if (liveFilter === 'device') return item.kind === 'device_joined';
+      return true;
+    });
+  }, [liveActivities, liveFilter]);
 
   const canApprove = !activeUser || activeUser.role === 'admin';
   const boxName = (id?: number | null) => cashBoxes.find((b) => b.id === id)?.name || `صندوق #${id ?? '-'}`;
@@ -129,11 +146,11 @@ export const ApprovalInboxModal: React.FC<ApprovalInboxModalProps> = ({
           </button>
         </div>
 
-        <div className="px-5 pt-3.5 pb-2 border-b border-slate-100 bg-slate-50 flex gap-2 shrink-0">
+        <div className="px-5 pt-3.5 pb-2 border-b border-slate-100 bg-slate-50 flex flex-wrap gap-2 shrink-0">
           <button
             type="button"
             onClick={() => setTab('pending')}
-            className={`px-4 py-2 rounded-xl text-xs font-black cursor-pointer ${
+            className={`px-3.5 py-2 rounded-xl text-xs font-black cursor-pointer ${
               tab === 'pending' ? 'bg-amber-600 text-white' : 'bg-white text-slate-600 border border-slate-200'
             }`}
           >
@@ -141,8 +158,18 @@ export const ApprovalInboxModal: React.FC<ApprovalInboxModalProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => setTab('live_feed')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-black cursor-pointer inline-flex items-center gap-1.5 ${
+              tab === 'live_feed' ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600 border border-slate-200'
+            }`}
+          >
+            <Radio className="w-3.5 h-3.5" />
+            <span>متابعة الفروع والموظفين ({liveActivities.length})</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setTab('history')}
-            className={`px-4 py-2 rounded-xl text-xs font-black cursor-pointer ${
+            className={`px-3.5 py-2 rounded-xl text-xs font-black cursor-pointer ${
               tab === 'history' ? 'bg-slate-900 text-white' : 'bg-white text-slate-600 border border-slate-200'
             }`}
           >
@@ -346,6 +373,95 @@ export const ApprovalInboxModal: React.FC<ApprovalInboxModalProps> = ({
                 })}
               </div>
             )
+          ) : tab === 'live_feed' ? (
+            <div className="space-y-3">
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  { id: 'all', label: 'الكل' },
+                  { id: 'sale', label: 'المبيعات' },
+                  { id: 'finance', label: 'السندات والتحويلات' },
+                  { id: 'stock', label: 'المخزون' },
+                  { id: 'device', label: 'الأجهزة المتصلة' },
+                ].map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setLiveFilter(f.id as any)}
+                    className={`px-3 py-1.5 rounded-xl text-[11px] font-black cursor-pointer transition-colors ${
+                      liveFilter === f.id
+                        ? 'bg-indigo-600 text-white'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+
+              {filteredLiveActivities.length === 0 ? (
+                <div className="py-12 text-center text-slate-400 text-xs font-bold bg-slate-50 rounded-2xl border border-dashed border-slate-200">
+                  📡 لا توجد حركات مسجلة من الفروع والموظفين حتى الآن في هذا القسم.
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {filteredLiveActivities.slice(0, 60).map((act) => {
+                    const isRemote = Boolean(act.sourceDeviceId && currentDeviceId && act.sourceDeviceId !== currentDeviceId);
+                    const isMoney = act.kind === 'sale' || act.kind === 'voucher' || act.kind === 'cash_transfer';
+                    const formattedAmount = isMoney && !Number.isNaN(Number(act.amountLabel.replace(/,/g, '')))
+                      ? formatPrice(Number(act.amountLabel.replace(/,/g, '')))
+                      : act.amountLabel;
+
+                    return (
+                      <div key={act.id} className="p-3 rounded-2xl border border-slate-200 bg-white flex items-center justify-between gap-3">
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <div className={`p-2 rounded-xl shrink-0 ${
+                            act.kind === 'sale' ? 'bg-emerald-50 text-emerald-700' :
+                            act.kind === 'voucher' ? 'bg-amber-50 text-amber-700' :
+                            act.kind === 'cash_transfer' ? 'bg-indigo-50 text-indigo-700' :
+                            act.kind === 'device_joined' ? 'bg-sky-50 text-sky-700' :
+                            'bg-violet-50 text-violet-700'
+                          }`}>
+                            {act.kind === 'sale' ? <ShoppingBag className="w-4 h-4" /> :
+                             act.kind === 'voucher' ? <Receipt className="w-4 h-4" /> :
+                             act.kind === 'cash_transfer' ? <ArrowLeftRight className="w-4 h-4" /> :
+                             act.kind === 'device_joined' ? <Smartphone className="w-4 h-4" /> :
+                             <Package className="w-4 h-4" />}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-xs font-black text-slate-800">{act.title}</span>
+                              {isRemote && (
+                                <span className="text-[9px] font-black bg-indigo-50 text-indigo-700 border border-indigo-200 px-1.5 py-0.5 rounded-full">
+                                  من فرع/موظف 📡
+                                </span>
+                              )}
+                              {act.status === 'pending' && (
+                                <span className="text-[9px] font-black bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded-full">
+                                  بانتظار الاعتماد
+                                </span>
+                              )}
+                              {act.status === 'rejected' && (
+                                <span className="text-[9px] font-black bg-rose-100 text-rose-700 px-1.5 py-0.5 rounded-full">
+                                  مرفوض
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-slate-600 font-bold truncate mt-0.5">{act.subtitle}</p>
+                            {act.createdAt && (
+                              <p className="text-[10px] text-slate-400 font-mono mt-0.5 flex items-center gap-1">
+                                <Clock className="w-2.5 h-2.5" />
+                                <span>{new Date(act.createdAt).toLocaleString('ar-SA')}</span>
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                        <span className="font-mono font-black text-xs text-slate-900 shrink-0">{formattedAmount}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           ) : historyItems.length === 0 ? (
             <div className="py-10 text-center text-slate-400 text-xs font-bold">لا يوجد سجل اعتمادات سابقة حتى الآن.</div>
           ) : (

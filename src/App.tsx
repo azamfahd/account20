@@ -1,60 +1,59 @@
 import React, { useState, useEffect, useRef, useMemo, lazy, Suspense } from 'react';
-import * as XLSX from 'xlsx';
-import html2pdf from 'html2pdf.js';
 import { ConnectionStatus } from './components/ConnectionStatus';
-import BarcodeScanner from './components/BarcodeScanner';
+const BarcodeScanner = lazy(() => import('./components/BarcodeScanner'));
 const SmartAnalytics = lazy(() => import('./components/SmartAnalytics'));
 const SmartImport = lazy(() => import('./components/SmartImport'));
 const SettingsView = lazy(() => import('./features/settings/SettingsView'));
+const SecurityTeamView = lazy(() => import('./features/security/SecurityTeamView').then(m => ({ default: m.SecurityTeamView })));
+import { isUserActionAllowed, type AccountingRoleTemplateId } from './utils/permissions';
 import { Card } from './components/ui/Card';
 import { Button } from './components/ui/Button';
-import { DashboardView } from './features/dashboard/DashboardView';
-import { PosView } from './features/pos/PosView';
-import { ProductsView } from './features/products/ProductsView';
-import { CustomersView } from './features/customers/CustomersView';
-import { NotesView } from './features/notes/NotesView';
-import { SuppliersView } from './features/suppliers/SuppliersView';
-import { HistoryView } from './features/history/HistoryView';
-import { AddProductModal } from './components/modals/AddProductModal';
-import { EditProductModal } from './components/modals/EditProductModal';
-import { AddSupplierModal } from './components/modals/AddSupplierModal';
-import { SupplierDetailsModal } from './components/modals/SupplierDetailsModal';
-import { SupplierSummaryModal } from './components/modals/SupplierSummaryModal';
-import { InventoryDetailsModal } from './components/modals/InventoryDetailsModal';
-import { SalesSummaryModal } from './components/modals/SalesSummaryModal';
-import { ProfitSummaryModal } from './components/modals/ProfitSummaryModal';
-import { MonthlySalesDetailsModal } from './components/modals/MonthlySalesDetailsModal';
-import { SupplierPaymentModal } from './components/modals/SupplierPaymentModal';
-import { SupplierPaymentDetailsModal } from './components/modals/SupplierPaymentDetailsModal';
-import { AddNoteModal } from './components/modals/AddNoteModal';
-import { NoteDetailsModal } from './components/modals/NoteDetailsModal';
-import { AddCustomerModal } from './components/modals/AddCustomerModal';
-import { EditCustomerModal } from './components/modals/EditCustomerModal';
-import { CustomerPaymentModal } from './components/modals/CustomerPaymentModal';
-import { CustomerAdjustmentModal } from './components/modals/CustomerAdjustmentModal';
-import { SettleModal } from './components/modals/SettleModal';
-import { CustomerDetailsModal } from './components/modals/CustomerDetailsModal';
-import { PinVerificationModal } from './components/modals/PinVerificationModal';
-import { PermissionsConfigModal } from './components/modals/PermissionsConfigModal';
+const DashboardView = lazy(() => import('./features/dashboard/DashboardView'));
+const PosView = lazy(() => import('./features/pos/PosView'));
+const ProductsView = lazy(() => import('./features/products/ProductsView'));
+const CustomersView = lazy(() => import('./features/customers/CustomersView'));
+const NotesView = lazy(() => import('./features/notes/NotesView'));
+const SuppliersView = lazy(() => import('./features/suppliers/SuppliersView'));
+const HistoryView = lazy(() => import('./features/history/HistoryView'));
+const AddProductModal = lazy(() => import('./components/modals/AddProductModal').then(m => ({ default: m.AddProductModal })));
+const EditProductModal = lazy(() => import('./components/modals/EditProductModal').then(m => ({ default: m.EditProductModal })));
+const AddSupplierModal = lazy(() => import('./components/modals/AddSupplierModal').then(m => ({ default: m.AddSupplierModal })));
+const SupplierDetailsModal = lazy(() => import('./components/modals/SupplierDetailsModal').then(m => ({ default: m.SupplierDetailsModal })));
+const SupplierSummaryModal = lazy(() => import('./components/modals/SupplierSummaryModal').then(m => ({ default: m.SupplierSummaryModal })));
+const InventoryDetailsModal = lazy(() => import('./components/modals/InventoryDetailsModal').then(m => ({ default: m.InventoryDetailsModal })));
+const SalesSummaryModal = lazy(() => import('./components/modals/SalesSummaryModal').then(m => ({ default: m.SalesSummaryModal })));
+const ProfitSummaryModal = lazy(() => import('./components/modals/ProfitSummaryModal').then(m => ({ default: m.ProfitSummaryModal })));
+const MonthlySalesDetailsModal = lazy(() => import('./components/modals/MonthlySalesDetailsModal').then(m => ({ default: m.MonthlySalesDetailsModal })));
+const SupplierPaymentModal = lazy(() => import('./components/modals/SupplierPaymentModal').then(m => ({ default: m.SupplierPaymentModal })));
+const SupplierPaymentDetailsModal = lazy(() => import('./components/modals/SupplierPaymentDetailsModal').then(m => ({ default: m.SupplierPaymentDetailsModal })));
+const AddNoteModal = lazy(() => import('./components/modals/AddNoteModal').then(m => ({ default: m.AddNoteModal })));
+const NoteDetailsModal = lazy(() => import('./components/modals/NoteDetailsModal').then(m => ({ default: m.NoteDetailsModal })));
+const AddCustomerModal = lazy(() => import('./components/modals/AddCustomerModal').then(m => ({ default: m.AddCustomerModal })));
+const EditCustomerModal = lazy(() => import('./components/modals/EditCustomerModal').then(m => ({ default: m.EditCustomerModal })));
+const CustomerPaymentModal = lazy(() => import('./components/modals/CustomerPaymentModal').then(m => ({ default: m.CustomerPaymentModal })));
+const CustomerAdjustmentModal = lazy(() => import('./components/modals/CustomerAdjustmentModal').then(m => ({ default: m.CustomerAdjustmentModal })));
+const SettleModal = lazy(() => import('./components/modals/SettleModal').then(m => ({ default: m.SettleModal })));
+const CustomerDetailsModal = lazy(() => import('./components/modals/CustomerDetailsModal').then(m => ({ default: m.CustomerDetailsModal })));
+const PinVerificationModal = lazy(() => import('./components/modals/PinVerificationModal').then(m => ({ default: m.PinVerificationModal })));
 import { AppLockScreen } from './components/modals/AppLockScreen';
-import { WithdrawModal } from './components/modals/WithdrawModal';
-import { VoucherModal, type VoucherData } from './components/modals/VoucherModal';
-import { ReceiptModal, type SaleReceiptData } from './components/modals/ReceiptModal';
-import { CustomerStatementPrintModal } from './components/modals/CustomerStatementPrintModal';
-import { ExpensesModal } from './components/modals/ExpensesModal';
-import { CashBoxManagerModal } from './components/modals/CashBoxManagerModal';
-import { VoucherCenterModal } from './components/modals/VoucherCenterModal';
-import { ApprovalInboxModal } from './components/modals/ApprovalInboxModal';
-import { StockTransferModal } from './components/modals/StockTransferModal';
-import { ExcelSyncCenterModal } from './components/modals/ExcelSyncCenterModal';
-import { BackupOptionsModal } from './components/modals/BackupOptionsModal';
-import { SecureBackupModal } from './components/modals/SecureBackupModal';
-import { DecryptBackupModal } from './components/modals/DecryptBackupModal';
-import { isEncryptedBackup } from './services/security/encryptedBackup';
-import { DataAuditReportModal } from './components/modals/DataAuditReportModal';
-import { checkFileModifiedAndSync } from './services/excelSync';
+const WithdrawModal = lazy(() => import('./components/modals/WithdrawModal').then(m => ({ default: m.WithdrawModal })));
+const VoucherModal = lazy(() => import('./components/modals/VoucherModal').then(m => ({ default: m.VoucherModal })));
+import type { VoucherData } from './components/modals/VoucherModal';
+const ReceiptModal = lazy(() => import('./components/modals/ReceiptModal').then(m => ({ default: m.ReceiptModal })));
+import type { SaleReceiptData } from './components/modals/ReceiptModal';
+const CustomerStatementPrintModal = lazy(() => import('./components/modals/CustomerStatementPrintModal').then(m => ({ default: m.CustomerStatementPrintModal })));
+const ExpensesModal = lazy(() => import('./components/modals/ExpensesModal').then(m => ({ default: m.ExpensesModal })));
+const CashBoxManagerModal = lazy(() => import('./components/modals/CashBoxManagerModal').then(m => ({ default: m.CashBoxManagerModal })));
+const VoucherCenterModal = lazy(() => import('./components/modals/VoucherCenterModal').then(m => ({ default: m.VoucherCenterModal })));
+const ApprovalInboxModal = lazy(() => import('./components/modals/ApprovalInboxModal').then(m => ({ default: m.ApprovalInboxModal })));
+const StockTransferModal = lazy(() => import('./components/modals/StockTransferModal').then(m => ({ default: m.StockTransferModal })));
+const ExcelSyncCenterModal = lazy(() => import('./components/modals/ExcelSyncCenterModal').then(m => ({ default: m.ExcelSyncCenterModal })));
+const BackupOptionsModal = lazy(() => import('./components/modals/BackupOptionsModal').then(m => ({ default: m.BackupOptionsModal })));
+const SecureBackupModal = lazy(() => import('./components/modals/SecureBackupModal').then(m => ({ default: m.SecureBackupModal })));
+const DecryptBackupModal = lazy(() => import('./components/modals/DecryptBackupModal').then(m => ({ default: m.DecryptBackupModal })));
+const DataAuditReportModal = lazy(() => import('./components/modals/DataAuditReportModal').then(m => ({ default: m.DataAuditReportModal })));
+import type { AuditReport } from './services/dataSanitizer';
 import { saveFileToDevice, exportHtmlToPdfFile } from './utils/fileSaver';
-import { importAndRepairDatabaseOffline, convertJsonDatabaseToExcel, convertExcelToDatabaseJson, AuditReport } from './services/dataSanitizer';
 import { executeDirectPrint, printCustomerStatementDoc, printSaleReceiptDoc } from './utils/printUtils';
 import {
   computeEnterpriseCashBoxSummary,
@@ -65,15 +64,16 @@ import {
   checkUserRemittanceCeilingStatus,
   getUserProductStockLimit
 } from './utils/cashBox';
-import { InstallAppModal } from './components/InstallAppModal';
-import { GoogleAccountModal } from './components/modals/GoogleAccountModal';
-import { OwnerDashboardModal } from './components/modals/OwnerDashboardModal';
+const InstallAppModal = lazy(() => import('./components/InstallAppModal').then(m => ({ default: m.InstallAppModal })));
+const GoogleAccountModal = lazy(() => import('./components/modals/GoogleAccountModal').then(m => ({ default: m.GoogleAccountModal })));
+const OwnerDashboardModal = lazy(() => import('./components/modals/OwnerDashboardModal').then(m => ({ default: m.OwnerDashboardModal })));
 import {
   signInWithGoogle,
   signOutGoogle,
   subscribeToAuth,
   isSuperOwner,
   extractUserEmail,
+  checkAndProcessRedirectResult,
 } from './services/firebase';
 import { UpdateNotificationBanner } from './components/UpdateNotificationBanner';
 import { BrowserInstallBanner } from './components/BrowserInstallBanner';
@@ -167,6 +167,9 @@ import {
   isSystemLicensingKey,
   hashSecretSalted,
   verifySaltedSecret,
+  resetTrialPeriod,
+  activateOwnerLifetime,
+  verifyOwnerMasterPasscode,
   type WorkspaceEntitlement
 } from './utils/licensing';
 import { useLiveQuery } from './hooks/useLiveQuery';
@@ -188,10 +191,21 @@ import {
   syncWorkspaceByGoogleUser,
   joinWorkspaceAsSubUser,
   syncPendingWorkspaceQueue,
+  pullAndReconcileWorkspaceFromCloud,
   getSavedPrimaryWorkspaceMeta,
   enqueueWorkspaceSyncOperation,
   getPendingSyncQueueCount,
-  type CloudWorkspaceMetadata
+  isWorkspaceCodeFormat,
+  resolveWorkspaceByCode,
+  verifyLinkedDeviceStatus,
+  subscribeToLinkedDevices,
+  setLinkedDeviceBlocked,
+  removeLinkedDevice,
+  subscribeToWorkspaceLiveActivities,
+  type CloudWorkspaceMetadata,
+  type CloudLinkedDevice,
+  type CloudBranchActivity,
+  type ResolvedWorkspacePreview
 } from './services/workspaceCloud';
 
 const EMPTY_LIST: never[] = [];
@@ -1012,11 +1026,26 @@ export default function App() {
   const [workspaceMeta, setWorkspaceMeta] = useState<CloudWorkspaceMetadata | null>(() => getSavedPrimaryWorkspaceMeta());
   const [isSyncingWorkspace, setIsSyncingWorkspace] = useState<boolean>(false);
   const [showWorkspaceJoinPanel, setShowWorkspaceJoinPanel] = useState<boolean>(false);
+  const [showEmployeeWorkspaceLoginModal, setShowEmployeeWorkspaceLoginModal] = useState<boolean>(false);
+  const [verifiedWorkspacePreview, setVerifiedWorkspacePreview] = useState<ResolvedWorkspacePreview | null>(null);
+  const [isResolvingWorkspaceCode, setIsResolvingWorkspaceCode] = useState<boolean>(false);
   const [workspaceCodeInput, setWorkspaceCodeInput] = useState<string>('');
   const [subUsernameInput, setSubUsernameInput] = useState<string>('');
   const [subPasswordInput, setSubPasswordInput] = useState<string>('');
   const [isJoiningWorkspace, setIsJoiningWorkspace] = useState<boolean>(false);
   const [joinWorkspaceError, setJoinWorkspaceError] = useState<string>('');
+  const [linkedDevices, setLinkedDevices] = useState<CloudLinkedDevice[]>([]);
+  const [liveBranchActivities, setLiveBranchActivities] = useState<CloudBranchActivity[]>([]);
+  const seenActivityIdsRef = useRef<Set<string>>(new Set());
+  const initialActivityFeedLoadedRef = useRef<boolean>(false);
+
+  // Lock Screen Direct Access States
+  const [showLockKeyInput, setShowLockKeyInput] = useState<boolean>(false);
+  const [lockActivationKey, setLockActivationKey] = useState<string>('');
+  const [showOwnerPasscodeModal, setShowOwnerPasscodeModal] = useState<boolean>(false);
+  const [ownerPasscodeInput, setOwnerPasscodeInput] = useState<string>('');
+  const [ownerPasscodeError, setOwnerPasscodeError] = useState<string>('');
+  const [isProcessingGoogleAuth, setIsProcessingGoogleAuth] = useState<boolean>(false);
 
   // Secure Password-Protected Encrypted Backup States
   const [showSecureBackupModal, setShowSecureBackupModal] = useState<boolean>(false);
@@ -1274,7 +1303,6 @@ export default function App() {
     }
     return false;
   });
-  const [isPermissionsPreUnlocked, setIsPermissionsPreUnlocked] = useState(false);
   const [appLockEnabled, setAppLockEnabled] = useState<boolean>(() => {
     if (typeof localStorage !== 'undefined') {
       return localStorage.getItem('cache_appLockEnabled') === 'true';
@@ -1341,7 +1369,6 @@ export default function App() {
     error: ''
   });
 
-  const [showPermissionsConfigModal, setShowPermissionsConfigModal] = useState(false);
   const [showCashBoxManagerModal, setShowCashBoxManagerModal] = useState(false);
   const [showVoucherCenterModal, setShowVoucherCenterModal] = useState(false);
   const [showApprovalInboxModal, setShowApprovalInboxModal] = useState(false);
@@ -1398,11 +1425,18 @@ export default function App() {
   }, [allCashBoxes]);
 
   const lockedCashBoxId = React.useMemo<number | null>(() => {
-    if (!activeUser || activeUser.role === 'admin' || activeUser.can_switch_cash_box) {
+    if (
+      isUserActionAllowed({
+        actionType: 'switch_cash_box',
+        activeUser,
+        legacyProtectedActions: protectedActions,
+        legacyPermissionsEnabled: permissionsEnabled,
+      })
+    ) {
       return null;
     }
-    return activeUser.assigned_cash_box_id ?? defaultMainBoxId;
-  }, [activeUser, defaultMainBoxId]);
+    return activeUser?.assigned_cash_box_id ?? defaultMainBoxId;
+  }, [activeUser, defaultMainBoxId, protectedActions, permissionsEnabled]);
 
   const viewedCashBoxId = lockedCashBoxId ?? selectedCashBoxId;
   const effectiveOperationBoxId = lockedCashBoxId ?? selectedCashBoxId ?? defaultMainBoxId;
@@ -1565,6 +1599,7 @@ export default function App() {
 
   const fetchBackupStatus = async () => {
     if (typeof window !== 'undefined' && (window as any).Capacitor?.isNativePlatform?.()) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
     try {
       const res = await fetch('/api/backup/status');
       if (res.ok) {
@@ -1577,13 +1612,17 @@ export default function App() {
   };
 
   useEffect(() => {
-    fetchBackupStatus();
+    const timer = setTimeout(() => {
+      fetchBackupStatus();
+    }, 2500);
+    return () => clearTimeout(timer);
   }, []);
 
   // Debounced auto backup to disk on operations
   useEffect(() => {
     if (!isAutoBackupEnabled) return;
     if (typeof window !== 'undefined' && (window as any).Capacitor?.isNativePlatform?.()) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
     if (products.length === 0 && customers.length === 0 && allSalesForCashBox.length === 0) return;
 
     const backupTimer = setTimeout(async () => {
@@ -1833,6 +1872,166 @@ export default function App() {
     return () => unsubscribe();
   }, [deviceID, activationDetails, isActivated, isOnline]);
 
+  // 1b. Manager Real-Time Branch & Linked Devices Tracking
+  useEffect(() => {
+    if (!workspaceMeta?.workspaceId || workspaceEntitlement || !isOnline) {
+      return;
+    }
+
+    const unsubDevices = subscribeToLinkedDevices(workspaceMeta.workspaceId, (devices) => {
+      setLinkedDevices(devices);
+    });
+
+    initialActivityFeedLoadedRef.current = false;
+    seenActivityIdsRef.current = new Set();
+
+    const unsubActivities = subscribeToWorkspaceLiveActivities(workspaceMeta.workspaceId, (activities) => {
+      setLiveBranchActivities(activities);
+
+      if (!initialActivityFeedLoadedRef.current) {
+        activities.forEach((a) => seenActivityIdsRef.current.add(a.id));
+        initialActivityFeedLoadedRef.current = true;
+        return;
+      }
+
+      const freshRemote = activities.filter(
+        (a) => !seenActivityIdsRef.current.has(a.id) && a.sourceDeviceId && a.sourceDeviceId !== deviceID
+      );
+      activities.forEach((a) => seenActivityIdsRef.current.add(a.id));
+
+      if (freshRemote.length > 0) {
+        const latest = freshRemote[0];
+        const prefix = latest.status === 'pending' ? '⏳ طلب اعتماد جديد' : '📡 حركة فرع جديدة';
+        showNotification(`${prefix}: ${latest.title} (${latest.userName})`, 'success');
+      }
+    });
+
+    return () => {
+      unsubDevices();
+      unsubActivities();
+    };
+  }, [workspaceMeta?.workspaceId, workspaceEntitlement, isOnline, deviceID]);
+
+  // 1b-sync. Background Bidirectional Cloud Sync & Reconcile (Latest-Timestamp Wins + Audit Log)
+  useEffect(() => {
+    const activeWorkspaceId = workspaceEntitlement?.workspaceId || workspaceMeta?.workspaceId;
+    if (!activeWorkspaceId || !isOnline) return;
+
+    const isPrimaryOwner = Boolean(workspaceMeta?.workspaceId && !workspaceEntitlement);
+    const runReconcile = async () => {
+      try {
+        const pushRes = await syncPendingWorkspaceQueue();
+        const pullRes = await pullAndReconcileWorkspaceFromCloud(activeWorkspaceId, { isPrimaryOwner });
+        if (pushRes.synced > 0 || pullRes.pulled > 0) {
+          const msgParts: string[] = [];
+          if (pushRes.synced > 0) msgParts.push(`رفع ${pushRes.synced} عملية أوفلاين`);
+          if (pullRes.pulled > 0) msgParts.push(`تحديث ${pullRes.pulled} سجل من السحابة`);
+          showNotification(`☁️ تمت المزامنة: ${msgParts.join(' و')}`, 'success');
+        }
+      } catch {}
+    };
+
+    const bootTimer = window.setTimeout(() => {
+      void runReconcile();
+    }, 1800);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible' && navigator.onLine) {
+        void runReconcile();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      window.clearTimeout(bootTimer);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [workspaceMeta?.workspaceId, workspaceEntitlement?.workspaceId, isOnline]);
+
+  // 1c. Secondary Linked Device Cloud Authorization Verification (Remote Freeze / Revoke Check)
+  useEffect(() => {
+    if (!workspaceEntitlement || !isOnline || !deviceID) return;
+
+    let cancelled = false;
+    const checkStatus = async () => {
+      const res = await verifyLinkedDeviceStatus({
+        workspaceId: workspaceEntitlement.workspaceId,
+        workspaceCode: workspaceEntitlement.workspaceCode,
+        subUserId: workspaceEntitlement.subUserId,
+        deviceID
+      });
+      if (!cancelled && !res.valid) {
+        await clearWorkspaceEntitlement();
+        setWorkspaceEntitlement(null);
+        setSessionActiveUser(null);
+        const vault = await initializeLicensingVault();
+        setIsActivated(vault.isActivated);
+        setActivationDaysLeft(vault.activationDaysLeft);
+        showNotification(res.reason || 'تم إيقاف صلاحية جهازك من قبل مدير مساحة العمل 🔒', 'error');
+      }
+    };
+
+    void checkStatus();
+    const timer = window.setInterval(() => {
+      void checkStatus();
+    }, 90_000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [workspaceEntitlement?.workspaceId, workspaceEntitlement?.subUserId, isOnline, deviceID]);
+
+  // Listen for Google Redirect Auth Result on mount
+  useEffect(() => {
+    if (typeof sessionStorage !== 'undefined') {
+      const persistedErr = sessionStorage.getItem('last_google_auth_error');
+      if (persistedErr) {
+        setGoogleAuthError(persistedErr);
+      }
+    }
+
+    checkAndProcessRedirectResult().then(async (res) => {
+      if (res.user) {
+        if (typeof sessionStorage !== 'undefined') {
+          sessionStorage.removeItem('last_google_auth_error');
+          sessionStorage.removeItem('unauthorized_domain_host');
+          sessionStorage.removeItem('google_auth_redirect_inflight');
+        }
+        const effectiveEmail = res.resolvedEmail || extractUserEmail(res.user);
+        const confirmedOwner = Boolean(res.isOwner || isSuperOwner(res.user) || isSuperOwner(effectiveEmail));
+        setAuthenticatedUser(res.user);
+        setAuthenticatedEmail(effectiveEmail);
+        setIsSuperOwnerLoggedIn(confirmedOwner);
+        setGoogleAuthError('');
+        if (confirmedOwner) {
+          if (deviceID) {
+            const lifetimeKey = generateLicenseKey(deviceID, 9999);
+            const actRes = activateLicenseInVault(lifetimeKey, true);
+            if (actRes.success && actRes.details) {
+              setIsActivated(true);
+              setActivationDetails(actRes.details);
+            }
+          }
+          setIsActivated(true);
+          showNotification('👑 أهلاً بك مالك النظام! تم التحقق من حسابك وتفعيل النظام وفتح لوحة الإدارة.', 'success');
+          setShowOwnerModal(true);
+        } else {
+          setIsInTrial(true);
+          setTrialDaysLeft(7);
+          if (typeof localStorage !== 'undefined') {
+            localStorage.setItem('cache_isInTrial', 'true');
+            localStorage.setItem('cache_trialDaysLeft', '7');
+          }
+          showNotification(`☁️ تم تسجيل الدخول بحساب Google بنجاح: ${effectiveEmail || res.user.displayName || 'مستخدم Google'} وفتح البرنامج`, 'success');
+        }
+      } else if (res.error) {
+        setGoogleAuthError(res.error);
+        showNotification(res.error, 'error');
+      }
+    }).catch(console.warn);
+  }, [deviceID]);
+
   // 2. Listen for Google Auth state changes & verify role from Firestore Database
   useEffect(() => {
     const unsubscribe = subscribeToAuth(async (user, isOwnerFromDb, _role, resolvedEmail) => {
@@ -1844,19 +2043,44 @@ export default function App() {
       );
       setIsSuperOwnerLoggedIn(isOwner);
 
-      if (user && !isOwner && typeof navigator !== 'undefined' && navigator.onLine) {
-        try {
-          const syncedMeta = await syncWorkspaceByGoogleUser(user.uid);
-          if (syncedMeta) {
-            setWorkspaceMeta(syncedMeta);
+      if (user && isOwner && deviceID) {
+        // Auto-activate the owner's device with a lifetime license
+        const lifetimeKey = generateLicenseKey(deviceID, 9999);
+        const res = activateLicenseInVault(lifetimeKey, true);
+        if (res.success && res.details) {
+          setIsActivated(true);
+          setActivationDetails(res.details);
+          try {
+            const existing = await db.settings.where('key').equals('activationDetails').first();
+            if (existing && existing.id) {
+              await db.settings.update(existing.id, { value: res.details });
+            } else {
+              await db.settings.add({ key: 'activationDetails', value: res.details });
+            }
+          } catch (_) {}
+        }
+      } else if (user && !isOwner) {
+        // Regular user logged in with Google: ensure trial is active for their account so they can operate normally
+        setIsInTrial(true);
+        setTrialDaysLeft(prev => Math.max(prev, 7));
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem('cache_isInTrial', 'true');
+          localStorage.setItem('cache_trialDaysLeft', '7');
+        }
+        if (typeof navigator !== 'undefined' && navigator.onLine) {
+          try {
+            const syncedMeta = await syncWorkspaceByGoogleUser(user.uid);
+            if (syncedMeta) {
+              setWorkspaceMeta(syncedMeta);
+            }
+          } catch (err) {
+            console.warn('Workspace auto-sync skipped:', err);
           }
-        } catch (err) {
-          console.warn('Workspace auto-sync skipped:', err);
         }
       }
     });
     return () => unsubscribe();
-  }, []);
+  }, [deviceID]);
 
   const handleRefreshCloudRequests = async () => {
     if (!isSuperOwnerUser) return;
@@ -2203,6 +2427,7 @@ export default function App() {
         const autoSyncRec = await db.settings.where('key').equals('excel_auto_sync_enabled').first();
         if (autoSyncRec?.value === false) return;
 
+        const { checkFileModifiedAndSync } = await import('./services/excelSync');
         const check = await checkFileModifiedAndSync();
         if (check.hasChanged && check.result) {
           const total = 
@@ -2254,6 +2479,11 @@ export default function App() {
       const customBackEvent = new CustomEvent('smartpos:backpress', { cancelable: true });
       window.dispatchEvent(customBackEvent);
       if (customBackEvent.defaultPrevented) {
+        return true;
+      }
+
+      if (activeTab === 'security') {
+        setActiveTab('dashboard');
         return true;
       }
 
@@ -2350,8 +2580,8 @@ export default function App() {
         setActiveStatementPrintData(null);
         return true;
       }
-      if (showPermissionsConfigModal) {
-        setShowPermissionsConfigModal(false);
+      if (showEmployeeWorkspaceLoginModal) {
+        setShowEmployeeWorkspaceLoginModal(false);
         return true;
       }
       if (activationModalOpen) {
@@ -2697,9 +2927,34 @@ export default function App() {
   };
 
   const handleActivateApp = async (keyToUse?: string, isCloud: boolean = false) => {
-    const key = keyToUse || activationKeyInput;
+    const key = (keyToUse || activationKeyInput || '').trim();
     if (!key) {
-      setActivationError('الرجاء إدخال مفتاح التفعيل');
+      setActivationError('الرجاء إدخال مفتاح التفعيل أو كود مساحة العمل');
+      return;
+    }
+
+    // Smart Auto-Detection: Workspace Code (WS-XXXXXX) opens employee/branch login directly
+    if (isWorkspaceCodeFormat(key)) {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setActivationError('يرجى الاتصال بالإنترنت للتحقق من كود مساحة العمل وربط حساب الموظف.');
+        return;
+      }
+      setIsResolvingWorkspaceCode(true);
+      setActivationError('');
+      try {
+        const preview = await resolveWorkspaceByCode(key);
+        setWorkspaceCodeInput(preview.workspaceCode);
+        setVerifiedWorkspacePreview(preview);
+        setJoinWorkspaceError('');
+        setShowEmployeeWorkspaceLoginModal(true);
+        showNotification(`تم التعرف على مساحة عمل «${preview.storeName}» ✅ أدخل بيانات الموظف للمتابعة`, 'success');
+      } catch (err: any) {
+        const msg = err?.message || 'كود مساحة العمل غير صالح أو منتهي الصلاحية.';
+        setActivationError(msg);
+        showNotification(msg, 'error');
+      } finally {
+        setIsResolvingWorkspaceCode(false);
+      }
       return;
     }
 
@@ -2817,6 +3072,7 @@ export default function App() {
 
   const handleGoogleSignIn = async () => {
     setGoogleAuthError('');
+    setIsProcessingGoogleAuth(true);
     try {
       const { user, isOwner, resolvedEmail } = await signInWithGoogle();
       const effectiveEmail = resolvedEmail || extractUserEmail(user);
@@ -2826,10 +3082,25 @@ export default function App() {
       setIsSuperOwnerLoggedIn(confirmedOwner);
       setGoogleAuthError('');
       if (confirmedOwner) {
-        showNotification('👑 أهلاً بك مالك النظام! تم التحقق من قاعدة البيانات وجاري فتح لوحة الإدارة السحابية...', 'success');
+        if (deviceID) {
+          const lifetimeKey = generateLicenseKey(deviceID, 9999);
+          const actRes = activateLicenseInVault(lifetimeKey, true);
+          if (actRes.success && actRes.details) {
+            setIsActivated(true);
+            setActivationDetails(actRes.details);
+          }
+        }
+        setIsActivated(true);
+        showNotification('👑 أهلاً بك مالك النظام! تم التحقق من حسابك وتفعيل النظام وفتح لوحة الإدارة السحابية...', 'success');
         setShowOwnerModal(true);
       } else {
-        showNotification(`☁️ تم ربط حساب Google بنجاح: ${effectiveEmail || user.displayName || 'مستخدم Google'}`, 'success');
+        setIsInTrial(true);
+        setTrialDaysLeft(7);
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem('cache_isInTrial', 'true');
+          localStorage.setItem('cache_trialDaysLeft', '7');
+        }
+        showNotification(`☁️ تم ربط حساب Google بنجاح: ${effectiveEmail || user.displayName || 'مستخدم Google'} وتم فتح البرنامج`, 'success');
         if (activationDetails?.licenseKey) {
           const vAlloc = await db.stockAllocations?.toArray().catch(() => []);
           const meta = await publishPrimaryWorkspaceToCloud({
@@ -2856,6 +3127,8 @@ export default function App() {
       const errMessage = err?.message || 'تعذر تسجيل الدخول عبر Google، تأكد من الاتصال بالإنترنت.';
       setGoogleAuthError(errMessage);
       showNotification(errMessage, 'error');
+    } finally {
+      setIsProcessingGoogleAuth(false);
     }
   };
 
@@ -2865,6 +3138,151 @@ export default function App() {
     setAuthenticatedEmail('');
     setIsSuperOwnerLoggedIn(false);
     showNotification('تم تسجيل الخروج من حساب Google بنجاح.', 'success');
+  };
+
+  const handleLockScreenActivateKey = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const key = lockActivationKey.trim();
+    if (!key) {
+      showNotification('يرجى إدخال مفتاح الترخيص أو كود مساحة العمل!', 'error');
+      return;
+    }
+
+    // Smart Auto-Detection on Lock Screen: WS-XXXXXX switches directly to verified employee login panel
+    if (isWorkspaceCodeFormat(key)) {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        showNotification('يرجى الاتصال بالإنترنت للتحقق من كود مساحة العمل.', 'error');
+        return;
+      }
+      setIsResolvingWorkspaceCode(true);
+      try {
+        const preview = await resolveWorkspaceByCode(key);
+        setWorkspaceCodeInput(preview.workspaceCode);
+        setVerifiedWorkspacePreview(preview);
+        setJoinWorkspaceError('');
+        setLockActivationKey('');
+        setShowLockKeyInput(false);
+        setShowWorkspaceJoinPanel(true);
+        showNotification(`تم التعرف على مساحة عمل «${preview.storeName}» ✅ أدخل اسم المستخدم وكلمة المرور`, 'success');
+      } catch (err: any) {
+        showNotification(err?.message || 'كود مساحة العمل غير موجود أو منتهي الصلاحية.', 'error');
+      } finally {
+        setIsResolvingWorkspaceCode(false);
+      }
+      return;
+    }
+
+    const res = activateLicenseInVault(key, false);
+    if (!res.success || !res.details) {
+      showNotification(res.error || 'مفتاح التفعيل غير صحيح أو غير متوافق مع معرف جهازك!', 'error');
+      return;
+    }
+    const details = res.details;
+    try {
+      const existing = await db.settings.where('key').equals('activationDetails').first();
+      if (existing && existing.id) {
+        await db.settings.update(existing.id, { value: details });
+      } else {
+        await db.settings.add({ key: 'activationDetails', value: details });
+      }
+    } catch (_) {}
+    setActivationDetails(details);
+    setIsActivated(true);
+    setLockActivationKey('');
+    setShowLockKeyInput(false);
+    showNotification('🎉 تم تفعيل البرنامج بنجاح وتثبيت الترخيص على جهازك! أهلاً بك.', 'success');
+  };
+
+  const handleOwnerPasscodeSubmit = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    setOwnerPasscodeError('');
+    const code = ownerPasscodeInput.trim();
+    if (!verifyOwnerMasterPasscode(code)) {
+      setOwnerPasscodeError('رمز المرور الخاص بالمالك غير صحيح! يرجى التأكد والمحاولة مجدداً.');
+      return;
+    }
+    const res = activateOwnerLifetime(deviceID);
+    if (res.success && res.details) {
+      try {
+        const existing = await db.settings.where('key').equals('activationDetails').first();
+        if (existing && existing.id) {
+          await db.settings.update(existing.id, { value: res.details });
+        } else {
+          await db.settings.add({ key: 'activationDetails', value: res.details });
+        }
+      } catch (_) {}
+      setActivationDetails(res.details);
+      setIsActivated(true);
+      setIsSuperOwnerLoggedIn(true);
+      setAuthenticatedEmail('azamfahd25@gmail.com');
+      setShowOwnerPasscodeModal(false);
+      setOwnerPasscodeInput('');
+      showNotification('👑 مرحباً بك يا أستاذ عزام! تم تفعيل هذا الجهاز كمالك للنظام ومدى الحياة وفتح كافة الصلاحيات.', 'success');
+      setShowOwnerModal(true);
+    } else {
+      setOwnerPasscodeError('تعذر تفعيل الترخيص في الخزينة.');
+    }
+  };
+
+  const handleResetFreeTrial = () => {
+    const res = resetTrialPeriod();
+    if (res.success) {
+      setIsInTrial(true);
+      setTrialDaysLeft(7);
+      showNotification('🚀 تم بدء فترة تجريبية مجانية جديدة لمدة 7 أيام! مرحباً بك في البرنامج.', 'success');
+    }
+  };
+
+  const syncWorkspaceSilentlyIfConnected = async () => {
+    if (!workspaceMeta || !authenticatedUser || !activationDetails?.licenseKey) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    try {
+      const [boxes, users, allocs] = await Promise.all([
+        db.cashBoxes.toArray(),
+        db.appUsers.toArray(),
+        db.stockAllocations?.toArray() ?? Promise.resolve([])
+      ]);
+      const meta = await publishPrimaryWorkspaceToCloud({
+        deviceID,
+        licenseKey: activationDetails.licenseKey,
+        subscriptionExpiresAt: activationDetails.expiresAt,
+        storeName,
+        ownerUid: authenticatedUser.uid,
+        ownerEmail: extractUserEmail(authenticatedUser, authenticatedEmail) || '',
+        ownerDisplayName: authenticatedUser.displayName || '',
+        cashBoxes: boxes,
+        appUsers: users,
+        products,
+        customers,
+        stockAllocations: allocs
+      });
+      setWorkspaceMeta(meta);
+    } catch (err) {
+      console.warn('Background workspace sync skipped:', err);
+    }
+  };
+
+  const handleToggleLinkedDeviceBlock = async (targetDeviceId: string, block: boolean) => {
+    if (!workspaceMeta?.workspaceId) return;
+    try {
+      await setLinkedDeviceBlocked(workspaceMeta.workspaceId, targetDeviceId, block);
+      showNotification(
+        block ? 'تم تجميد وإيقاف صلاحية الجهاز سحابياً 🔒' : 'تم إعادة تفعيل صلاحية الجهاز بنجاح ✅',
+        'success'
+      );
+    } catch (err: any) {
+      showNotification(err?.message || 'تعذر تحديث حالة الجهاز سحابياً', 'error');
+    }
+  };
+
+  const handleRemoveLinkedDeviceEntry = async (targetDeviceId: string) => {
+    if (!workspaceMeta?.workspaceId) return;
+    try {
+      await removeLinkedDevice(workspaceMeta.workspaceId, targetDeviceId);
+      showNotification('تم إزالة الجهاز من سجل المساحة بنجاح', 'success');
+    } catch (err: any) {
+      showNotification(err?.message || 'تعذر حذف سجل الجهاز', 'error');
+    }
   };
 
   const handleSyncWorkspaceNow = async () => {
@@ -2901,6 +3319,7 @@ export default function App() {
         stockTransfers: stockTrList
       });
       await syncPendingWorkspaceQueue();
+      await pullAndReconcileWorkspaceFromCloud(meta.workspaceId, { isPrimaryOwner: true });
       setWorkspaceMeta(meta);
       showNotification(`☁️ تمت مزامنة مساحة العمل (${meta.workspaceCode}) وفريق العمل بنجاح!`, 'success');
     } catch (err: any) {
@@ -2938,6 +3357,9 @@ export default function App() {
         sessionStorage.setItem('session_app_unlocked', 'true');
       }
       setShowWorkspaceJoinPanel(false);
+      setShowEmployeeWorkspaceLoginModal(false);
+      setVerifiedWorkspacePreview(null);
+      setActivationKeyInput('');
       setSubPasswordInput('');
       showNotification(`🚀 تم الربط بنجاح بمساحة عمل "${entitlement.storeName}" كـ ${localUser.name}!`, 'success');
     } catch (err: any) {
@@ -3629,22 +4051,24 @@ export default function App() {
   };
 
   const handleDeleteSettlement = async (id: number) => {
-    setConfirmAction({
-      title: 'حذف سجل تصفية',
-      message: 'هل أنت متأكد من حذف سجل هذه التصفية؟ القيام بذلك سيعيد دمج المبيعات التي كانت ضمنها إلى دورة التصفية الحالية.',
-      onConfirm: async () => {
-        try {
-          if (db.salesSettlements) {
-            await db.salesSettlements.delete(id);
-            showNotification('تم حذف سجل التصفية بنجاح وإعادة دمج العمليات');
+    verifyAdminPermission('settlement', () => {
+      setConfirmAction({
+        title: 'حذف سجل تصفية',
+        message: 'هل أنت متأكد من حذف سجل هذه التصفية؟ القيام بذلك سيعيد دمج المبيعات التي كانت ضمنها إلى دورة التصفية الحالية.',
+        onConfirm: async () => {
+          try {
+            if (db.salesSettlements) {
+              await db.salesSettlements.delete(id);
+              showNotification('تم حذف سجل التصفية بنجاح وإعادة دمج العمليات');
+            }
+          } catch (err) {
+            console.error('Failed to delete settlement:', err);
+            showNotification('فشل حذف سجل التصفية', 'error');
           }
-        } catch (err) {
-          console.error('Failed to delete settlement:', err);
-          showNotification('فشل حذف سجل التصفية', 'error');
+          setConfirmAction(null);
         }
-        setConfirmAction(null);
-      }
-    });
+      });
+    }, '🗑️ حذف سجل تصفية المبيعات');
   };
 
   const handleSaveWithdrawal = async (data: any, resetForm: () => void) => {
@@ -3798,7 +4222,14 @@ export default function App() {
       showNotification('يجب إدخال مبلغ تحويل أكبر من صفر', 'error');
       return false;
     }
-    if (activeUser && activeUser.role !== 'admin' && activeUser.can_transfer_between_boxes === false) {
+    if (
+      !isUserActionAllowed({
+        actionType: 'transfer_between_boxes',
+        activeUser,
+        legacyProtectedActions: protectedActions,
+        legacyPermissionsEnabled: permissionsEnabled,
+      })
+    ) {
       showNotification('ليس لديك صلاحية تنفيذ تحويلات نقدية بين الصناديق', 'error');
       return false;
     }
@@ -3811,9 +4242,15 @@ export default function App() {
     const fromName = fromBox?.name || '';
     const toName = allCashBoxes.find((b) => b.id === payload.to_cash_box_id)?.name || '';
     const isNonAdmin = Boolean(activeUser && activeUser.role !== 'admin');
+    const needsDirectTransferApproval = !isUserActionAllowed({
+      actionType: 'direct_transfers',
+      activeUser,
+      legacyProtectedActions: protectedActions,
+      legacyPermissionsEnabled: permissionsEnabled,
+    });
     const needsApproval =
       isNonAdmin &&
-      (activeUser?.require_approval_for_transfers !== false ||
+      (needsDirectTransferApproval ||
         (fromBox?.require_approval_above != null && fromBox.require_approval_above > 0 && amt > fromBox.require_approval_above));
     const approvalStatus: 'approved' | 'pending' = needsApproval ? 'pending' : 'approved';
     const nowIso = new Date().toISOString();
@@ -3905,6 +4342,8 @@ export default function App() {
     name: string;
     username?: string;
     role: 'admin' | 'cashier';
+    role_template?: AccountingRoleTemplateId;
+    action_permissions?: Record<string, boolean>;
     pin: string;
     password?: string;
     assigned_cash_box_id: number | null;
@@ -3945,6 +4384,8 @@ export default function App() {
         name: trimmedName,
         username: cleanUsername,
         role: payload.role,
+        role_template: payload.role_template ?? (payload.role === 'admin' ? 'assistant_manager' : 'standard_cashier'),
+        action_permissions: payload.action_permissions ? { ...payload.action_permissions } : undefined,
         pin_hash: pinHash,
         password_hash: passwordHash,
         assigned_cash_box_id: payload.assigned_cash_box_id,
@@ -3960,6 +4401,7 @@ export default function App() {
         created_at: new Date().toISOString(),
       });
       showNotification(`تم إضافة المستخدم "${trimmedName}" بنجاح`, 'success');
+      void syncWorkspaceSilentlyIfConnected();
       return true;
     } catch (err) {
       console.error('Failed to add user:', err);
@@ -4016,6 +4458,7 @@ export default function App() {
         setSessionActiveUser(null);
       }
       showNotification('تم تحديث بيانات المستخدم بنجاح', 'success');
+      void syncWorkspaceSilentlyIfConnected();
       return true;
     } catch (err) {
       console.error('Failed to update user:', err);
@@ -4031,6 +4474,7 @@ export default function App() {
         setSessionActiveUser(null);
       }
       showNotification('تم حذف المستخدم بنجاح', 'success');
+      void syncWorkspaceSilentlyIfConnected();
       return true;
     } catch (err) {
       console.error('Failed to delete user:', err);
@@ -4045,10 +4489,41 @@ export default function App() {
       if (user.assigned_cash_box_id != null) {
         setSelectedCashBoxId(user.assigned_cash_box_id);
       }
+      if (user.role !== 'admin') {
+        const restrictedTabMap: Record<string, string> = {
+          security: 'security_settings',
+          analytics: 'analytics',
+          'smart-import': 'smart_import',
+          settings: 'settings',
+        };
+        const actionForCurrentTab = restrictedTabMap[activeTab];
+        if (
+          actionForCurrentTab &&
+          !isUserActionAllowed({
+            actionType: actionForCurrentTab,
+            activeUser: user,
+            legacyProtectedActions: protectedActions,
+            legacyPermissionsEnabled: permissionsEnabled,
+          })
+        ) {
+          setActiveTab('dashboard');
+        }
+      }
       showNotification(`تم التبديل إلى المستخدم: ${user.name}`, 'success');
     } else {
-      setSessionActiveUser(null);
-      showNotification('تم التبديل إلى حساب المدير العام', 'success');
+      const completeOwnerSwitch = () => {
+        setSessionActiveUser(null);
+        showNotification('تم التبديل إلى حساب المدير العام', 'success');
+      };
+      if (activeUser && adminPin) {
+        verifyAdminPermission(
+          'security_settings',
+          completeOwnerSwitch,
+          '🛡️ تأكيد الهوية للعودة لحساب المدير العام'
+        );
+      } else {
+        completeOwnerSwitch();
+      }
     }
   };
 
@@ -4088,9 +4563,15 @@ export default function App() {
       }
     }
 
+    const needsDirectVoucherApproval = !isUserActionAllowed({
+      actionType: 'direct_vouchers',
+      activeUser,
+      legacyProtectedActions: protectedActions,
+      legacyPermissionsEnabled: permissionsEnabled,
+    });
     const needsApproval =
       isNonAdmin &&
-      (activeUser?.require_approval_for_vouchers !== false ||
+      (needsDirectVoucherApproval ||
         (opBox?.require_approval_above != null && opBox.require_approval_above > 0 && amt > opBox.require_approval_above));
     const approvalStatus: 'approved' | 'pending' = needsApproval ? 'pending' : 'approved';
     const nowIso = new Date().toISOString();
@@ -4486,7 +4967,14 @@ export default function App() {
     }
 
     const isNonAdmin = Boolean(activeUser && activeUser.role !== 'admin');
-    const needsApproval = isNonAdmin && activeUser?.require_approval_for_transfers !== false;
+    const needsApproval =
+      isNonAdmin &&
+      !isUserActionAllowed({
+        actionType: 'direct_transfers',
+        activeUser,
+        legacyProtectedActions: protectedActions,
+        legacyPermissionsEnabled: permissionsEnabled,
+      });
     const approvalStatus: 'approved' | 'pending' = needsApproval ? 'pending' : 'approved';
     const nowIso = new Date().toISOString();
     const transferNumber = `STK-${Date.now().toString().slice(-6)}`;
@@ -4603,22 +5091,24 @@ export default function App() {
   };
 
   const handleDeleteWithdrawal = async (id: number) => {
-    setConfirmAction({
-      title: 'حذف سحب نقدي',
-      message: 'هل أنت متأكد من رغبتك في حذف سجل السحب النقدي هذا من الصندوق؟',
-      onConfirm: async () => {
-        try {
-          if (db.cashWithdrawals) {
-            await db.cashWithdrawals.delete(id);
-            showNotification('تم حذف سجل السحب بنجاح');
+    verifyAdminPermission('cash_withdrawal', () => {
+      setConfirmAction({
+        title: 'حذف سحب نقدي',
+        message: 'هل أنت متأكد من رغبتك في حذف سجل السحب النقدي هذا من الصندوق؟',
+        onConfirm: async () => {
+          try {
+            if (db.cashWithdrawals) {
+              await db.cashWithdrawals.delete(id);
+              showNotification('تم حذف سجل السحب بنجاح');
+            }
+          } catch (err) {
+            console.error('Failed to delete withdrawal:', err);
+            showNotification('فشل حذف سجل السحب', 'error');
           }
-        } catch (err) {
-          console.error('Failed to delete withdrawal:', err);
-          showNotification('فشل حذف سجل السحب', 'error');
+          setConfirmAction(null);
         }
-        setConfirmAction(null);
-      }
-    });
+      });
+    }, '🗑️ حذف سجل مسحوبات من الصندوق');
   };
 
   const handleAddNote = async (newNote: any, resetForm: () => void) => {
@@ -4883,6 +5373,26 @@ export default function App() {
         };
       });
 
+      const targetWsId = workspaceEntitlement?.workspaceId || workspaceMeta?.workspaceId;
+      if (targetWsId && createdProduct) {
+        enqueueWorkspaceSyncOperation({
+          workspaceId: targetWsId,
+          collectionName: 'sync_ledger',
+          docId: `stock_add_${createdProduct.id}_${Date.now()}`,
+          payload: {
+            kind: 'stock_adjustment',
+            product_id: createdProduct.id,
+            product_name: createdProduct.name,
+            quantity_delta: createdProduct.stock_quantity,
+            stock_quantity: createdProduct.stock_quantity,
+            reason: 'إضافة صنف جديد',
+            user_id: activeUser?.id ?? null,
+            user_name: activeUser?.name || 'المدير العام',
+            created_at: new Date().toISOString()
+          }
+        });
+      }
+
       showNotification('تم إضافة المنتج بنجاح', 'success');
       setShowAddProduct(false);
       resetForm();
@@ -4944,6 +5454,25 @@ export default function App() {
           }
         }
       });
+
+      const targetWsId = workspaceEntitlement?.workspaceId || workspaceMeta?.workspaceId;
+      if (targetWsId && editingProduct?.id) {
+        enqueueWorkspaceSyncOperation({
+          workspaceId: targetWsId,
+          collectionName: 'sync_ledger',
+          docId: `stock_edit_${editingProduct.id}_${Date.now()}`,
+          payload: {
+            kind: 'stock_adjustment',
+            product_id: editingProduct.id,
+            product_name: editingProduct.name,
+            stock_quantity: editingProduct.stock_quantity,
+            reason: 'تحديث بيانات/كمية صنف',
+            user_id: activeUser?.id ?? null,
+            user_name: activeUser?.name || 'المدير العام',
+            created_at: new Date().toISOString()
+          }
+        });
+      }
 
       showNotification('تم تحديث المنتج بنجاح');
     } catch (err) {
@@ -5282,25 +5811,47 @@ export default function App() {
     setProtectedActions(actions);
   };
 
-  const verifyAdminPermission = (actionType: string, onSuccess: () => void, title = 'التحقق من صلاحية المدير') => {
-    const isStrictSecurity = actionType === 'security_settings';
-    const isCashier = activeUser?.role === 'cashier';
+  const pinModalSucceededRef = useRef(false);
 
-    // Allow cashier to settle their assigned box directly if granted can_settle_cash_box
-    if (actionType === 'settlement' && isCashier) {
-      const assignedId = activeUser.assigned_cash_box_id;
-      const settlingOwnBox = assignedId == null || settlementTargetBoxId === assignedId;
-      if (activeUser.can_settle_cash_box && settlingOwnBox) {
+  const verifyAdminPermission = (actionType: string, onSuccess: () => void, title = 'التحقق من صلاحية المدير') => {
+    if (actionType === 'security_settings') {
+      // Single-device Owner with no Admin PIN configured yet can open Security Center directly
+      if (!activeUser && !adminPin) {
         onSuccess();
         return;
       }
-      // If cashier does NOT have settle permission or is trying to settle another box, require Admin PIN
-    } else if (!isStrictSecurity && (!permissionsEnabled || !protectedActions[actionType])) {
+      // Otherwise require General Manager PIN (or setup_first if employee is trying to elevate without PIN)
+    } else if (actionType === 'settlement') {
+      const allowedByMatrix = isUserActionAllowed({
+        actionType: 'settlement',
+        activeUser,
+        legacyProtectedActions: protectedActions,
+        legacyPermissionsEnabled: permissionsEnabled,
+      });
+      const assignedId = activeUser?.assigned_cash_box_id;
+      const settlingOwnBox =
+        !activeUser ||
+        activeUser.role === 'admin' ||
+        assignedId == null ||
+        settlementTargetBoxId === assignedId;
+      if (allowedByMatrix && settlingOwnBox) {
+        onSuccess();
+        return;
+      }
+    } else if (
+      isUserActionAllowed({
+        actionType,
+        activeUser,
+        legacyProtectedActions: protectedActions,
+        legacyPermissionsEnabled: permissionsEnabled,
+      })
+    ) {
       onSuccess();
       return;
     }
 
     if (!adminPin) {
+      pinModalSucceededRef.current = false;
       setPinModal({
         isOpen: true,
         actionType: 'setup_first',
@@ -5332,6 +5883,7 @@ export default function App() {
     else if (actionType === 'hide_dashboard_alerts') actionDesc = 'عرض وفك حجب شريط تنبيهات النواقص وتواريخ الانتهاء بالواجهة الرئيسية';
     else if (actionType === 'hide_dashboard_top_products') actionDesc = 'عرض وفك حجب قائمة الأصناف الأكثر مبيعاً ونسبة المساهمة بالواجهة الرئيسية';
 
+    pinModalSucceededRef.current = false;
     setPinModal({
       isOpen: true,
       actionType: actionType,
@@ -5345,12 +5897,24 @@ export default function App() {
 
   // High-performance physical keyboard PIN input listener
   useEffect(() => {
-    if (!pinModal.isOpen) return;
+    if (!pinModal.isOpen) {
+      pinModalSucceededRef.current = false;
+      return;
+    }
+
+    const completePinSuccessOnce = (callback: () => void) => {
+      if (pinModalSucceededRef.current) return;
+      pinModalSucceededRef.current = true;
+      setPinModal(prev => ({ ...prev, isOpen: false }));
+      callback();
+    };
 
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
         return;
       }
+      if (pinModalSucceededRef.current) return;
+
       if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
         e.preventDefault();
         setPinModal(p => {
@@ -5360,11 +5924,9 @@ export default function App() {
           // Instant auto-unlock upon correct PIN match
           if (p.actionType !== 'setup_first') {
             verifyPinMatches(newVal, adminPin).then(isMatch => {
-              if (isMatch) {
+              if (isMatch && !pinModalSucceededRef.current) {
                 setTimeout(() => {
-                  const successCb = p.onSuccess;
-                  setPinModal(prev => ({ ...prev, isOpen: false }));
-                  successCb();
+                  completePinSuccessOnce(p.onSuccess);
                 }, 30);
               }
             });
@@ -5384,15 +5946,11 @@ export default function App() {
           updateAdminPin(pinModal.inputVal);
           updatePermissionsEnabled(true);
           showNotification('🔑 تم تعيين رمز أمان المدير وتفعيل نظام الحماية بنجاح!');
-          const successCb = pinModal.onSuccess;
-          setPinModal(p => ({ ...p, isOpen: false }));
-          successCb();
+          completePinSuccessOnce(pinModal.onSuccess);
         } else {
           verifyPinMatches(pinModal.inputVal, adminPin).then(isMatch => {
             if (isMatch) {
-              const successCb = pinModal.onSuccess;
-              setPinModal(p => ({ ...p, isOpen: false }));
-              successCb();
+              completePinSuccessOnce(pinModal.onSuccess);
             } else {
               setPinModal(p => ({ ...p, error: '❌ رمز المرور غير صحيح! الرجاء المحاولة مرة أخرى.' }));
             }
@@ -5484,12 +6042,14 @@ export default function App() {
           return;
         }
 
+        const { isEncryptedBackup } = await import('./services/security/encryptedBackup');
         if (isEncryptedBackup(data)) {
           setEncryptedBackupPayload(data);
           setShowDecryptBackupModal(true);
           return;
         }
 
+        const { importAndRepairDatabaseOffline } = await import('./services/dataSanitizer');
         const { report, success } = await importAndRepairDatabaseOffline(data, 'replace');
         if (success) {
           setAuditReport(report);
@@ -5512,7 +6072,11 @@ export default function App() {
     try {
       if (file.name.endsWith('.xlsx') || file.name.endsWith('.xls')) {
         // Import from Excel workbook into Database
-        const buffer = await file.arrayBuffer();
+        const [XLSX, { convertExcelToDatabaseJson, importAndRepairDatabaseOffline }, buffer] = await Promise.all([
+          import('xlsx'),
+          import('./services/dataSanitizer'),
+          file.arrayBuffer()
+        ]);
         const wb = XLSX.read(buffer, { type: 'array' });
         const rawJson = convertExcelToDatabaseJson(wb);
         const { report, success } = await importAndRepairDatabaseOffline(rawJson, 'replace');
@@ -5529,6 +6093,10 @@ export default function App() {
         reader.onload = async (event) => {
           try {
             const data = JSON.parse(event.target?.result as string);
+            const [{ isEncryptedBackup }, { importAndRepairDatabaseOffline }] = await Promise.all([
+              import('./services/security/encryptedBackup'),
+              import('./services/dataSanitizer')
+            ]);
             
             // Check if this is a secure password-protected backup
             if (isEncryptedBackup(data)) {
@@ -6845,6 +7413,8 @@ export default function App() {
 
       const targetWsId = workspaceEntitlement?.workspaceId || workspaceMeta?.workspaceId;
       if (targetWsId && createdSaleId != null) {
+        const opBoxName = allCashBoxes.find(b => b.id === effectiveOperationBoxId)?.name || workspaceEntitlement?.assignedCashBoxName || '';
+        const opCustomerName = selectedCustomer ? customers.find(c => c.id === selectedCustomer)?.name || '' : 'عميل نقدي';
         enqueueWorkspaceSyncOperation({
           workspaceId: targetWsId,
           collectionName: 'sync_ledger',
@@ -6856,6 +7426,8 @@ export default function App() {
             paid_amount: actualPaid,
             remaining_amount: remaining,
             cash_box_id: effectiveOperationBoxId,
+            cash_box_name: opBoxName,
+            customer_name: opCustomerName,
             user_id: activeUser?.id ?? null,
             user_name: activeUser?.name || 'المدير العام',
             created_at: nowIso
@@ -6924,7 +7496,7 @@ export default function App() {
   }
 
   // --- Beautiful Activation Lock Screen ---
-  if (!isActivated && !isInTrial) {
+  if (!isActivated && !isInTrial && !isSuperOwnerUser && !authenticatedUser) {
     return (
       <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-4 text-slate-100 font-sans relative overflow-hidden" dir="rtl">
         {/* Ambient Decorative Gradients */}
@@ -7245,6 +7817,7 @@ export default function App() {
                     type="button"
                     onClick={() => {
                       setShowWorkspaceJoinPanel(false);
+                      setVerifiedWorkspacePreview(null);
                       setJoinWorkspaceError('');
                     }}
                     className="text-[10px] text-slate-400 hover:text-white cursor-pointer"
@@ -7253,6 +7826,12 @@ export default function App() {
                   </button>
                   <p className="text-xs font-black text-indigo-300">🔗 ربط جهاز موظف بمساحة عمل مفعّلة</p>
                 </div>
+                {verifiedWorkspacePreview && verifiedWorkspacePreview.workspaceCode === workspaceCodeInput.trim().toUpperCase() && (
+                  <div className="p-2.5 bg-emerald-950/70 border border-emerald-500/40 rounded-xl flex items-center justify-between text-[11px]">
+                    <span className="font-mono font-bold text-emerald-300">{verifiedWorkspacePreview.workspaceCode}</span>
+                    <span className="font-black text-emerald-200">متجر: {verifiedWorkspacePreview.storeName} ✅</span>
+                  </div>
+                )}
                 <input
                   type="text"
                   value={workspaceCodeInput}
@@ -7298,11 +7877,21 @@ export default function App() {
                   {!authenticatedUser ? (
                     <button
                       type="button"
+                      disabled={isProcessingGoogleAuth}
                       onClick={handleGoogleSignIn}
-                      className="flex-1 py-2.5 px-4 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-xl text-xs font-bold text-slate-200 transition-all cursor-pointer flex items-center justify-center gap-2"
+                      className="flex-1 py-3 px-4 bg-slate-800 hover:bg-slate-700 disabled:opacity-60 border border-slate-700 rounded-xl text-xs font-bold text-slate-200 transition-all cursor-pointer flex items-center justify-center gap-2"
                     >
-                      <Cloud className="w-3.5 h-3.5 text-sky-400" />
-                      <span>المتابعة عبر حساب Google ☁️</span>
+                      {isProcessingGoogleAuth ? (
+                        <>
+                          <RefreshCw className="w-3.5 h-3.5 animate-spin text-sky-400" />
+                          <span>جاري التحقق عبر Google...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Cloud className="w-3.5 h-3.5 text-sky-400" />
+                          <span>المتابعة عبر حساب Google ☁️</span>
+                        </>
+                      )}
                     </button>
                   ) : (
                     <>
@@ -7327,33 +7916,126 @@ export default function App() {
                     </>
                   )}
                 </div>
+
                 {googleAuthError && (
-                  <div className="p-3 bg-rose-950/80 border border-rose-500/40 rounded-xl text-right space-y-2">
+                  <div className="p-3.5 bg-rose-950/80 border border-rose-500/40 rounded-2xl text-right space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setGoogleAuthError('');
+                          if (typeof sessionStorage !== 'undefined') {
+                            sessionStorage.removeItem('last_google_auth_error');
+                          }
+                        }}
+                        className="text-xs text-rose-300 hover:text-white cursor-pointer"
+                        title="إغلاق التنبيه"
+                      >
+                        ✕
+                      </button>
+                      <div className="flex items-center gap-1.5 text-rose-300 text-xs font-black">
+                        <span>تنبيه بخصوص تسجيل الدخول عبر Google</span>
+                        <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                      </div>
+                    </div>
                     <p className="text-[11px] font-bold text-rose-200 leading-relaxed">{googleAuthError}</p>
                     {typeof window !== 'undefined' && (
-                      <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-rose-900/40">
                         <button
                           type="button"
                           onClick={() => {
                             navigator.clipboard?.writeText(window.location.hostname);
                             showNotification('تم نسخ اسم النطاق إلى الحافظة ✅', 'success');
                           }}
-                          className="px-2.5 py-1 bg-rose-500/20 hover:bg-rose-500/30 text-rose-100 border border-rose-400/30 rounded-lg text-[10px] font-black cursor-pointer"
+                          className="px-2.5 py-1.5 bg-rose-500/20 hover:bg-rose-500/30 text-rose-100 border border-rose-400/30 rounded-xl text-[10px] font-black cursor-pointer flex items-center gap-1"
                         >
-                          نسخ النطاق ({window.location.hostname})
+                          <Copy className="w-3 h-3" />
+                          <span>نسخ النطاق ({window.location.hostname})</span>
                         </button>
                         <a
                           href={window.location.href}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="px-2.5 py-1 bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/30 rounded-lg text-[10px] font-black"
+                          className="px-2.5 py-1.5 bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/30 rounded-xl text-[10px] font-black flex items-center gap-1"
                         >
-                          فتح في تبويب مستقل ↗
+                          <span>فتح في تبويب متصفح مستقل ↗</span>
                         </a>
                       </div>
                     )}
                   </div>
                 )}
+
+                {/* Direct Bypass and Local Activation Options */}
+                <div className="pt-2 border-t border-slate-800/80 space-y-2">
+                  <p className="text-[11px] font-bold text-slate-400 text-center">أو اختر التفعيل الفوري المباشر لجهازك دون انتظار:</p>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowLockKeyInput(!showLockKeyInput)}
+                      className="py-2.5 px-3 bg-slate-800/90 hover:bg-slate-750 border border-slate-700/80 rounded-xl text-xs font-bold text-slate-200 transition-all cursor-pointer flex items-center justify-center gap-1.5"
+                    >
+                      <Key className="w-3.5 h-3.5 text-amber-400" />
+                      <span>إدخال مفتاح ترخيص 🔑</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowOwnerPasscodeModal(true);
+                        setOwnerPasscodeError('');
+                        setOwnerPasscodeInput('');
+                      }}
+                      className="py-2.5 px-3 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 rounded-xl text-xs font-black text-amber-300 transition-all cursor-pointer flex items-center justify-center gap-1.5"
+                    >
+                      <Crown className="w-3.5 h-3.5 text-amber-400" />
+                      <span>دخول المالك المعتمد 👑</span>
+                    </button>
+                  </div>
+
+                  {showLockKeyInput && (
+                    <form onSubmit={handleLockScreenActivateKey} className="bg-slate-950 p-3 rounded-2xl border border-slate-800 space-y-2 text-right">
+                      <label className="text-[11px] font-bold text-slate-300 block">
+                        أدخل مفتاح الترخيص أو كود مساحة العمل (WS-... للموظفين):
+                      </label>
+                      <input
+                        type="text"
+                        value={lockActivationKey}
+                        onChange={(e) => setLockActivationKey(e.target.value.toUpperCase())}
+                        placeholder="ACT-XXXX-... أو WS-XXXXXX"
+                        className="w-full p-2.5 bg-slate-900 text-white font-mono rounded-xl border border-slate-700 focus:border-emerald-500 outline-none text-xs text-center uppercase tracking-wider"
+                      />
+                      <div className="flex gap-2">
+                        <button
+                          type="submit"
+                          disabled={isResolvingWorkspaceCode}
+                          className="flex-1 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded-xl text-xs font-black transition-all cursor-pointer"
+                        >
+                          {isResolvingWorkspaceCode ? 'جاري التحقق...' : 'تفعيل / ربط المساحة ⚡'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowLockKeyInput(false);
+                            setLockActivationKey('');
+                          }}
+                          className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-bold cursor-pointer"
+                        >
+                          إلغاء
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={handleResetFreeTrial}
+                    className="w-full py-2.5 px-4 bg-emerald-950/40 hover:bg-emerald-900/50 border border-emerald-500/30 rounded-xl text-xs font-bold text-emerald-300 transition-all cursor-pointer flex items-center justify-center gap-2"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>بدء فترة تجربة مجانية جديدة (7 أيام) 🚀</span>
+                  </button>
+                </div>
               </div>
             )}
           </div>
@@ -7376,20 +8058,73 @@ export default function App() {
           </div>
         )}
 
-        <OwnerDashboardModal
-          isOpen={showOwnerModal}
-          onClose={() => setShowOwnerModal(false)}
-          currentUser={authenticatedUser}
-          allCloudRequests={allCloudRequests}
-          requestsError={cloudRequestsError}
-          onRefreshRequests={handleRefreshCloudRequests}
-          processingDeviceId={processingCloudRequestId}
-          onApproveRequest={(req, dur) => handleApproveCloudRequest(req, dur)}
-          onRejectRequest={(devId, sName) => handleRejectCloudRequest(devId, sName)}
-          onDeleteRequest={(devId) => handleDeleteCloudRequest(devId)}
-          onSignOut={handleGoogleSignOut}
-          showNotification={showNotification}
-        />
+        {showOwnerPasscodeModal && (
+          <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[150] flex items-center justify-center p-4" dir="rtl">
+            <div className="bg-slate-900 border border-amber-500/40 w-full max-w-sm rounded-3xl p-6 space-y-4 shadow-2xl text-right">
+              <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowOwnerPasscodeModal(false);
+                    setOwnerPasscodeInput('');
+                    setOwnerPasscodeError('');
+                  }}
+                  className="text-slate-400 hover:text-white text-sm cursor-pointer"
+                >
+                  ✕
+                </button>
+                <div className="flex items-center gap-2">
+                  <span className="text-amber-400 font-black text-sm">دخول وتفعيل المالك المعتمد (أ. عزام)</span>
+                  <Crown className="w-5 h-5 text-amber-400" />
+                </div>
+              </div>
+
+              <p className="text-xs text-slate-300 leading-relaxed font-bold">
+                أدخل رمز المرور السري للمالك لتفعيل هذا الجهاز تلقائياً بترخيص دائم مدى الحياة (♾️) وفتح كافة صلاحيات النظام ولوحة الإدارة فوراً دون الحاجة لمصادقة خارجية:
+              </p>
+
+              <form onSubmit={handleOwnerPasscodeSubmit} className="space-y-3">
+                <input
+                  type="password"
+                  value={ownerPasscodeInput}
+                  onChange={(e) => {
+                    setOwnerPasscodeInput(e.target.value);
+                    setOwnerPasscodeError('');
+                  }}
+                  placeholder="رمز مرور المالك السري..."
+                  className="w-full p-3 bg-slate-950 text-white rounded-xl border border-slate-800 focus:border-amber-500 outline-none text-sm text-center font-mono tracking-widest"
+                  autoFocus
+                />
+
+                {ownerPasscodeError && (
+                  <p className="text-xs text-rose-400 font-bold bg-rose-950/50 p-2 rounded-lg border border-rose-900/40">
+                    {ownerPasscodeError}
+                  </p>
+                )}
+
+                <div className="flex gap-2 pt-1">
+                  <button
+                    type="submit"
+                    className="flex-1 py-2.5 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black rounded-xl text-xs shadow-lg transition-all cursor-pointer"
+                  >
+                    تفعيل مدى الحياة وفتح النظام 👑
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowOwnerPasscodeModal(false);
+                      setOwnerPasscodeInput('');
+                      setOwnerPasscodeError('');
+                    }}
+                    className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold rounded-xl text-xs cursor-pointer"
+                  >
+                    إلغاء
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
 
         {confirmAction && (
           <div className="fixed inset-0 bg-black/50 z-[140] flex items-center justify-center p-4">
@@ -7482,6 +8217,26 @@ export default function App() {
             </div>
           </div>
         )}
+
+        {/* لوحة تحكم وإدارة المالك الشاملة (أستاذ عزام) في شاشة القفل */}
+        {showOwnerModal && (
+          <Suspense fallback={null}>
+            <OwnerDashboardModal
+              isOpen={showOwnerModal}
+              onClose={() => setShowOwnerModal(false)}
+              currentUser={authenticatedUser}
+              allCloudRequests={allCloudRequests}
+              requestsError={cloudRequestsError}
+              onRefreshRequests={handleRefreshCloudRequests}
+              processingDeviceId={processingCloudRequestId}
+              onApproveRequest={(req, dur) => handleApproveCloudRequest(req, dur)}
+              onRejectRequest={(devId, sName) => handleRejectCloudRequest(devId, sName)}
+              onDeleteRequest={(devId) => handleDeleteCloudRequest(devId)}
+              onSignOut={handleGoogleSignOut}
+              showNotification={showNotification}
+            />
+          </Suspense>
+        )}
       </div>
     );
   }
@@ -7571,7 +8326,7 @@ export default function App() {
               label="التحليل البصري الذكي Power BI" 
               badge="تقارير"
               badgeColor="emerald"
-              isLocked={Boolean(permissionsEnabled && protectedActions?.analytics)}
+              isLocked={!isUserActionAllowed({ actionType: 'analytics', activeUser, legacyProtectedActions: protectedActions, legacyPermissionsEnabled: permissionsEnabled })}
             />
           </div>
 
@@ -7667,54 +8422,15 @@ export default function App() {
               badgeColor="violet"
             />
             <SidebarButton 
-              active={showPermissionsConfigModal} 
+              active={activeTab === 'security'} 
               onClick={() => {
                 verifyAdminPermission('security_settings', () => {
-                  setIsPermissionsPreUnlocked(true);
-                  setShowPermissionsConfigModal(true);
+                  setActiveTab('security');
                   setIsSidebarOpen(false);
-                }, '🛡️ إدارة الفريق والصلاحيات والصناديق');
+                }, '🛡️ مركز الأمان والفريق والصلاحيات');
               }} 
               icon={<Users className="text-indigo-500" />} 
-              label="الفريق والصلاحيات والصناديق" 
-              badge={allAppUsers.filter(u => u.is_active).length > 0 ? `${allAppUsers.filter(u => u.is_active).length}` : undefined}
-              badgeColor="violet"
-            />
-            <SidebarButton 
-              active={showVoucherCenterModal} 
-              onClick={() => { setShowVoucherCenterModal(true); setIsSidebarOpen(false); }} 
-              icon={<FileText className="text-indigo-600" />} 
-              label="سندات القبض والصرف" 
-              badge={allVouchers.length > 0 ? `${allVouchers.length}` : undefined}
-              badgeColor="emerald"
-            />
-            <SidebarButton 
-              active={showApprovalInboxModal} 
-              onClick={() => { setShowApprovalInboxModal(true); setIsSidebarOpen(false); }} 
-              icon={<ShieldCheck className="text-amber-600" />} 
-              label="مركز الاعتمادات والموافقات" 
-              badge={pendingApprovalsCount > 0 ? `${pendingApprovalsCount} معلق` : undefined}
-              badgeColor="amber"
-            />
-            <SidebarButton 
-              active={showStockTransferModal} 
-              onClick={() => { setShowStockTransferModal(true); setIsSidebarOpen(false); }} 
-              icon={<Package className="text-cyan-600" />} 
-              label="التحويل المخزني والحصص" 
-              badge={allStockTransfers.filter(t => t.approval_status === 'pending').length > 0 ? `${allStockTransfers.filter(t => t.approval_status === 'pending').length}` : undefined}
-              badgeColor="violet"
-            />
-            <SidebarButton 
-              active={showPermissionsConfigModal} 
-              onClick={() => {
-                verifyAdminPermission('security_settings', () => {
-                  setIsPermissionsPreUnlocked(true);
-                  setShowPermissionsConfigModal(true);
-                  setIsSidebarOpen(false);
-                }, '🛡️ إدارة الفريق والصلاحيات والصناديق');
-              }} 
-              icon={<Users className="text-indigo-500" />} 
-              label="الفريق والصلاحيات والصناديق" 
+              label="الفريق والصلاحيات والأمان" 
               badge={allAppUsers.filter(u => u.is_active).length > 0 ? `${allAppUsers.filter(u => u.is_active).length}` : undefined}
               badgeColor="violet"
             />
@@ -7738,7 +8454,7 @@ export default function App() {
               label="الاستيراد الذكي (AI) ✨" 
               badge="محاسب ذكي"
               badgeColor="violet"
-              isLocked={Boolean(permissionsEnabled && protectedActions?.smart_import)}
+              isLocked={!isUserActionAllowed({ actionType: 'smart_import', activeUser, legacyProtectedActions: protectedActions, legacyPermissionsEnabled: permissionsEnabled })}
             />
             <SidebarButton 
               active={false} 
@@ -7793,7 +8509,7 @@ export default function App() {
               </div>
               <div className="min-w-0 flex-1 flex items-center justify-between gap-1">
                 <span className="text-[10px] font-black block truncate leading-tight">الإعدادات</span>
-                {Boolean(permissionsEnabled && protectedActions?.settings) && (
+                {!isUserActionAllowed({ actionType: 'settings', activeUser, legacyProtectedActions: protectedActions, legacyPermissionsEnabled: permissionsEnabled }) && (
                   <span className="text-[8px] font-black px-1 py-0.2 bg-amber-100 text-amber-800 rounded border border-amber-300 flex items-center gap-0.5 shrink-0">
                     <Lock className="w-2.5 h-2.5" />
                   </span>
@@ -8204,206 +8920,255 @@ export default function App() {
           </motion.div>
         )}
         <div className="relative">
+          {activeTab === 'security' && (
+            <Suspense fallback={<div className="p-12 text-center text-slate-400 font-bold">جاري تحميل مركز الأمان والفريق...</div>}>
+              <SecurityTeamView
+                onBack={() => setActiveTab('dashboard')}
+                initialTab="team"
+                appLockEnabled={appLockEnabled}
+                updateAppLockEnabled={updateAppLockEnabled}
+                onLockScreenNow={() => {
+                  sessionStorage.removeItem('session_app_unlocked');
+                  localStorage.removeItem('temp_reload_unlock');
+                  setIsAppLocked(true);
+                }}
+                adminPin={adminPin}
+                updateAdminPin={updateAdminPin}
+                updatePermissionsEnabled={updatePermissionsEnabled}
+                showNotification={showNotification}
+                appUsers={allAppUsers}
+                cashBoxes={allCashBoxes}
+                activeUser={activeUser}
+                workspaceCode={workspaceMeta?.workspaceCode}
+                onSyncWorkspace={handleSyncWorkspaceNow}
+                onOpenStockTransfers={() => setShowStockTransferModal(true)}
+                onAddUser={handleAddUser}
+                onUpdateUser={handleUpdateUser}
+                onDeleteUser={handleDeleteUser}
+                onSwitchActiveUser={handleSwitchActiveUser}
+                linkedDevices={linkedDevices}
+                onToggleDeviceBlock={handleToggleLinkedDeviceBlock}
+                onRemoveLinkedDevice={handleRemoveLinkedDeviceEntry}
+                legacyProtectedActions={protectedActions}
+                legacyPermissionsEnabled={permissionsEnabled}
+              />
+            </Suspense>
+          )}
+
           {activeTab === 'dashboard' && (
-            <DashboardView
-              summary={summary}
-              formatPrice={formatPrice}
-              setActiveTab={setActiveTab}
-              setScannerMode={setScannerMode}
-              setIsScannerOpen={setIsScannerOpen}
-              exportData={exportData}
-              onOpenBackupOptions={() => setShowBackupOptionsModal(true)}
-              isBackupOverdue={isBackupOverdue}
-              verifyAdminPermission={verifyAdminPermission}
-              permissionsEnabled={permissionsEnabled}
-              protectedActions={protectedActions}
-              setSalesDetailsTab={setSalesDetailsTab}
-              setShowMonthlySalesDetailsModal={setShowMonthlySalesDetailsModal}
-              setShowSalesSummaryModal={setShowSalesSummaryModal}
-              setShowProfitSummaryModal={setShowProfitSummaryModal}
-              setShowInventoryDetailsModal={setShowInventoryDetailsModal}
-              setShowSupplierSummaryModal={setShowSupplierSummaryModal}
-              setShowExpensesModal={setShowExpensesModal}
-              setShowExcelSyncModal={setShowExcelSyncModal}
-              onOpenVoucherCenter={() => setShowVoucherCenterModal(true)}
-              onOpenApprovalInbox={() => setShowApprovalInboxModal(true)}
-              onOpenStockTransfers={() => setShowStockTransferModal(true)}
-              pendingApprovalsCount={pendingApprovalsCount}
-              trendMode={trendMode}
-              setTrendMode={setTrendMode}
-              dailySales={liveTrends?.dailySales ?? EMPTY_LIST}
-              monthlySalesTrend={liveTrends?.monthlySalesTrend ?? EMPTY_LIST}
-              yearlySalesTrend={liveTrends?.yearlySalesTrend ?? EMPTY_LIST}
-              topProducts={liveTrends?.topProducts ?? EMPTY_LIST}
-            />
+            <Suspense fallback={<div className="p-12 text-center text-slate-400 font-bold">جاري تحميل لوحة التحكم...</div>}>
+              <DashboardView
+                summary={summary}
+                formatPrice={formatPrice}
+                setActiveTab={setActiveTab}
+                setScannerMode={setScannerMode}
+                setIsScannerOpen={setIsScannerOpen}
+                exportData={exportData}
+                onOpenBackupOptions={() => setShowBackupOptionsModal(true)}
+                isBackupOverdue={isBackupOverdue}
+                verifyAdminPermission={verifyAdminPermission}
+                activeUser={activeUser}
+                permissionsEnabled={permissionsEnabled}
+                protectedActions={protectedActions}
+                setSalesDetailsTab={setSalesDetailsTab}
+                setShowMonthlySalesDetailsModal={setShowMonthlySalesDetailsModal}
+                setShowSalesSummaryModal={setShowSalesSummaryModal}
+                setShowProfitSummaryModal={setShowProfitSummaryModal}
+                setShowInventoryDetailsModal={setShowInventoryDetailsModal}
+                setShowSupplierSummaryModal={setShowSupplierSummaryModal}
+                setShowExpensesModal={setShowExpensesModal}
+                setShowExcelSyncModal={setShowExcelSyncModal}
+                onOpenVoucherCenter={() => setShowVoucherCenterModal(true)}
+                onOpenApprovalInbox={() => setShowApprovalInboxModal(true)}
+                onOpenStockTransfers={() => setShowStockTransferModal(true)}
+                pendingApprovalsCount={pendingApprovalsCount}
+                trendMode={trendMode}
+                setTrendMode={setTrendMode}
+                dailySales={liveTrends?.dailySales ?? EMPTY_LIST}
+                monthlySalesTrend={liveTrends?.monthlySalesTrend ?? EMPTY_LIST}
+                yearlySalesTrend={liveTrends?.yearlySalesTrend ?? EMPTY_LIST}
+                topProducts={liveTrends?.topProducts ?? EMPTY_LIST}
+              />
+            </Suspense>
           )}
 
           {activeTab === 'pos' && (
-            <PosView
-              setActiveTab={setActiveTab}
-              setScannerMode={setScannerMode}
-              setIsScannerOpen={setIsScannerOpen}
-              scannedProductInfo={scannedProductInfo}
-              setScannedProductInfo={setScannedProductInfo}
-              formatPrice={formatPrice}
-              addToCart={addToCart}
-              showNotification={showNotification}
-              categories={categories}
-              categoryCounts={categoryCounts}
-              categoryIcons={categoryIcons}
-              setIsCategorySidebarOpen={setIsCategorySidebarOpen}
-              selectedCategory={selectedCategory}
-              setSelectedCategory={setSelectedCategory}
-              products={posProducts}
-              fetchProductHistory={fetchProductHistory}
-              cart={cart}
-              setCart={setCart}
-              isCartExpanded={isCartExpanded}
-              setIsCartExpanded={setIsCartExpanded}
-              handlePrintCart={handlePrintCart}
-              handleDownloadCartPDF={handleDownloadCartPDF}
-              selectedCustomer={selectedCustomer}
-              setSelectedCustomer={setSelectedCustomer}
-              customers={customers}
-              setShowAddCustomer={setShowAddCustomer}
-              paymentType={paymentType}
-              setPaymentType={setPaymentType}
-              saleNotes={saleNotes}
-              setSaleNotes={setSaleNotes}
-              paidAmountInput={paidAmountInput}
-              setPaidAmountInput={setPaidAmountInput}
-              currency={currency}
-              removeFromCart={removeFromCart}
-              handleCheckout={handleCheckout}
-              db={db}
-            />
+            <Suspense fallback={<div className="p-12 text-center text-slate-400 font-bold">جاري تحميل نقطة البيع...</div>}>
+              <PosView
+                setActiveTab={setActiveTab}
+                setScannerMode={setScannerMode}
+                setIsScannerOpen={setIsScannerOpen}
+                scannedProductInfo={scannedProductInfo}
+                setScannedProductInfo={setScannedProductInfo}
+                formatPrice={formatPrice}
+                addToCart={addToCart}
+                showNotification={showNotification}
+                categories={categories}
+                categoryCounts={categoryCounts}
+                categoryIcons={categoryIcons}
+                setIsCategorySidebarOpen={setIsCategorySidebarOpen}
+                selectedCategory={selectedCategory}
+                setSelectedCategory={setSelectedCategory}
+                products={posProducts}
+                fetchProductHistory={fetchProductHistory}
+                cart={cart}
+                setCart={setCart}
+                isCartExpanded={isCartExpanded}
+                setIsCartExpanded={setIsCartExpanded}
+                handlePrintCart={handlePrintCart}
+                handleDownloadCartPDF={handleDownloadCartPDF}
+                selectedCustomer={selectedCustomer}
+                setSelectedCustomer={setSelectedCustomer}
+                customers={customers}
+                setShowAddCustomer={setShowAddCustomer}
+                paymentType={paymentType}
+                setPaymentType={setPaymentType}
+                saleNotes={saleNotes}
+                setSaleNotes={setSaleNotes}
+                paidAmountInput={paidAmountInput}
+                setPaidAmountInput={setPaidAmountInput}
+                currency={currency}
+                removeFromCart={removeFromCart}
+                handleCheckout={handleCheckout}
+                verifyAdminPermission={verifyAdminPermission}
+                db={db}
+              />
+            </Suspense>
           )}
 
           {activeTab === 'products' && (
-            <ProductsView
-              setActiveTab={setActiveTab}
-              handleDownloadInventoryPDF={handleDownloadInventoryPDF}
-              setScannerMode={setScannerMode}
-              setShowAddProduct={setShowAddProduct}
-              categories={categories}
-              categoryCounts={categoryCounts}
-              categoryIcons={categoryIcons}
-              setIsCategorySidebarOpen={setIsCategorySidebarOpen}
-              inventoryCategory={inventoryCategory}
-              setInventoryCategory={setInventoryCategory}
-              products={products}
-              fetchProductHistory={fetchProductHistory}
-              formatPrice={formatPrice}
-              setUpdatingStockProduct={setUpdatingStockProduct}
-              setWithdrawingStockProduct={setWithdrawingStockProduct}
-              verifyAdminPermission={verifyAdminPermission}
-              setEditingProduct={setEditingProduct}
-              handleDeleteProduct={handleDeleteProduct}
-            />
+            <Suspense fallback={<div className="p-12 text-center text-slate-400 font-bold">جاري تحميل المخزون والمنتجات...</div>}>
+              <ProductsView
+                setActiveTab={setActiveTab}
+                handleDownloadInventoryPDF={handleDownloadInventoryPDF}
+                setScannerMode={setScannerMode}
+                setShowAddProduct={setShowAddProduct}
+                categories={categories}
+                categoryCounts={categoryCounts}
+                categoryIcons={categoryIcons}
+                setIsCategorySidebarOpen={setIsCategorySidebarOpen}
+                inventoryCategory={inventoryCategory}
+                setInventoryCategory={setInventoryCategory}
+                products={products}
+                fetchProductHistory={fetchProductHistory}
+                formatPrice={formatPrice}
+                setUpdatingStockProduct={setUpdatingStockProduct}
+                setWithdrawingStockProduct={setWithdrawingStockProduct}
+                verifyAdminPermission={verifyAdminPermission}
+                setEditingProduct={setEditingProduct}
+                handleDeleteProduct={handleDeleteProduct}
+              />
+            </Suspense>
           )}
 
           {activeTab === 'customers' && (
-            <CustomersView
-              setActiveTab={setActiveTab}
-              setShowAddCustomer={setShowAddCustomer}
-              customers={customers}
-              fetchCustomerHistory={fetchCustomerHistory}
-              formatPrice={formatPrice}
-              setShowPaymentModal={setShowPaymentModal}
-              handleDeleteCustomer={handleDeleteCustomer}
-              setEditingCustomer={setEditingCustomer}
-              onPrintCustomerStatement={handleQuickPrintCustomerStatement}
-            />
+            <Suspense fallback={<div className="p-12 text-center text-slate-400 font-bold">جاري تحميل العملاء...</div>}>
+              <CustomersView
+                setActiveTab={setActiveTab}
+                setShowAddCustomer={setShowAddCustomer}
+                customers={customers}
+                fetchCustomerHistory={fetchCustomerHistory}
+                formatPrice={formatPrice}
+                setShowPaymentModal={setShowPaymentModal}
+                handleDeleteCustomer={handleDeleteCustomer}
+                setEditingCustomer={setEditingCustomer}
+                onPrintCustomerStatement={handleQuickPrintCustomerStatement}
+              />
+            </Suspense>
           )}
 
           {activeTab === 'notes' && (
-            <NotesView
-              setActiveTab={setActiveTab}
-              setEditingNoteId={setEditingNoteId}
-              setShowAddNote={setShowAddNote}
-              notes={notes}
-              noteFilter={noteFilter}
-              setNoteFilter={setNoteFilter}
-              setSelectedNote={setSelectedNote}
-              handleToggleNoteCompletion={handleToggleNoteCompletion}
-              handleEditNoteAction={handleEditNoteAction}
-              handleDeleteNote={handleDeleteNote}
-              formatDateWithDay={formatDateWithDay}
-              verifyAdminPermission={verifyAdminPermission}
-              setShowWithdrawModal={setShowWithdrawModal}
-              currentCycleWithdrawalsTotal={currentCycleWithdrawalsTotal}
-              currentCycleUnpaidWithdrawalsTotal={currentCycleUnpaidWithdrawalsTotal}
-              currentCycleWithdrawals={currentCycleWithdrawals}
-              formatPrice={formatPrice}
-              formatDateTimeWithDay={formatDateTimeWithDay}
-              handleRepayWithdrawal={handleRepayWithdrawal}
-              handleDeleteWithdrawal={handleDeleteWithdrawal}
-              lastSettleDate={lastSettleDate}
-              setShowSettleModal={setShowSettleModal}
-              activeOutstandingCash={activeOutstandingCash}
-              expectedCashInDrawerNow={expectedCashInDrawerNow}
-              grossCashBoxBeforeCycleSuppliers={grossCashBoxBeforeCycleSuppliers}
-              priorCyclesUnsettledBalance={priorCyclesUnsettledBalance}
-              priorCyclesUnpaidWithdrawalsTotal={priorCyclesUnpaidWithdrawalsTotal}
-              allTimeDeliveredTotal={allTimeDeliveredTotal}
-              currentCycleCashExpensesTotal={currentCycleCashExpensesTotal}
-              currentCycleCashTotal={currentCycleCashTotal}
-              currentCycleCashSales={currentCycleCashSales}
-              currentCycleDebtPaymentsTotal={currentCycleDebtPaymentsTotal}
-              carriedForwardDeficit={carriedForwardDeficit}
-              currentCycleSupplierPaymentsTotal={currentCycleSupplierPaymentsTotal}
-              currentCycleDebtTotal={currentCycleDebtTotal}
-              currentCycleGrossDebtAdded={currentCycleGrossDebtAdded}
-              currentCycleDebtDelta={currentCycleDebtDelta}
-              totalAllCustomersDebt={totalAllCustomersDebt}
-              currentCycleCancelledCashTotal={currentCycleCancelledCashTotal}
-              currentCycleCancelledDebtTotal={currentCycleCancelledDebtTotal}
-              currentCycleMovements={currentCycleMovements}
-              salesSettlements={filteredSettlementsForView}
-              handleDeleteSettlement={handleDeleteSettlement}
-              cashBoxes={allCashBoxes}
-              perBoxStates={perBoxStates}
-              selectedCashBoxId={selectedCashBoxId}
-              setSelectedCashBoxId={setSelectedCashBoxId}
-              activeUser={activeUser}
-              appUsers={allAppUsers}
-              lockedCashBoxId={lockedCashBoxId}
-              consolidatedExpectedCash={consolidatedCashBoxState.expectedCashInDrawerNow}
-              onOpenCashBoxManager={(initialTab) => {
-                if (initialTab === 'boxes') {
-                  verifyAdminPermission('security_settings', () => {
-                    setCashBoxManagerTab('boxes');
+            <Suspense fallback={<div className="p-12 text-center text-slate-400 font-bold">جاري تحميل الصندوق والملاحظات...</div>}>
+              <NotesView
+                setActiveTab={setActiveTab}
+                setEditingNoteId={setEditingNoteId}
+                setShowAddNote={setShowAddNote}
+                notes={notes}
+                noteFilter={noteFilter}
+                setNoteFilter={setNoteFilter}
+                setSelectedNote={setSelectedNote}
+                handleToggleNoteCompletion={handleToggleNoteCompletion}
+                handleEditNoteAction={handleEditNoteAction}
+                handleDeleteNote={handleDeleteNote}
+                formatDateWithDay={formatDateWithDay}
+                verifyAdminPermission={verifyAdminPermission}
+                setShowWithdrawModal={setShowWithdrawModal}
+                currentCycleWithdrawalsTotal={currentCycleWithdrawalsTotal}
+                currentCycleUnpaidWithdrawalsTotal={currentCycleUnpaidWithdrawalsTotal}
+                currentCycleWithdrawals={currentCycleWithdrawals}
+                formatPrice={formatPrice}
+                formatDateTimeWithDay={formatDateTimeWithDay}
+                handleRepayWithdrawal={handleRepayWithdrawal}
+                handleDeleteWithdrawal={handleDeleteWithdrawal}
+                lastSettleDate={lastSettleDate}
+                setShowSettleModal={setShowSettleModal}
+                activeOutstandingCash={activeOutstandingCash}
+                expectedCashInDrawerNow={expectedCashInDrawerNow}
+                grossCashBoxBeforeCycleSuppliers={grossCashBoxBeforeCycleSuppliers}
+                priorCyclesUnsettledBalance={priorCyclesUnsettledBalance}
+                priorCyclesUnpaidWithdrawalsTotal={priorCyclesUnpaidWithdrawalsTotal}
+                allTimeDeliveredTotal={allTimeDeliveredTotal}
+                currentCycleCashExpensesTotal={currentCycleCashExpensesTotal}
+                currentCycleCashTotal={currentCycleCashTotal}
+                currentCycleCashSales={currentCycleCashSales}
+                currentCycleDebtPaymentsTotal={currentCycleDebtPaymentsTotal}
+                carriedForwardDeficit={carriedForwardDeficit}
+                currentCycleSupplierPaymentsTotal={currentCycleSupplierPaymentsTotal}
+                currentCycleDebtTotal={currentCycleDebtTotal}
+                currentCycleGrossDebtAdded={currentCycleGrossDebtAdded}
+                currentCycleDebtDelta={currentCycleDebtDelta}
+                totalAllCustomersDebt={totalAllCustomersDebt}
+                currentCycleCancelledCashTotal={currentCycleCancelledCashTotal}
+                currentCycleCancelledDebtTotal={currentCycleCancelledDebtTotal}
+                currentCycleMovements={currentCycleMovements}
+                salesSettlements={filteredSettlementsForView}
+                handleDeleteSettlement={handleDeleteSettlement}
+                cashBoxes={allCashBoxes}
+                perBoxStates={perBoxStates}
+                selectedCashBoxId={selectedCashBoxId}
+                setSelectedCashBoxId={setSelectedCashBoxId}
+                activeUser={activeUser}
+                appUsers={allAppUsers}
+                lockedCashBoxId={lockedCashBoxId}
+                consolidatedExpectedCash={consolidatedCashBoxState.expectedCashInDrawerNow}
+                onOpenCashBoxManager={(initialTab) => {
+                  if (initialTab === 'boxes') {
+                    verifyAdminPermission('security_settings', () => {
+                      setCashBoxManagerTab('boxes');
+                      setShowCashBoxManagerModal(true);
+                    }, '🏦 إدارة الصناديق الفرعية');
+                  } else {
+                    setCashBoxManagerTab('transfer');
                     setShowCashBoxManagerModal(true);
-                  }, '🏦 إدارة الصناديق الفرعية');
-                } else {
-                  setCashBoxManagerTab('transfer');
-                  setShowCashBoxManagerModal(true);
-                }
-              }}
-              onOpenVoucherCenter={() => setShowVoucherCenterModal(true)}
-              onOpenApprovalInbox={() => setShowApprovalInboxModal(true)}
-              onOpenStockTransfers={() => setShowStockTransferModal(true)}
-              pendingApprovalsCount={pendingApprovalsCount}
-              boxOpeningBalance={boxOpeningBalance}
-              currentCycleIncomingTransfersTotal={currentCycleIncomingTransfersTotal}
-              currentCycleOutgoingTransfersTotal={currentCycleOutgoingTransfersTotal}
-              currentCycleDrawerExpensesTotal={currentCycleDrawerExpensesTotal}
-            />
+                  }
+                }}
+                onOpenVoucherCenter={() => setShowVoucherCenterModal(true)}
+                onOpenApprovalInbox={() => setShowApprovalInboxModal(true)}
+                onOpenStockTransfers={() => setShowStockTransferModal(true)}
+                pendingApprovalsCount={pendingApprovalsCount}
+                boxOpeningBalance={boxOpeningBalance}
+                currentCycleIncomingTransfersTotal={currentCycleIncomingTransfersTotal}
+                currentCycleOutgoingTransfersTotal={currentCycleOutgoingTransfersTotal}
+                currentCycleDrawerExpensesTotal={currentCycleDrawerExpensesTotal}
+              />
+            </Suspense>
           )}
 
           {activeTab === 'suppliers' && (
-            <SuppliersView
-              setActiveTab={setActiveTab}
-              setShowAddSupplier={setShowAddSupplier}
-              suppliers={suppliers}
-              products={products}
-              sales={allSalesForDetails}
-              saleItems={allSaleItemsForDetails}
-              supplierPayments={supplierPayments}
-              customers={customers}
-              fetchSupplierHistory={fetchSupplierHistory}
-              formatPrice={formatPrice}
-            />
+            <Suspense fallback={<div className="p-12 text-center text-slate-400 font-bold">جاري تحميل الموردين...</div>}>
+              <SuppliersView
+                setActiveTab={setActiveTab}
+                setShowAddSupplier={setShowAddSupplier}
+                suppliers={suppliers}
+                products={products}
+                sales={allSalesForDetails}
+                saleItems={allSaleItemsForDetails}
+                supplierPayments={supplierPayments}
+                customers={customers}
+                fetchSupplierHistory={fetchSupplierHistory}
+                formatPrice={formatPrice}
+              />
+            </Suspense>
           )}
 
           {activeTab === 'smart-import' && (
@@ -8460,6 +9225,8 @@ export default function App() {
                 updateCurrency={updateCurrency}
                 roundingFactor={roundingFactor}
                 updateRoundingFactor={updateRoundingFactor}
+                activeUser={activeUser}
+                appUsersCount={allAppUsers.filter(u => u.is_active).length}
                 permissionsEnabled={permissionsEnabled}
                 appLockEnabled={appLockEnabled}
                 updateAppLockEnabled={updateAppLockEnabled}
@@ -8469,9 +9236,8 @@ export default function App() {
                   setIsAppLocked(true);
                 }}
                 protectedActions={protectedActions}
-                setIsPermissionsPreUnlocked={setIsPermissionsPreUnlocked}
                 verifyAdminPermission={verifyAdminPermission}
-                setShowPermissionsConfigModal={setShowPermissionsConfigModal}
+                onOpenSecurityCenter={() => setActiveTab('security')}
                 exportData={exportData}
                 isBackupOverdue={isBackupOverdue}
                 lastBackupDate={lastBackupDate}
@@ -8506,6 +9272,7 @@ export default function App() {
                 activationError={activationError}
                 setActivationError={setActivationError}
                 handleActivateApp={handleActivateApp}
+                isResolvingWorkspaceKey={isResolvingWorkspaceCode}
                 cloudRequest={cloudRequest}
                 handleDeleteCloudRequest={handleDeleteCloudRequest}
                 isSubmittingRequest={isSubmittingRequest}
@@ -8533,20 +9300,22 @@ export default function App() {
           )}
 
           {activeTab === 'history' && (
-            <HistoryView
-              setActiveTab={setActiveTab}
-              enrichedSales={enrichedSales}
-              historyFilter={historyFilter}
-              setHistoryFilter={setHistoryFilter}
-              expandedSaleId={expandedSaleId}
-              handleExpandSale={handleExpandSale}
-              expandedSaleItems={expandedSaleItems}
-              printReceipt={printReceipt}
-              verifyAdminPermission={verifyAdminPermission}
-              handleRefundSale={handleRefundSale}
-              formatDateTimeWithDay={formatDateTimeWithDay}
-              formatPrice={formatPrice}
-            />
+            <Suspense fallback={<div className="p-12 text-center text-slate-400 font-bold">جاري تحميل سجل المبيعات...</div>}>
+              <HistoryView
+                setActiveTab={setActiveTab}
+                enrichedSales={enrichedSales}
+                historyFilter={historyFilter}
+                setHistoryFilter={setHistoryFilter}
+                expandedSaleId={expandedSaleId}
+                handleExpandSale={handleExpandSale}
+                expandedSaleItems={expandedSaleItems}
+                printReceipt={printReceipt}
+                verifyAdminPermission={verifyAdminPermission}
+                handleRefundSale={handleRefundSale}
+                formatDateTimeWithDay={formatDateTimeWithDay}
+                formatPrice={formatPrice}
+              />
+            </Suspense>
           )}
         </div>
 
@@ -8701,22 +9470,24 @@ export default function App() {
           )}
 
           {showAddProduct && (
-            <AddProductModal
-              key="modal-add-product"
-              showAddProduct={showAddProduct}
-              setShowAddProduct={(show) => {
-                setShowAddProduct(show);
-                if (!show) setPendingBarcode('');
-              }}
-              scannerMode={scannerMode}
-              setScannerMode={setScannerMode}
-              setIsScannerOpen={setIsScannerOpen}
-              suppliers={suppliers}
-              handleAddProduct={handleAddProduct}
-              setActiveTab={setActiveTab}
-              initialBarcode={pendingBarcode}
-              roundingFactor={roundingFactor}
-            />
+            <Suspense fallback={null}>
+              <AddProductModal
+                key="modal-add-product"
+                showAddProduct={showAddProduct}
+                setShowAddProduct={(show) => {
+                  setShowAddProduct(show);
+                  if (!show) setPendingBarcode('');
+                }}
+                scannerMode={scannerMode}
+                setScannerMode={setScannerMode}
+                setIsScannerOpen={setIsScannerOpen}
+                suppliers={suppliers}
+                handleAddProduct={handleAddProduct}
+                setActiveTab={setActiveTab}
+                initialBarcode={pendingBarcode}
+                roundingFactor={roundingFactor}
+              />
+            </Suspense>
           )}
 
           {showProductDetails && (
@@ -9059,8 +9830,9 @@ export default function App() {
             </div>
           )}
 
-          {editingProduct && (
-            <EditProductModal
+          <Suspense fallback={null}>
+            {editingProduct && (
+              <EditProductModal
               key="modal-edit-product"
               editingProduct={editingProduct}
               setEditingProduct={setEditingProduct}
@@ -9384,6 +10156,8 @@ export default function App() {
               cashBoxes={allCashBoxes}
               activeUser={activeUser}
               formatPrice={formatPrice}
+              liveActivities={liveBranchActivities}
+              currentDeviceId={deviceID}
               onApproveVoucher={handleApproveVoucher}
               onRejectVoucher={handleRejectVoucher}
               onApproveCashTransfer={handleApproveCashTransfer}
@@ -9445,41 +10219,6 @@ export default function App() {
               updateAdminPin={updateAdminPin}
               updatePermissionsEnabled={updatePermissionsEnabled}
               showNotification={showNotification}
-            />
-          )}
-
-          {/* Permissions Configuration Modal / واجهة لوحة تهيئة الصلاحيات وإدارة الأمان */}
-          {showPermissionsConfigModal && (
-            <PermissionsConfigModal
-              key="modal-permissions-config"
-              showPermissionsConfigModal={showPermissionsConfigModal}
-              setShowPermissionsConfigModal={(val) => {
-                setShowPermissionsConfigModal(val);
-                if (!val) setIsPermissionsPreUnlocked(false);
-              }}
-              permissionsEnabled={permissionsEnabled}
-              updatePermissionsEnabled={updatePermissionsEnabled}
-              appLockEnabled={appLockEnabled}
-              updateAppLockEnabled={updateAppLockEnabled}
-              protectedActions={protectedActions}
-              updateProtectedActions={updateProtectedActions}
-              adminPin={adminPin}
-              updateAdminPin={updateAdminPin}
-              showNotification={showNotification}
-              isPreUnlocked={isPermissionsPreUnlocked}
-              appUsers={allAppUsers}
-              cashBoxes={allCashBoxes}
-              activeUser={activeUser}
-              workspaceCode={workspaceMeta?.workspaceCode}
-              onSyncWorkspace={handleSyncWorkspaceNow}
-              onOpenStockTransfers={() => {
-                setShowPermissionsConfigModal(false);
-                setShowStockTransferModal(true);
-              }}
-              onAddUser={handleAddUser}
-              onUpdateUser={handleUpdateUser}
-              onDeleteUser={handleDeleteUser}
-              onSwitchActiveUser={handleSwitchActiveUser}
             />
           )}
 
@@ -9636,6 +10375,7 @@ export default function App() {
               encryptedContainer={encryptedBackupPayload}
               onSuccessDecrypted={async (decryptedData) => {
                 try {
+                  const { importAndRepairDatabaseOffline } = await import('./services/dataSanitizer');
                   const { report, success } = await importAndRepairDatabaseOffline(decryptedData, 'replace');
                   if (success) {
                     setAuditReport(report);
@@ -9661,6 +10401,104 @@ export default function App() {
                 setTimeout(() => window.location.reload(), 300);
               }}
             />
+          )}
+          </Suspense>
+
+          {showEmployeeWorkspaceLoginModal && (
+            <div key="modal-employee-ws-login" className="fixed inset-0 bg-black/60 backdrop-blur-md z-[130] flex items-center justify-center p-4" dir="rtl">
+              <motion.div
+                initial={{ scale: 0.94, opacity: 0, y: 12 }}
+                animate={{ scale: 1, opacity: 1, y: 0 }}
+                exit={{ scale: 0.94, opacity: 0, y: 12 }}
+                className="bg-white w-full max-w-md rounded-3xl overflow-hidden shadow-2xl border border-slate-200 text-right"
+              >
+                <div className="bg-gradient-to-l from-indigo-600 to-sky-600 p-5 text-white flex items-center justify-between">
+                  <div className="flex items-center gap-2.5">
+                    <div className="p-2 bg-white/15 rounded-2xl">
+                      <Cloud className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h3 className="text-base font-black">دخول الموظف / الفرع لمساحة العمل</h3>
+                      <p className="text-[11px] text-indigo-100 font-bold">
+                        {verifiedWorkspacePreview
+                          ? `تم التحقق من: ${verifiedWorkspacePreview.storeName} (${verifiedWorkspacePreview.workspaceCode})`
+                          : 'الارتباط بالصلاحية الممنوحة من المدير'}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowEmployeeWorkspaceLoginModal(false);
+                      setJoinWorkspaceError('');
+                    }}
+                    className="p-1.5 bg-white/15 hover:bg-white/25 rounded-xl text-white cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <form onSubmit={handleJoinWorkspace} className="p-5 space-y-3.5">
+                  {verifiedWorkspacePreview && (
+                    <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-2xl flex items-center justify-between text-xs">
+                      <span className="font-black text-emerald-800">{verifiedWorkspacePreview.storeName}</span>
+                      <span className="font-mono font-bold text-emerald-700 bg-white px-2 py-0.5 rounded-lg border border-emerald-200">
+                        {verifiedWorkspacePreview.workspaceCode}
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="space-y-1">
+                    <label className="text-xs font-black text-slate-700 block">اسم المستخدم (الممنوح من المدير)</label>
+                    <input
+                      type="text"
+                      value={subUsernameInput}
+                      onChange={(e) => setSubUsernameInput(e.target.value)}
+                      placeholder="مثال: ahmad_1"
+                      autoFocus
+                      className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-mono font-bold text-left dir-ltr focus:border-indigo-500 outline-none"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-xs font-black text-slate-700 block">كلمة المرور أو رمز PIN الخاص بالموظف</label>
+                    <input
+                      type="password"
+                      value={subPasswordInput}
+                      onChange={(e) => setSubPasswordInput(e.target.value)}
+                      placeholder="أدخل كلمة المرور الخاصة بك"
+                      className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-mono font-bold text-center dir-ltr focus:border-indigo-500 outline-none"
+                    />
+                  </div>
+
+                  {joinWorkspaceError && (
+                    <p className="text-xs text-rose-600 font-bold bg-rose-50 border border-rose-200 p-2.5 rounded-xl">
+                      {joinWorkspaceError}
+                    </p>
+                  )}
+
+                  <div className="flex gap-2 pt-1">
+                    <button
+                      type="submit"
+                      disabled={isJoiningWorkspace}
+                      className="flex-1 py-3 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white rounded-2xl text-xs font-black cursor-pointer shadow-md"
+                    >
+                      {isJoiningWorkspace ? 'جاري التحقق وتنزيل الصلاحيات...' : 'دخول وتفعيل صلاحية الموظف ✅'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowEmployeeWorkspaceLoginModal(false);
+                        setJoinWorkspaceError('');
+                      }}
+                      className="px-4 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-2xl text-xs font-black cursor-pointer"
+                    >
+                      إلغاء
+                    </button>
+                  </div>
+                </form>
+              </motion.div>
+            </div>
           )}
         </AnimatePresence>
 
@@ -9693,52 +10531,64 @@ export default function App() {
         />
 
         {/* نافذة تثبيت التطبيق وتحميل ملف APK المستقل */}
-        <InstallAppModal 
-          key="global-install-app-modal"
-          isOpen={showInstallModal}
-          onClose={() => setShowInstallModal(false)}
-          deferredPrompt={deferredPrompt}
-          onInstallPWA={handleInstallPWA}
-          isStandalone={isStandaloneMode}
-        />
+        {showInstallModal && (
+          <Suspense fallback={null}>
+            <InstallAppModal 
+              key="global-install-app-modal"
+              isOpen={showInstallModal}
+              onClose={() => setShowInstallModal(false)}
+              deferredPrompt={deferredPrompt}
+              onInstallPWA={handleInstallPWA}
+              isStandalone={isStandaloneMode}
+            />
+          </Suspense>
+        )}
 
         {/* نافذة إدارة حساب Google ومساحة العمل */}
-        <GoogleAccountModal
-          key="global-google-account-modal"
-          isOpen={showGoogleAccountModal}
-          onClose={() => setShowGoogleAccountModal(false)}
-          authenticatedUser={authenticatedUser}
-          resolvedEmail={authenticatedEmail}
-          isSuperOwnerLoggedIn={isSuperOwnerUser}
-          isSuperOwner={isSuperOwner}
-          onGoogleSignIn={handleGoogleSignIn}
-          onGoogleSignOut={handleGoogleSignOut}
-          onSyncWorkspaceNow={handleSyncWorkspaceNow}
-          isSyncingWorkspace={isSyncingWorkspace}
-          handleOpenOwnerPortal={() => {
-            setShowGoogleAccountModal(false);
-            handleOpenOwnerPortal();
-          }}
-          workspaceMeta={workspaceMeta}
-          workspaceEntitlement={workspaceEntitlement}
-          showNotification={showNotification}
-        />
+        {showGoogleAccountModal && (
+          <Suspense fallback={null}>
+            <GoogleAccountModal
+              key="global-google-account-modal"
+              isOpen={showGoogleAccountModal}
+              onClose={() => setShowGoogleAccountModal(false)}
+              authenticatedUser={authenticatedUser}
+              resolvedEmail={authenticatedEmail}
+              isSuperOwnerLoggedIn={isSuperOwnerUser}
+              isSuperOwner={isSuperOwner}
+              onGoogleSignIn={handleGoogleSignIn}
+              onGoogleSignOut={handleGoogleSignOut}
+              onSyncWorkspaceNow={handleSyncWorkspaceNow}
+              isSyncingWorkspace={isSyncingWorkspace}
+              handleOpenOwnerPortal={() => {
+                setShowGoogleAccountModal(false);
+                handleOpenOwnerPortal();
+              }}
+              workspaceMeta={workspaceMeta}
+              workspaceEntitlement={workspaceEntitlement}
+              showNotification={showNotification}
+            />
+          </Suspense>
+        )}
 
         {/* لوحة تحكم وإدارة المالك الشاملة (أستاذ عزام) */}
-        <OwnerDashboardModal
-          isOpen={showOwnerModal}
-          onClose={() => setShowOwnerModal(false)}
-          currentUser={authenticatedUser}
-          allCloudRequests={allCloudRequests}
-          requestsError={cloudRequestsError}
-          onRefreshRequests={handleRefreshCloudRequests}
-          processingDeviceId={processingCloudRequestId}
-          onApproveRequest={(req, dur) => handleApproveCloudRequest(req, dur)}
-          onRejectRequest={(devId, sName) => handleRejectCloudRequest(devId, sName)}
-          onDeleteRequest={(devId) => handleDeleteCloudRequest(devId)}
-          onSignOut={handleGoogleSignOut}
-          showNotification={showNotification}
-        />
+        {showOwnerModal && (
+          <Suspense fallback={null}>
+            <OwnerDashboardModal
+              isOpen={showOwnerModal}
+              onClose={() => setShowOwnerModal(false)}
+              currentUser={authenticatedUser}
+              allCloudRequests={allCloudRequests}
+              requestsError={cloudRequestsError}
+              onRefreshRequests={handleRefreshCloudRequests}
+              processingDeviceId={processingCloudRequestId}
+              onApproveRequest={(req, dur) => handleApproveCloudRequest(req, dur)}
+              onRejectRequest={(devId, sName) => handleRejectCloudRequest(devId, sName)}
+              onDeleteRequest={(devId) => handleDeleteCloudRequest(devId)}
+              onSignOut={handleGoogleSignOut}
+              showNotification={showNotification}
+            />
+          </Suspense>
+        )}
 
         {/* إشعار وزر تنزيل الملف الفوري المباشر */}
         <DownloadToast />

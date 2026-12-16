@@ -20,7 +20,8 @@ import {
   Wallet,
   MapPin,
   LayoutGrid,
-  List
+  List,
+  Edit2
 } from 'lucide-react';
 import { Button } from '../../components/ui/Button';
 import { getProductMinStockAlert } from '../../utils/accounting';
@@ -61,6 +62,7 @@ interface PosViewProps {
   currency: string;
   removeFromCart: (productId: number) => void;
   handleCheckout: () => void;
+  verifyAdminPermission?: (action: string, callback: () => void, title?: string) => void;
   db: any;
 }
 
@@ -100,12 +102,15 @@ const PosViewComponent: React.FC<PosViewProps> = ({
   currency,
   removeFromCart,
   handleCheckout,
+  verifyAdminPermission,
   db,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [isCustomerSearchOpen, setIsCustomerSearchOpen] = useState(false);
   const [customerSearchTerm, setCustomerSearchTerm] = useState('');
   const [customerFilter, setCustomerFilter] = useState<'all' | 'debtors' | 'cleared'>('all');
+  const [editingPriceItemId, setEditingPriceItemId] = useState<number | null>(null);
+  const [editingPriceValue, setEditingPriceValue] = useState('');
   
   // حفظ واسترجاع وضع العرض المفضل (شبكة بطاقات أو قائمة سريعة) في localStorage
   const [productViewMode, setProductViewMode] = useState<'compact' | 'list'>(() => {
@@ -839,7 +844,80 @@ const PosViewComponent: React.FC<PosViewProps> = ({
                           <div className="flex justify-between items-start gap-2">
                             <div className="flex-1 min-w-0 pr-1">
                               <p className="font-extrabold text-slate-800 text-xs sm:text-sm truncate" title={item.name}>{item.name}</p>
-                              <p className="text-[10px] text-slate-500 font-bold mt-0.5">{formatPrice(item.price)} {item.unit ? `/ ${item.unit}` : ''}</p>
+                              {editingPriceItemId === item.product_id ? (
+                                <div className="flex items-center gap-1 mt-1">
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="any"
+                                    autoFocus
+                                    value={editingPriceValue}
+                                    onChange={(e) => setEditingPriceValue(e.target.value)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') {
+                                        const nextPrice = parseFloat(editingPriceValue);
+                                        if (!isNaN(nextPrice) && nextPrice >= 0) {
+                                          setCart(cart.map(c => c.product_id === item.product_id ? { ...c, price: nextPrice } : c));
+                                          showNotification('تم تعديل سعر الصنف في الفاتورة', 'success');
+                                        }
+                                        setEditingPriceItemId(null);
+                                      } else if (e.key === 'Escape') {
+                                        setEditingPriceItemId(null);
+                                      }
+                                    }}
+                                    className="w-20 px-1.5 py-0.5 text-[11px] font-mono font-bold border border-indigo-300 rounded-md bg-indigo-50/40 outline-none"
+                                    placeholder="السعر"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const nextPrice = parseFloat(editingPriceValue);
+                                      if (isNaN(nextPrice) || nextPrice < 0) {
+                                        showNotification('يرجى إدخال سعر صحيح', 'error');
+                                        return;
+                                      }
+                                      setCart(cart.map(c => c.product_id === item.product_id ? { ...c, price: nextPrice } : c));
+                                      setEditingPriceItemId(null);
+                                      showNotification('تم تعديل سعر الصنف في الفاتورة', 'success');
+                                    }}
+                                    className="p-1 bg-emerald-600 text-white rounded-md hover:bg-emerald-700 cursor-pointer"
+                                    title="حفظ السعر"
+                                  >
+                                    <Check className="w-3 h-3" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingPriceItemId(null)}
+                                    className="p-1 bg-slate-100 text-slate-600 rounded-md hover:bg-slate-200 cursor-pointer"
+                                    title="إلغاء"
+                                  >
+                                    <X className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="flex items-center gap-1.5 mt-0.5">
+                                  <p className="text-[10px] text-slate-500 font-bold">{formatPrice(item.price)} {item.unit ? `/ ${item.unit}` : ''}</p>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const openEditor = () => {
+                                        setEditingPriceItemId(item.product_id);
+                                        setEditingPriceValue(String(item.price));
+                                      };
+                                      if (verifyAdminPermission) {
+                                        verifyAdminPermission('discount_application', openEditor, '🏷️ تعديل السعر أو منح خصم');
+                                      } else {
+                                        openEditor();
+                                      }
+                                    }}
+                                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-slate-100 hover:bg-indigo-50 text-slate-500 hover:text-indigo-700 text-[9px] font-black transition-colors cursor-pointer"
+                                    title="تعديل السعر / خصم"
+                                  >
+                                    <Edit2 className="w-2.5 h-2.5" />
+                                    <span>خصم</span>
+                                  </button>
+                                </div>
+                              )}
                             </div>
                             <div className="text-left shrink-0">
                               <p className="text-[9px] text-slate-400 font-bold leading-none mb-0.5">المجموع</p>

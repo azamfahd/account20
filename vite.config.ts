@@ -300,34 +300,6 @@ export default defineConfig(({mode}) => {
                 },
               },
             },
-            {
-              urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'google-fonts-stylesheets',
-                expiration: {
-                  maxEntries: 10,
-                  maxAgeSeconds: 60 * 60 * 24 * 365,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
-            {
-              urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'google-fonts-webfonts',
-                expiration: {
-                  maxEntries: 30,
-                  maxAgeSeconds: 60 * 60 * 24 * 365,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
           ],
         },
         devOptions: {
@@ -347,11 +319,26 @@ export default defineConfig(({mode}) => {
               if (id.includes('recharts') || id.includes('d3')) {
                 return 'charts';
               }
+              if (id.includes('xlsx')) {
+                return 'xlsx';
+              }
+              if (id.includes('html2pdf') || id.includes('jspdf') || id.includes('html2canvas')) {
+                return 'pdf-export';
+              }
+              if (id.includes('html5-qrcode')) {
+                return 'qr-scanner';
+              }
+              if (id.includes('mathjs')) {
+                return 'math-engine';
+              }
               if (id.includes('firebase')) {
                 return 'firebase';
               }
               if (id.includes('dexie')) {
                 return 'db';
+              }
+              if (id.includes('motion') || id.includes('framer-motion')) {
+                return 'motion';
               }
               return 'vendor';
             }

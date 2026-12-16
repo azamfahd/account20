@@ -15,6 +15,7 @@ import {
 import { Button } from '../ui/Button';
 import type { AppUser, CashBox, CashBoxTransfer } from '../../db';
 import type { CashBoxState } from '../../utils/cashBox';
+import { isUserActionAllowed } from '../../utils/permissions';
 
 export interface CashBoxManagerModalProps {
   isOpen: boolean;
@@ -88,7 +89,10 @@ export const CashBoxManagerModal: React.FC<CashBoxManagerModalProps> = ({
   const [transferError, setTransferError] = useState('');
 
   const activeBoxes = cashBoxes.filter(b => b.is_active !== false);
-  const isRestrictedUser = Boolean(activeUser && activeUser.role !== 'admin' && !activeUser.can_switch_cash_box);
+  const isRestrictedUser = Boolean(
+    activeUser &&
+    !isUserActionAllowed({ actionType: 'switch_cash_box', activeUser })
+  );
   const canManageBoxes = !activeUser || activeUser.role === 'admin';
 
   useEffect(() => {

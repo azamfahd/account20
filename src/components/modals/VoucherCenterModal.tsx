@@ -15,6 +15,7 @@ import {
 import { Button } from '../ui/Button';
 import type { AccountingVoucher, AppUser, CashBox, Customer, Supplier } from '../../db';
 import type { VoucherData } from './VoucherModal';
+import { isUserActionAllowed } from '../../utils/permissions';
 
 export interface VoucherCenterModalProps {
   isOpen: boolean;
@@ -269,7 +270,7 @@ export const VoucherCenterModal: React.FC<VoucherCenterModalProps> = ({
         <div className="p-5 overflow-y-auto flex-1 space-y-4 custom-scrollbar">
           {activeView === 'new' ? (
             <form onSubmit={handleSubmit} className="space-y-3.5">
-              {activeUser && activeUser.role !== 'admin' && activeUser.require_approval_for_vouchers !== false && (
+              {activeUser && !isUserActionAllowed({ actionType: 'direct_vouchers', activeUser }) && (
                 <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-xs font-bold text-amber-800">
                   ⏳ ملاحظة: السندات الصادرة من حسابك تُرسل تلقائياً لمركز اعتمادات المدير قبل الترحيل المالي النهائي.
                 </div>

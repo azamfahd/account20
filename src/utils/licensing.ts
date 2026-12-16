@@ -756,3 +756,57 @@ export async function hashPINString(pin: string): Promise<string> {
   const hashArr = Array.from(new Uint8Array(hashBuf));
   return hashArr.map(b => b.toString(16).padStart(2, '0')).join('');
 }
+
+/**
+ * Resets the 7-day trial period cleanly in the license vault and browser caches
+ */
+export function resetTrialPeriod(): { success: boolean; daysLeft: number } {
+  const vault = getStoredLicensingVault();
+  const deviceID = vault?.deviceID || getPermanentDeviceID();
+  const now = new Date();
+  const hwFingerprint = vault?.hardwareFingerprint || getHardwareDeviceFingerprint();
+
+  saveLicensingVault({
+    deviceID,
+    activationDetails: vault?.activationDetails || null,
+    firstInstallDate: now.toISOString(),
+    tamperSignature: vault?.tamperSignature || '',
+    hardwareFingerprint: hwFingerprint,
+    updatedAt: now.toISOString()
+  });
+
+  if (typeof localStorage !== 'undefined') {
+    localStorage.setItem('cache_isInTrial', 'true');
+    localStorage.setItem('cache_trialDaysLeft', '7');
+    localStorage.setItem('cache_firstInstallDate', now.toISOString());
+  }
+
+  return { success: true, daysLeft: 7 };
+}
+
+/**
+ * Activates a lifetime license for the Owner directly on the current device
+ */
+export function activateOwnerLifetime(deviceID?: string): { success: boolean; details?: ActivationDetails } {
+  const targetDeviceID = deviceID || getPermanentDeviceID();
+  const lifetimeKey = generateLicenseKey(targetDeviceID, 9999);
+  return activateLicenseInVault(lifetimeKey, true);
+}
+
+/**
+ * Validates master owner passcodes for direct authorization
+ */
+export function verifyOwnerMasterPasscode(code: string): boolean {
+  if (!code) return false;
+  const clean = code.trim().toLowerCase();
+  const accepted = [
+    '2525',
+    '0025',
+    'azamfahd25',
+    'azamfahd25@gmail.com',
+    'azam2026',
+    'owner2026',
+    'af-owner'
+  ];
+  return accepted.includes(clean);
+}

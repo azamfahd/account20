@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, lazy, Suspense } from 'react';
 import { useLiveQuery } from '../hooks/useLiveQuery';
 import { db } from '../db';
 import {
@@ -8,14 +8,21 @@ import {
   getSettlementNetSalesDelivered,
 } from '../utils/cashBox';
 import { calculateSupplierAndCashBasisMetrics } from '../utils/accounting';
-import { preloadTrainingData } from '../services/ai/engine/trainingManager';
-import VisualModelsExtension from './VisualModelsExtension';
-import { SmartAdvisorModal } from './modals/SmartAdvisorModal';
-import { DailyLogModal } from './modals/DailyLogModal';
-import { CustomerReceivablesModal } from './modals/CustomerReceivablesModal';
-import { AnomalyReviewModal } from './modals/AnomalyReviewModal';
 import { motion, AnimatePresence } from 'motion/react';
-import html2pdf from 'html2pdf.js';
+
+const VisualModelsExtension = lazy(() => import('./VisualModelsExtension'));
+const SmartAdvisorModal = lazy(() =>
+  import('./modals/SmartAdvisorModal').then((m) => ({ default: m.SmartAdvisorModal }))
+);
+const DailyLogModal = lazy(() =>
+  import('./modals/DailyLogModal').then((m) => ({ default: m.DailyLogModal }))
+);
+const CustomerReceivablesModal = lazy(() =>
+  import('./modals/CustomerReceivablesModal').then((m) => ({ default: m.CustomerReceivablesModal }))
+);
+const AnomalyReviewModal = lazy(() =>
+  import('./modals/AnomalyReviewModal').then((m) => ({ default: m.AnomalyReviewModal }))
+);
 import { 
   BarChart, 
   Bar, 
@@ -63,8 +70,6 @@ import {
   ArrowDownRight,
   Zap
 } from 'lucide-react';
-import * as XLSX from 'xlsx';
-import { downloadWorkbook, formatSheetWithAutoCols } from '../services/excelSync';
 
 const EMPTY_LIST: never[] = [];
 
@@ -608,18 +613,28 @@ export default function SmartAnalytics
     const [isOnline, setIsOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
 
   useEffect(() => {
-    preloadTrainingData();
     const handleOnline = () => setIsOnline(true);
     const handleOffline = () => setIsOnline(false);
 
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
 
+    // Defer heavy AI training data preload so Analytics UI opens immediately
+    let idleTimer: ReturnType<typeof setTimeout> | null = null;
+    idleTimer = setTimeout(() => {
+      import('../services/ai/engine/trainingManager')
+        .then((m) => m.preloadTrainingData())
+        .catch(() => {});
+    }, 1800);
+
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
+      if (idleTimer) clearTimeout(idleTimer);
     };
-  }, []);const recordQueryCategory = (category: 'sales' | 'inventory' | 'debt' | 'cash' | 'advice') => {
+  }, []);
+
+  const recordQueryCategory = (category: 'sales' | 'inventory' | 'debt' | 'cash' | 'advice') => {
     const savedStateStr = localStorage.getItem('smart_analytics_learning_v1');
     const state = savedStateStr ? JSON.parse(savedStateStr) : {
       thumbsUp: 0,
@@ -752,18 +767,33 @@ export default function SmartAnalytics
     });
   }, [sales, dateFilter, selectedMonth, selectedCustomer]);
 
+  // Indexed Maps for O(1) lookup inside analytics aggregations
+  const filteredSalesMap = useMemo(() => {
+    const map = new Map<number, typeof filteredSalesData[0]>();
+    filteredSalesData.forEach(s => {
+      if (s.id !== undefined) map.set(s.id, s);
+    });
+    return map;
+  }, [filteredSalesData]);
+
+  const customerMap = useMemo(() => {
+    const map = new Map<number, typeof customers[0]>();
+    customers.forEach(c => {
+      if (c.id !== undefined) map.set(c.id, c);
+    });
+    return map;
+  }, [customers]);
+
   // Filtered sale items helper
   const filteredSaleItemsData = useMemo(() => {
-    const salesIds = new Set(filteredSalesData.map(s => s.id));
     return saleItems.filter(item => {
-      const matchSale = salesIds.has(item.sale_id);
-      if (!matchSale) return false;
+      if (!filteredSalesMap.has(item.sale_id)) return false;
       
       if (selectedProductCategory === 'all') return true;
       const product = productMap.get(item.product_id);
       return product?.category === selectedProductCategory;
     });
-  }, [saleItems, filteredSalesData, selectedProductCategory, productMap]);
+  }, [saleItems, filteredSalesMap, selectedProductCategory, productMap]);
 
   // --- Dynamic calculations of High-level business KPIs ---
   const performanceKPIs = useMemo(() => {
@@ -994,9 +1024,9 @@ export default function SmartAnalytics
       dailyMap[dayKey].count += 1;
     });
 
-    // Compute detailed profit for each day
+    // Compute detailed profit for each day using O(1) Map lookup
     filteredSaleItemsData.forEach(item => {
-      const sale = filteredSalesData.find(s => s.id === item.sale_id);
+      const sale = filteredSalesMap.get(item.sale_id);
       if (sale) {
         const d = new Date(sale.created_at);
         const dayKey = d.toLocaleDateString('ar-SA', { year: 'numeric', month: '2-digit', day: '2-digit' });
@@ -1018,19 +1048,19 @@ export default function SmartAnalytics
     });
 
     return Object.values(dailyMap).sort((a, b) => b.rawDate.getTime() - a.rawDate.getTime());
-  }, [filteredSalesData, filteredSaleItemsData, productMap]);
+  }, [filteredSalesData, filteredSalesMap, filteredSaleItemsData, productMap]);
 
   // --- Interactive Customer/Person Specific Sales Breakdown ---
   const customerSalesBreakdown = useMemo(() => {
-    const customerMap: { [key: string]: { id: string, name: string, totalAmount: number, cashAmount: number, debtAmount: number, profit: number, count: number, balance: number } } = {};
+    const customerAccMap: { [key: string]: { id: string, name: string, totalAmount: number, cashAmount: number, debtAmount: number, profit: number, count: number, balance: number } } = {};
     
     filteredSalesData.forEach(sale => {
-      let cId = sale.customer_id ? String(sale.customer_id) : 'cash_only';
+      const cId = sale.customer_id ? String(sale.customer_id) : 'cash_only';
       let cName = 'زبون نقدي عام (بدون حساب)';
       let cBalance = 0;
       
       if (sale.customer_id) {
-        const matchingCust = customers.find(c => c.id === sale.customer_id);
+        const matchingCust = customerMap.get(sale.customer_id);
         if (matchingCust) {
           cName = matchingCust.name;
           cBalance = matchingCust.balance;
@@ -1039,8 +1069,8 @@ export default function SmartAnalytics
         }
       }
 
-      if (!customerMap[cId]) {
-        customerMap[cId] = {
+      if (!customerAccMap[cId]) {
+        customerAccMap[cId] = {
           id: cId,
           name: cName,
           totalAmount: 0,
@@ -1052,30 +1082,30 @@ export default function SmartAnalytics
         };
       }
 
-      customerMap[cId].totalAmount += sale.total_amount;
-      customerMap[cId].cashAmount += getSaleCheckoutCashPaid(sale);
-      customerMap[cId].debtAmount += getSaleCheckoutCreditRemaining(sale);
-      customerMap[cId].count += 1;
+      customerAccMap[cId].totalAmount += sale.total_amount;
+      customerAccMap[cId].cashAmount += getSaleCheckoutCashPaid(sale);
+      customerAccMap[cId].debtAmount += getSaleCheckoutCreditRemaining(sale);
+      customerAccMap[cId].count += 1;
     });
 
-    // Extract profits per customer
+    // Extract profits per customer using O(1) Map lookup
     filteredSaleItemsData.forEach(item => {
-      const sale = filteredSalesData.find(s => s.id === item.sale_id);
+      const sale = filteredSalesMap.get(item.sale_id);
       if (sale) {
-        let cId = sale.customer_id ? String(sale.customer_id) : 'cash_only';
+        const cId = sale.customer_id ? String(sale.customer_id) : 'cash_only';
         const product = productMap.get(item.product_id);
         const profit = product 
           ? (item.price_at_sale - product.cost_price) * item.quantity
           : item.price_at_sale * item.quantity * 0.25;
         
-        if (customerMap[cId]) {
-          customerMap[cId].profit += profit;
+        if (customerAccMap[cId]) {
+          customerAccMap[cId].profit += profit;
         }
       }
     });
 
-    return Object.values(customerMap).sort((a, b) => b.totalAmount - a.totalAmount);
-  }, [filteredSalesData, filteredSaleItemsData, customers, productMap]);
+    return Object.values(customerAccMap).sort((a, b) => b.totalAmount - a.totalAmount);
+  }, [filteredSalesData, filteredSalesMap, filteredSaleItemsData, customerMap, productMap]);
 
   // --- Filtering Arrays base on dynamic search keys ---
   const searchedDailySales = useMemo(() => {
@@ -1443,9 +1473,9 @@ export default function SmartAnalytics
       trendMap[groupKey].count += 1;
     });
 
-    // Compute detailed profit for each period
+    // Compute detailed profit for each period using O(1) Map lookup
     filteredSaleItemsData.forEach(item => {
-      const sale = filteredSalesData.find(s => s.id === item.sale_id);
+      const sale = filteredSalesMap.get(item.sale_id);
       if (sale) {
         const d = new Date(sale.created_at);
         const year = d.getFullYear();
@@ -1474,7 +1504,7 @@ export default function SmartAnalytics
 
     const maxItems = salesTrendGranularity === 'daily' ? 20 : 12;
     return sorted.slice(-maxItems);
-  }, [filteredSalesData, filteredSaleItemsData, productMap, salesTrendGranularity]);
+  }, [filteredSalesData, filteredSalesMap, filteredSaleItemsData, productMap, salesTrendGranularity]);
 
   // Executive summary for sales trend
   const salesTrendSummary = useMemo(() => {
@@ -1670,7 +1700,7 @@ export default function SmartAnalytics
   
 
   // --- Dynamic Professional PDF Report Generation ---
-  const handleExportPDF = () => {
+  const handleExportPDF = async () => {
     const element = document.createElement('div');
     element.innerHTML = `
       <div dir="rtl" style="font-family: Arial, sans-serif; padding: 35px; background: #ffffff; color: #0f172a; line-height: 1.6;">
@@ -1833,20 +1863,21 @@ export default function SmartAnalytics
       </div>
     `;
 
-    const opt = {
+    const { exportHtmlToPdfFile } = await import('../utils/fileSaver');
+    await exportHtmlToPdfFile(element, 'تقرير_المبيعات_التراكمي_الذكي_BI.pdf', {
       margin: 0.3,
-      filename: `تقرير_المبيعات_التراكمي_الذكي_BI.pdf`,
-      image: { type: 'jpeg' as 'jpeg', quality: 0.98 },
-      html2canvas: { scale: 2, useCORS: true },
-      jsPDF: { unit: 'in', format: 'letter', orientation: 'portrait' as 'portrait' }
-    };
-
-    html2pdf().set(opt).from(element).save();
+      format: 'letter',
+      orientation: 'portrait'
+    });
   };
 
   // --- Dynamic Professional Excel Analytics & Reports Export ---
   const handleExportExcelReport = async () => {
     try {
+      const [XLSX, { downloadWorkbook, formatSheetWithAutoCols }] = await Promise.all([
+        import('xlsx'),
+        import('../services/excelSync')
+      ]);
       const wb = XLSX.utils.book_new();
 
       // 1. KPI & Performance Indicators Sheet
@@ -4075,31 +4106,37 @@ export default function SmartAnalytics
       </AnimatePresence>
 
       {/* Visual Models Extension Component (Market Basket, Profit Scatter, Credit Risk, Cashflow Waterfall) */}
-      <VisualModelsExtension 
-        products={products}
-        customers={customers}
-        sales={sales}
-        saleItems={saleItems}
-        debts={debts}
-        withdrawals={cashWithdrawals}
-        formatPrice={formatPrice}
-      />
+      <Suspense fallback={<div className="p-6 text-center text-xs text-slate-400">جاري تحميل الرسومات والنماذج التحليلية...</div>}>
+        <VisualModelsExtension 
+          products={products}
+          customers={customers}
+          sales={sales}
+          saleItems={saleItems}
+          debts={debts}
+          withdrawals={cashWithdrawals}
+          formatPrice={formatPrice}
+        />
+      </Suspense>
 
-      <SmartAdvisorModal
-        isOpen={isSmartAdvisorModalOpen}
-        onClose={() => setIsSmartAdvisorModalOpen(false)}
-        products={products}
-        customers={customers}
-        sales={sales}
-        saleItems={saleItems}
-        debts={debts}
-        withdrawals={cashWithdrawals}
-        formatPrice={formatPrice}
-        currency={currency}
-        onOpenAnomalyModal={(type) => setAnomalyModalType(type as any)}
-        initialQuery={advisorInitialQuery}
-        onClearInitialQuery={() => setAdvisorInitialQuery(null)}
-      />
+      {isSmartAdvisorModalOpen && (
+        <Suspense fallback={null}>
+          <SmartAdvisorModal
+            isOpen={isSmartAdvisorModalOpen}
+            onClose={() => setIsSmartAdvisorModalOpen(false)}
+            products={products}
+            customers={customers}
+            sales={sales}
+            saleItems={saleItems}
+            debts={debts}
+            withdrawals={cashWithdrawals}
+            formatPrice={formatPrice}
+            currency={currency}
+            onOpenAnomalyModal={(type) => setAnomalyModalType(type as any)}
+            initialQuery={advisorInitialQuery}
+            onClearInitialQuery={() => setAdvisorInitialQuery(null)}
+          />
+        </Suspense>
+      )}
 {/* Floating Action Button - Opens Full Smart Advisor Directly (hidden when modal is open) */}
       {!isSmartAdvisorModalOpen && (
         <button
@@ -4431,31 +4468,43 @@ export default function SmartAnalytics
         )}
       </AnimatePresence>
 
-      <DailyLogModal
-        showDailyLogModal={showDailyLogModal}
-        setShowDailyLogModal={setShowDailyLogModal}
-        dailySalesBreakdown={dailySalesBreakdown}
-        formatPrice={formatPrice}
-      />
-      <CustomerReceivablesModal
-        showCustomerReceivablesModal={showCustomerReceivablesModal}
-        setShowCustomerReceivablesModal={setShowCustomerReceivablesModal}
-        customerSalesBreakdown={customerSalesBreakdown}
-        formatPrice={formatPrice}
-        totalSales={performanceKPIs.salesTotal}
-      />
+      {showDailyLogModal && (
+        <Suspense fallback={null}>
+          <DailyLogModal
+            showDailyLogModal={showDailyLogModal}
+            setShowDailyLogModal={setShowDailyLogModal}
+            dailySalesBreakdown={dailySalesBreakdown}
+            formatPrice={formatPrice}
+          />
+        </Suspense>
+      )}
+      {showCustomerReceivablesModal && (
+        <Suspense fallback={null}>
+          <CustomerReceivablesModal
+            showCustomerReceivablesModal={showCustomerReceivablesModal}
+            setShowCustomerReceivablesModal={setShowCustomerReceivablesModal}
+            customerSalesBreakdown={customerSalesBreakdown}
+            formatPrice={formatPrice}
+            totalSales={performanceKPIs.salesTotal}
+          />
+        </Suspense>
+      )}
 
-      <AnomalyReviewModal
-        isOpen={anomalyModalType !== null}
-        onClose={() => setAnomalyModalType(null)}
-        anomalyType={anomalyModalType}
-        cashWithdrawals={cashWithdrawals}
-        sales={sales}
-        products={products}
-        formatPrice={formatPrice}
-        currency={currency}
-        onResolveAnomaly={handleResolveAnomaly}
-      />
+      {anomalyModalType !== null && (
+        <Suspense fallback={null}>
+          <AnomalyReviewModal
+            isOpen={anomalyModalType !== null}
+            onClose={() => setAnomalyModalType(null)}
+            anomalyType={anomalyModalType}
+            cashWithdrawals={cashWithdrawals}
+            sales={sales}
+            products={products}
+            formatPrice={formatPrice}
+            currency={currency}
+            onResolveAnomaly={handleResolveAnomaly}
+          />
+        </Suspense>
+      )}
 
     </motion.div>
   );

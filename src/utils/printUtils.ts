@@ -88,7 +88,20 @@ export const executeDirectPrint = (htmlBody: string, title: string = 'طباعة
       <meta name="viewport" content="width=device-width, initial-scale=1.0">
       <title>${title}</title>
       <style>
-        @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&display=swap');
+        @font-face {
+          font-family: 'Cairo';
+          font-style: normal;
+          font-weight: 400 900;
+          font-display: swap;
+          src: url('/fonts/font_16.woff2') format('woff2');
+        }
+        @font-face {
+          font-family: 'Cairo';
+          font-style: normal;
+          font-weight: 400 900;
+          font-display: swap;
+          src: url('/fonts/font_18.woff2') format('woff2');
+        }
 
         * {
           box-sizing: border-box;

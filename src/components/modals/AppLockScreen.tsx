@@ -48,7 +48,7 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
   // Keyboard events listener for typing PIN
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (!isLocked) return;
+      if (!isLocked || isVerifying) return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
         return;
       }
@@ -64,7 +64,7 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isLocked, inputPin, appLockPin, adminPin]);
+  }, [isLocked, isVerifying, inputPin, appLockPin, adminPin, selectedLoginUser, usernameInput, activeUsers]);
 
   const targetPin = appLockPin || adminPin;
 

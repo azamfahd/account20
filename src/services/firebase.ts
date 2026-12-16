@@ -2,6 +2,9 @@ import { initializeApp, getApps, getApp } from 'firebase/app';
 import { 
   getFirestore,
   initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  memoryLocalCache,
   doc, 
   setDoc, 
   getDoc, 
@@ -53,15 +56,25 @@ try {
 // Initialize Firebase App safely
 const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
 
-// Initialize Firestore with custom database ID from config and auto-detect transport
+// Initialize Firestore with persistent local offline cache + long polling fallback
 let cloudDbInstance;
+const dbId = firebaseConfig.firestoreDatabaseId || "(default)";
 try {
   cloudDbInstance = initializeFirestore(app, {
+    localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
     experimentalForceLongPolling: true,
     ignoreUndefinedProperties: true
-  }, firebaseConfig.firestoreDatabaseId || "(default)");
+  }, dbId);
 } catch {
-  cloudDbInstance = getFirestore(app, firebaseConfig.firestoreDatabaseId || "(default)");
+  try {
+    cloudDbInstance = initializeFirestore(app, {
+      localCache: memoryLocalCache(),
+      experimentalForceLongPolling: true,
+      ignoreUndefinedProperties: true
+    }, dbId);
+  } catch {
+    cloudDbInstance = getFirestore(app, dbId);
+  }
 }
 
 export const cloudDb = cloudDbInstance;
@@ -291,15 +304,21 @@ export async function signInWithGoogle(): Promise<{
     }
 
     if (code === 'auth/unauthorized-domain') {
-      throw new Error(
-        `النطاق الحالي (${hostname}) غير مضاف ضمن Authorized domains في إعدادات Firebase Authentication. أضف هذا النطاق في لوحة Firebase ثم أعد المحاولة.`
-      );
+      const errorMsg = `النطاق الحالي (${hostname}) غير مضاف ضمن Authorized domains في إعدادات Firebase Authentication. أضف هذا النطاق في لوحة Firebase ثم أعد المحاولة.`;
+      if (typeof sessionStorage !== 'undefined') {
+        sessionStorage.setItem('last_google_auth_error', errorMsg);
+        sessionStorage.setItem('unauthorized_domain_host', hostname);
+      }
+      throw new Error(errorMsg);
     }
     if (code === 'auth/popup-blocked') {
       if (isEmbeddedIframe) {
         throw new Error(
           'نافذة المعاينة المدمجة تمنع نافذة تسجيل دخول Google. افتح رابط التطبيق في تبويب متصفح مستقل جديد ثم أعد المحاولة.'
         );
+      }
+      if (typeof sessionStorage !== 'undefined') {
+        sessionStorage.setItem('google_auth_redirect_inflight', 'true');
       }
       await signInWithRedirect(auth, provider);
       throw new Error('تم التحويل إلى صفحة تسجيل الدخول بحساب Google...');
@@ -320,24 +339,88 @@ export async function signInWithGoogle(): Promise<{
   }
 }
 
-// Handle redirect result on load
-try {
-  const auth = getCloudAuth();
-  if (auth) {
-    getRedirectResult(auth).then(async (result) => {
-      if (result?.user) {
-        let extraEmail: string | undefined;
-        try {
-          const info = getAdditionalUserInfo(result);
-          if (info?.profile && typeof (info.profile as any).email === 'string') {
-            extraEmail = (info.profile as any).email;
-          }
-        } catch {}
-        await verifyUserRoleFromDatabase(result.user, extraEmail).catch(() => {});
-      }
-    }).catch(() => {});
+let redirectResultPromise: Promise<{
+  user: User | null;
+  isOwner: boolean;
+  role: 'owner' | 'user';
+  profile: UserProfile | null;
+  resolvedEmail: string;
+  error?: string;
+}> | null = null;
+
+/**
+ * Processes redirect result from Google sign-in (if returning from a redirect flow)
+ * Uses a singleton promise so getRedirectResult is called exactly once.
+ */
+export function checkAndProcessRedirectResult(): Promise<{
+  user: User | null;
+  isOwner: boolean;
+  role: 'owner' | 'user';
+  profile: UserProfile | null;
+  resolvedEmail: string;
+  error?: string;
+}> {
+  if (redirectResultPromise) {
+    return redirectResultPromise;
   }
-} catch {}
+  redirectResultPromise = (async () => {
+    const auth = getCloudAuth();
+    if (!auth) {
+      return { user: null, isOwner: false, role: 'user', profile: null, resolvedEmail: '' };
+    }
+    try {
+      const result = await getRedirectResult(auth);
+      if (!result?.user) {
+        return { user: null, isOwner: false, role: 'user', profile: null, resolvedEmail: '' };
+      }
+      const user = result.user;
+      let extraEmail: string | undefined;
+      try {
+        const info = getAdditionalUserInfo(result);
+        if (info?.profile && typeof (info.profile as any).email === 'string') {
+          extraEmail = (info.profile as any).email;
+        }
+      } catch {}
+      const dbCheck = await verifyUserRoleFromDatabase(user, extraEmail);
+      if (typeof sessionStorage !== 'undefined') {
+        sessionStorage.removeItem('last_google_auth_error');
+        sessionStorage.removeItem('unauthorized_domain_host');
+        sessionStorage.removeItem('google_auth_redirect_inflight');
+      }
+      return {
+        user,
+        isOwner: dbCheck.isOwner,
+        role: dbCheck.role,
+        profile: dbCheck.profile,
+        resolvedEmail: dbCheck.resolvedEmail
+      };
+    } catch (err: any) {
+      const code = err?.code || '';
+      const hostname = typeof window !== 'undefined' ? window.location.hostname : '';
+      let errorMsg = err?.message || 'تعذر استكمال تسجيل الدخول عبر Google.';
+      if (code === 'auth/unauthorized-domain') {
+        errorMsg = `النطاق الحالي (${hostname}) غير مضاف ضمن Authorized domains في إعدادات Firebase Authentication. أضف هذا النطاق في لوحة Firebase ثم أعد المحاولة.`;
+      }
+      if (typeof sessionStorage !== 'undefined') {
+        sessionStorage.setItem('last_google_auth_error', errorMsg);
+        if (code === 'auth/unauthorized-domain') {
+          sessionStorage.setItem('unauthorized_domain_host', hostname);
+        }
+      }
+      console.warn("Redirect sign-in error:", err);
+      return {
+        user: null,
+        isOwner: false,
+        role: 'user',
+        profile: null,
+        resolvedEmail: '',
+        error: errorMsg
+      };
+    }
+  })();
+  return redirectResultPromise;
+}
+
 
 /**
  * Signs out from Google Firebase Auth
@@ -512,9 +595,6 @@ export function subscribeToDeviceActivation(
   callback: (request: ActivationRequest | null) => void,
   onError?: (err: any) => void
 ) {
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    return () => {};
-  }
   try {
     const docRef = doc(cloudDb, 'activation_requests', deviceId);
     return onSnapshot(docRef, (docSnap) => {
@@ -559,9 +639,6 @@ export function subscribeToAllActivationRequests(
   callback: (requests: ActivationRequest[]) => void,
   onError?: (err: any) => void
 ) {
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    return () => {};
-  }
   try {
     const colRef = collection(cloudDb, 'activation_requests');
     return onSnapshot(colRef, (querySnapshot) => {
@@ -700,9 +777,6 @@ export function subscribeToOwnerNotices(
   callback: (notices: OwnerNotice[]) => void,
   onError?: (err: any) => void
 ): () => void {
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    return () => {};
-  }
   try {
     const colRef = collection(cloudDb, 'user_notices');
     return onSnapshot(colRef, (snapshot) => {
@@ -735,9 +809,6 @@ export function subscribeToOwnerNotices(
  * Subscribes to app version configuration updates from Firestore.
  */
 export function subscribeToAppVersion(callback: (config: AppVersionConfig | null) => void) {
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    return () => {};
-  }
   try {
     const docRef = doc(cloudDb, 'app_config', 'version_info');
     return onSnapshot(docRef, (docSnap) => {

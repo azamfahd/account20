@@ -123,6 +123,21 @@ service cloud.firestore {
         allow write: if isWorkspaceOwner(workspaceId);
       }
 
+      // Linked branch/employee devices: devices can register/heartbeat unless blocked; only workspace owner can block or delete
+      match /linked_devices/{deviceId} {
+        allow read: if isWorkspaceOwner(workspaceId) || (
+          exists(/databases/$(database)/documents/workspaces/$(workspaceId))
+          && get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.isActive == true
+        );
+        allow create, update: if isWorkspaceOwner(workspaceId) || (
+          exists(/databases/$(database)/documents/workspaces/$(workspaceId))
+          && get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.isActive == true
+          && (!('isBlocked' in request.resource.data) || request.resource.data.isBlocked == false)
+          && (resource == null || resource.data.isBlocked != true)
+        );
+        allow delete: if isWorkspaceOwner(workspaceId);
+      }
+
       // Vouchers, transfers & offline ledger pushes from verified active workspace devices
       match /{ledgerCol}/{docId} {
         allow read: if isWorkspaceOwner(workspaceId) || (

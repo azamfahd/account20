@@ -1,5 +1,5 @@
-import React, { memo, useState } from 'react';
-import { motion } from 'motion/react';
+import React, { memo, useEffect, useState } from 'react';
+import { motion, AnimatePresence } from 'motion/react';
 import { 
   ShoppingCart, 
   Scan, 
@@ -18,6 +18,8 @@ import {
   Database, 
   AlertCircle, 
   ChevronLeft,
+  ChevronDown,
+  ChevronUp,
   Settings,
   Lock,
   Unlock,
@@ -43,6 +45,8 @@ import {
 } from 'recharts';
 import { getProductMinStockAlert } from '../../utils/accounting';
 import { Card } from '../../components/ui/Card';
+import type { AppUser } from '../../db';
+import { isUserActionAllowed } from '../../utils/permissions';
 
 interface TrendDatum {
   date: string;
@@ -63,15 +67,27 @@ const parseLocalCalendarDate = (dateStr: string): Date | null => {
   return isNaN(fallback.getTime()) ? null : fallback;
 };
 
+const ARABIC_WEEKDAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+const ARABIC_SHORT_MONTHS: Record<number, string> = {
+  1: 'يناير', 2: 'فبراير', 3: 'مارس', 4: 'أبريل',
+  5: 'مايو', 6: 'يونيو', 7: 'يوليو', 8: 'أغسطس',
+  9: 'سبتمبر', 10: 'أكتوبر', 11: 'نوفمبر', 12: 'ديسمبر'
+};
+
 const formatTrendShortLabel = (val: string, mode: 'daily' | 'monthly' | 'yearly'): string => {
   if (!val) return '';
   if (mode === 'daily') {
     const d = parseLocalCalendarDate(val);
-    return d ? d.toLocaleDateString('ar-SA', { weekday: 'short' }) : val;
+    if (!d) return val;
+    return ARABIC_WEEKDAYS[d.getDay()] || val;
   }
   if (mode === 'monthly') {
     const [y, m] = val.split('-');
-    return y && m ? `${m}/${y.slice(2)}` : val;
+    if (y && m) {
+      const monthNum = parseInt(m, 10);
+      return ARABIC_SHORT_MONTHS[monthNum] || `${m}/${y.slice(2)}`;
+    }
+    return val;
   }
   return val;
 };
@@ -91,13 +107,11 @@ const formatTrendFullLabel = (val: string, mode: 'daily' | 'monthly' | 'yearly')
   return `السنة المالية ${val}`;
 };
 
-const formatCompactMetric = (value: number): string => {
+const formatFullMetric = (value: number): string => {
   const num = Number(value || 0);
-  if (num === 0) return '0';
-  const abs = Math.abs(num);
-  if (abs >= 1_000_000) return `${(num / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
-  if (abs >= 1_000) return `${(num / 1_000).toFixed(1).replace(/\.0$/, '')}K`;
-  return String(Math.round(num));
+  if (!Number.isFinite(num) || num === 0) return '0';
+  const rounded = Math.round(num * 100) / 100;
+  return rounded.toLocaleString('en-US');
 };
 
 interface DashboardViewProps {
@@ -128,6 +142,7 @@ interface DashboardViewProps {
   onOpenBackupOptions?: () => void;
   isBackupOverdue?: boolean;
   verifyAdminPermission: (action: string, callback: () => void, title: string) => void;
+  activeUser?: AppUser | null;
   permissionsEnabled?: boolean;
   protectedActions?: Record<string, boolean>;
   setSalesDetailsTab: (tab: 'days' | 'weeks' | 'months') => void;
@@ -160,6 +175,7 @@ const DashboardViewComponent: React.FC<DashboardViewProps> = ({
   onOpenBackupOptions,
   isBackupOverdue,
   verifyAdminPermission,
+  activeUser,
   permissionsEnabled,
   protectedActions,
   setSalesDetailsTab,
@@ -184,11 +200,60 @@ const DashboardViewComponent: React.FC<DashboardViewProps> = ({
   const [unlockedSections, setUnlockedSections] = useState<Record<string, boolean>>({});
   const [chartStyle, setChartStyle] = useState<'bar' | 'area'>('bar');
   const [selectedPeriodDate, setSelectedPeriodDate] = useState<string | null>(null);
+  const [isPeriodStatsOpen, setIsPeriodStatsOpen] = useState<boolean>(false);
 
-  const isStatsHidden = Boolean(permissionsEnabled && protectedActions?.hide_dashboard_stats && !unlockedSections['stats']);
-  const isChartsHidden = Boolean(permissionsEnabled && protectedActions?.hide_dashboard_charts && !unlockedSections['charts']);
-  const isAlertsHidden = Boolean(permissionsEnabled && protectedActions?.hide_dashboard_alerts && !unlockedSections['alerts']);
-  const isTopProductsHidden = Boolean(permissionsEnabled && protectedActions?.hide_dashboard_top_products && !unlockedSections['top_products']);
+  useEffect(() => {
+    setUnlockedSections({});
+  }, [activeUser?.id]);
+
+  const canViewStats = isUserActionAllowed({
+    actionType: 'hide_dashboard_stats',
+    activeUser,
+    legacyProtectedActions: protectedActions,
+    legacyPermissionsEnabled: permissionsEnabled,
+  });
+  const canViewCharts = isUserActionAllowed({
+    actionType: 'hide_dashboard_charts',
+    activeUser,
+    legacyProtectedActions: protectedActions,
+    legacyPermissionsEnabled: permissionsEnabled,
+  });
+  const canViewAlerts = isUserActionAllowed({
+    actionType: 'hide_dashboard_alerts',
+    activeUser,
+    legacyProtectedActions: protectedActions,
+    legacyPermissionsEnabled: permissionsEnabled,
+  });
+  const canViewTopProducts = isUserActionAllowed({
+    actionType: 'hide_dashboard_top_products',
+    activeUser,
+    legacyProtectedActions: protectedActions,
+    legacyPermissionsEnabled: permissionsEnabled,
+  });
+
+  const isStatsHidden = !canViewStats && !unlockedSections['stats'];
+  const isChartsHidden = !canViewCharts && !unlockedSections['charts'];
+  const isAlertsHidden = !canViewAlerts && !unlockedSections['alerts'];
+  const isTopProductsHidden = !canViewTopProducts && !unlockedSections['top_products'];
+
+  const isAnalyticsLocked = !isUserActionAllowed({
+    actionType: 'analytics',
+    activeUser,
+    legacyProtectedActions: protectedActions,
+    legacyPermissionsEnabled: permissionsEnabled,
+  });
+  const isSmartImportLocked = !isUserActionAllowed({
+    actionType: 'smart_import',
+    activeUser,
+    legacyProtectedActions: protectedActions,
+    legacyPermissionsEnabled: permissionsEnabled,
+  });
+  const isSettingsLocked = !isUserActionAllowed({
+    actionType: 'settings',
+    activeUser,
+    legacyProtectedActions: protectedActions,
+    legacyPermissionsEnabled: permissionsEnabled,
+  });
 
   const handleUnlockSection = (sectionKey: string, actionType: string, title: string, onDone?: () => void) => {
     verifyAdminPermission(actionType, () => {
@@ -348,7 +413,7 @@ const DashboardViewComponent: React.FC<DashboardViewProps> = ({
             className="p-1.5 sm:p-2 rounded-xl bg-cyan-50/90 hover:bg-cyan-100 border border-cyan-200 border-b-[2.5px] border-b-cyan-400 shadow-2xs flex flex-col items-center justify-center gap-1 active:border-b-cyan-300 active:translate-y-0.5 transition-all group cursor-pointer relative"
             title="تحليلات الأرباح والمبيعات والمؤشرات"
           >
-            {Boolean(permissionsEnabled && protectedActions?.analytics) && (
+            {isAnalyticsLocked && (
               <span className="absolute top-1 left-1 bg-amber-100 text-amber-800 rounded p-0.5 border border-amber-300/80 shadow-2xs">
                 <Lock className="w-2.5 h-2.5" />
               </span>
@@ -371,7 +436,7 @@ const DashboardViewComponent: React.FC<DashboardViewProps> = ({
             className="p-1.5 sm:p-2 rounded-xl bg-violet-50/90 hover:bg-violet-100 border border-violet-200 border-b-[2.5px] border-b-violet-400 shadow-2xs flex flex-col items-center justify-center gap-1 active:border-b-violet-300 active:translate-y-0.5 transition-all group cursor-pointer relative"
             title="الاستيراد الذكي، ملفات Excel، وإدارة قاعدة البيانات"
           >
-            {Boolean(permissionsEnabled && protectedActions?.smart_import) && (
+            {isSmartImportLocked && (
               <span className="absolute top-1 left-1 bg-amber-100 text-amber-800 rounded p-0.5 border border-amber-300/80 shadow-2xs">
                 <Lock className="w-2.5 h-2.5" />
               </span>
@@ -422,7 +487,7 @@ const DashboardViewComponent: React.FC<DashboardViewProps> = ({
             className="p-1.5 sm:p-2 rounded-xl bg-slate-100/90 hover:bg-slate-200 border border-slate-300 border-b-[2.5px] border-b-slate-400 shadow-2xs flex flex-col items-center justify-center gap-1 active:border-b-slate-300 active:translate-y-0.5 transition-all group cursor-pointer relative"
             title="إعدادات النظام، التفعيل، وطباعة الفواتير والعملة"
           >
-            {Boolean(permissionsEnabled && protectedActions?.settings) && (
+            {isSettingsLocked && (
               <span className="absolute top-1 left-1 bg-amber-100 text-amber-800 rounded p-0.5 border border-amber-300/80 shadow-2xs">
                 <Lock className="w-2.5 h-2.5" />
               </span>
@@ -734,6 +799,8 @@ const DashboardViewComponent: React.FC<DashboardViewProps> = ({
         const maxVal = Math.max(...chartData.map(d => Number(d.total || 0)), 0);
         const peakEntry = chartData.find(d => Number(d.total || 0) === maxVal && maxVal > 0) || null;
         const selectedEntry = selectedPeriodDate ? chartData.find(d => d.date === selectedPeriodDate) || null : null;
+        const maxLabelLen = formatFullMetric(maxVal).length;
+        const yAxisWidth = Math.max(58, Math.min(105, maxLabelLen * 7.5 + 20));
 
         return (
           <Card className="p-4 sm:p-6 rounded-3xl shadow-sm border border-slate-200/90 bg-white flex flex-col gap-4 relative overflow-hidden">
@@ -866,43 +933,93 @@ const DashboardViewComponent: React.FC<DashboardViewProps> = ({
               </div>
             ) : (
               <>
-                {/* 4-Card KPI Summary Strip */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-2.5">
-                  <div className="bg-indigo-50/70 border border-indigo-100 rounded-2xl p-2.5 sm:p-3">
-                    <span className="text-[10px] font-black text-indigo-700 block">إجمالي الفترة</span>
-                    <span className="text-sm sm:text-base font-black text-indigo-950 font-mono tabular-nums mt-0.5 block truncate">
-                      {formatPrice(totalInPeriod)}
-                    </span>
-                  </div>
-                  <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-2.5 sm:p-3">
-                    <span className="text-[10px] font-black text-slate-500 block">متوسط الفترة</span>
-                    <span className="text-sm sm:text-base font-black text-slate-900 font-mono tabular-nums mt-0.5 block truncate">
-                      {formatPrice(avgInPeriod)}
-                    </span>
-                  </div>
-                  <div className="bg-emerald-50/70 border border-emerald-100 rounded-2xl p-2.5 sm:p-3">
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="text-[10px] font-black text-emerald-700">أعلى ذروة</span>
-                      {peakEntry && (
-                        <span className="text-[9px] font-black bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded-md">
-                          {formatTrendShortLabel(peakEntry.date, trendMode)}
+                {/* Collapsible Period Statistics Dropdown */}
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsPeriodStatsOpen(prev => !prev)}
+                    aria-expanded={isPeriodStatsOpen}
+                    className={`w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl border transition-all cursor-pointer ${
+                      isPeriodStatsOpen
+                        ? 'bg-indigo-50/80 border-indigo-200 text-indigo-950 shadow-2xs'
+                        : 'bg-slate-50 hover:bg-slate-100/80 border-slate-200/80 text-slate-800'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="p-1.5 rounded-xl bg-indigo-100 text-indigo-700 shrink-0">
+                        <BarChart3 className="w-3.5 h-3.5" />
+                      </span>
+                      <div className="text-right min-w-0">
+                        <span className="text-xs font-black block">
+                          ملخص وإحصائيات الفترة
                         </span>
+                        <span className="text-[10px] font-bold text-slate-500 block truncate">
+                          إجمالي الفترة، المتوسط، أعلى ذروة، وعدد الفواتير
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="text-[10px] font-black px-2 py-0.5 rounded-lg bg-white border border-slate-200 text-indigo-700">
+                        {isPeriodStatsOpen ? 'إخفاء' : 'عرض التفاصيل'}
+                      </span>
+                      {isPeriodStatsOpen ? (
+                        <ChevronUp className="w-4 h-4 text-indigo-600" />
+                      ) : (
+                        <ChevronDown className="w-4 h-4 text-slate-500" />
                       )}
                     </div>
-                    <span className="text-sm sm:text-base font-black text-emerald-950 font-mono tabular-nums mt-0.5 block truncate">
-                      {formatPrice(maxVal)}
-                    </span>
-                  </div>
-                  <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-2.5 sm:p-3">
-                    <span className="text-[10px] font-black text-slate-500 block">عدد الفواتير</span>
-                    <div className="flex items-center gap-1.5 mt-0.5">
-                      <Receipt className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                      <span className="text-sm sm:text-base font-black text-slate-900 font-mono tabular-nums">
-                        {totalInvoices}
-                      </span>
-                      <span className="text-[10px] font-bold text-slate-500">فاتورة</span>
-                    </div>
-                  </div>
+                  </button>
+
+                  <AnimatePresence initial={false}>
+                    {isPeriodStatsOpen && (
+                      <motion.div
+                        initial={{ opacity: 0, height: 0 }}
+                        animate={{ opacity: 1, height: 'auto' }}
+                        exit={{ opacity: 0, height: 0 }}
+                        transition={{ duration: 0.2 }}
+                        className="overflow-hidden"
+                      >
+                        {/* 4-Card KPI Summary Strip */}
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-2.5 pt-1">
+                          <div className="bg-indigo-50/70 border border-indigo-100 rounded-2xl p-2.5 sm:p-3">
+                            <span className="text-[10px] font-black text-indigo-700 block">إجمالي الفترة</span>
+                            <span className="text-sm sm:text-base font-black text-indigo-950 font-mono tabular-nums mt-0.5 block truncate">
+                              {formatPrice(totalInPeriod)}
+                            </span>
+                          </div>
+                          <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-2.5 sm:p-3">
+                            <span className="text-[10px] font-black text-slate-500 block">متوسط الفترة</span>
+                            <span className="text-sm sm:text-base font-black text-slate-900 font-mono tabular-nums mt-0.5 block truncate">
+                              {formatPrice(avgInPeriod)}
+                            </span>
+                          </div>
+                          <div className="bg-emerald-50/70 border border-emerald-100 rounded-2xl p-2.5 sm:p-3">
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="text-[10px] font-black text-emerald-700">أعلى ذروة</span>
+                              {peakEntry && (
+                                <span className="text-[9px] font-black bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded-md">
+                                  {formatTrendShortLabel(peakEntry.date, trendMode)}
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-sm sm:text-base font-black text-emerald-950 font-mono tabular-nums mt-0.5 block truncate">
+                              {formatPrice(maxVal)}
+                            </span>
+                          </div>
+                          <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-2.5 sm:p-3">
+                            <span className="text-[10px] font-black text-slate-500 block">عدد الفواتير</span>
+                            <div className="flex items-center gap-1.5 mt-0.5">
+                              <Receipt className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                              <span className="text-sm sm:text-base font-black text-slate-900 font-mono tabular-nums">
+                                {totalInvoices}
+                              </span>
+                              <span className="text-[10px] font-bold text-slate-500">فاتورة</span>
+                            </div>
+                          </div>
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
                 </div>
 
                 {/* Interactive Selected Period Inspector */}
@@ -941,12 +1058,12 @@ const DashboardViewComponent: React.FC<DashboardViewProps> = ({
                 )}
 
                 {/* Chart Surface */}
-                <div className="h-[250px] sm:h-[290px] w-full bg-slate-50/70 rounded-2xl border border-slate-200/80 p-2 sm:p-3">
+                <div dir="ltr" className="h-[260px] sm:h-[300px] w-full bg-slate-50/70 rounded-2xl border border-slate-200/80 p-2 sm:p-3 select-none">
                   <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
                     {chartStyle === 'bar' ? (
                       <BarChart
                         data={chartData}
-                        margin={{ top: 24, right: 8, left: 0, bottom: 4 }}
+                        margin={{ top: 28, right: 14, left: 10, bottom: 6 }}
                         onClick={(state: any) => {
                           const clickedDate = state?.activePayload?.[0]?.payload?.date;
                           if (clickedDate) {
@@ -957,22 +1074,26 @@ const DashboardViewComponent: React.FC<DashboardViewProps> = ({
                         <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
                         <XAxis
                           dataKey="date"
-                          interval={0}
+                          interval={trendMode === 'monthly' ? 'preserveStartEnd' : 0}
+                          minTickGap={10}
                           axisLine={{ stroke: '#cbd5e1' }}
                           tickLine={false}
+                          tickMargin={8}
                           tick={{
-                            fontSize: trendMode === 'monthly' ? 9.5 : 11,
+                            fontSize: trendMode === 'monthly' ? 9.5 : 10,
                             fill: '#334155',
                             fontWeight: 800
                           }}
                           tickFormatter={(val) => formatTrendShortLabel(String(val), trendMode)}
                         />
                         <YAxis
-                          width={42}
+                          width={yAxisWidth}
                           axisLine={false}
                           tickLine={false}
-                          tick={{ fontSize: 10, fill: '#64748b', fontWeight: 700 }}
-                          tickFormatter={(val) => formatCompactMetric(Number(val))}
+                          tickMargin={8}
+                          tick={{ fontSize: 9.5, fill: '#64748b', fontWeight: 700 }}
+                          tickFormatter={(val) => formatFullMetric(Number(val))}
+                          domain={[0, (dataMax: number) => (dataMax > 0 ? Math.ceil(dataMax * 1.22) : 100)]}
                         />
                         {avgInPeriod > 0 && (
                           <ReferenceLine
@@ -984,6 +1105,7 @@ const DashboardViewComponent: React.FC<DashboardViewProps> = ({
                         )}
                         <Tooltip
                           cursor={{ fill: 'rgba(99, 102, 241, 0.08)', radius: 8 }}
+                          wrapperStyle={{ zIndex: 50, pointerEvents: 'none' }}
                           content={({ active, payload }) => {
                             if (!active || !payload || !payload.length) return null;
                             const item = payload[0]?.payload as TrendDatum | undefined;
@@ -1013,8 +1135,8 @@ const DashboardViewComponent: React.FC<DashboardViewProps> = ({
                         <Bar
                           dataKey="total"
                           radius={[8, 8, 4, 4]}
-                          maxBarSize={trendMode === 'monthly' ? 22 : 38}
-                          minPointSize={5}
+                          maxBarSize={trendMode === 'monthly' ? 24 : 38}
+                          minPointSize={4}
                           background={{ fill: '#e2e8f0', fillOpacity: 0.45, radius: 8 }}
                           isAnimationActive={false}
                         >
@@ -1037,23 +1159,96 @@ const DashboardViewComponent: React.FC<DashboardViewProps> = ({
                               <Cell
                                 key={`sales-cell-${entry.date}-${index}`}
                                 fill={fillHex}
-                                className="cursor-pointer"
+                                className="cursor-pointer transition-opacity hover:opacity-85"
                               />
                             );
                           })}
                           <LabelList
                             dataKey="total"
-                            position="top"
-                            offset={6}
-                            style={{
-                              fontSize: trendMode === 'monthly' ? '9px' : '10px',
-                              fontWeight: '800',
-                              fill: '#1e293b'
-                            }}
-                            formatter={(val: any) => {
-                              const num = Number(val || 0);
-                              if (num <= 0) return '';
-                              return formatCompactMetric(num);
+                            content={(props: any) => {
+                              const { x, y, width, value, index } = props;
+                              const num = Number(value || 0);
+                              if (num <= 0) return null;
+
+                              const entry = chartData[index];
+                              const isPeak = maxVal > 0 && num === maxVal;
+                              const isSelected = selectedPeriodDate && entry?.date === selectedPeriodDate;
+
+                              // In monthly mode with 12 dense bars, avoid cluttering every bar: display peak, selected, or if bars are wide enough
+                              if (trendMode === 'monthly' && !isPeak && !isSelected && width < 38) {
+                                return null;
+                              }
+
+                              const labelText = formatFullMetric(num);
+                              const centerX = (x ?? 0) + (width ?? 0) / 2;
+                              const labelY = Math.max(14, (y ?? 0) - 7);
+                              const textWidth = labelText.length * 5.8;
+
+                              return (
+                                <g key={`bar-label-${index}`} className="pointer-events-none select-none">
+                                  {isPeak ? (
+                                    <>
+                                      <rect
+                                        x={centerX - (textWidth / 2 + 5)}
+                                        y={labelY - 11}
+                                        width={textWidth + 10}
+                                        height={14}
+                                        rx={4}
+                                        fill="#dcfce7"
+                                        stroke="#86efac"
+                                        strokeWidth={1}
+                                      />
+                                      <text
+                                        x={centerX}
+                                        y={labelY}
+                                        textAnchor="middle"
+                                        fill="#15803d"
+                                        fontSize={trendMode === 'monthly' ? 8.5 : 9.5}
+                                        fontWeight={800}
+                                        fontFamily="monospace"
+                                      >
+                                        {labelText}
+                                      </text>
+                                    </>
+                                  ) : isSelected ? (
+                                    <>
+                                      <rect
+                                        x={centerX - (textWidth / 2 + 5)}
+                                        y={labelY - 11}
+                                        width={textWidth + 10}
+                                        height={14}
+                                        rx={4}
+                                        fill="#e0e7ff"
+                                        stroke="#a5b4fc"
+                                        strokeWidth={1}
+                                      />
+                                      <text
+                                        x={centerX}
+                                        y={labelY}
+                                        textAnchor="middle"
+                                        fill="#3730a3"
+                                        fontSize={trendMode === 'monthly' ? 8.5 : 9.5}
+                                        fontWeight={800}
+                                        fontFamily="monospace"
+                                      >
+                                        {labelText}
+                                      </text>
+                                    </>
+                                  ) : (
+                                    <text
+                                      x={centerX}
+                                      y={labelY}
+                                      textAnchor="middle"
+                                      fill="#1e293b"
+                                      fontSize={trendMode === 'monthly' ? 8.5 : 9.5}
+                                      fontWeight={800}
+                                      fontFamily="monospace"
+                                    >
+                                      {labelText}
+                                    </text>
+                                  )}
+                                </g>
+                              );
                             }}
                           />
                         </Bar>
@@ -1061,7 +1256,7 @@ const DashboardViewComponent: React.FC<DashboardViewProps> = ({
                     ) : (
                       <AreaChart
                         data={chartData}
-                        margin={{ top: 24, right: 12, left: 0, bottom: 4 }}
+                        margin={{ top: 28, right: 14, left: 10, bottom: 6 }}
                         onClick={(state: any) => {
                           const clickedDate = state?.activePayload?.[0]?.payload?.date;
                           if (clickedDate) {
@@ -1069,25 +1264,35 @@ const DashboardViewComponent: React.FC<DashboardViewProps> = ({
                           }
                         }}
                       >
+                        <defs>
+                          <linearGradient id="salesAreaGradient" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stopColor="#6366f1" stopOpacity={0.32} />
+                            <stop offset="95%" stopColor="#6366f1" stopOpacity={0.02} />
+                          </linearGradient>
+                        </defs>
                         <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
                         <XAxis
                           dataKey="date"
-                          interval={0}
+                          interval={trendMode === 'monthly' ? 'preserveStartEnd' : 0}
+                          minTickGap={10}
                           axisLine={{ stroke: '#cbd5e1' }}
                           tickLine={false}
+                          tickMargin={8}
                           tick={{
-                            fontSize: trendMode === 'monthly' ? 9.5 : 11,
+                            fontSize: trendMode === 'monthly' ? 9.5 : 10,
                             fill: '#334155',
                             fontWeight: 800
                           }}
                           tickFormatter={(val) => formatTrendShortLabel(String(val), trendMode)}
                         />
                         <YAxis
-                          width={42}
+                          width={yAxisWidth}
                           axisLine={false}
                           tickLine={false}
-                          tick={{ fontSize: 10, fill: '#64748b', fontWeight: 700 }}
-                          tickFormatter={(val) => formatCompactMetric(Number(val))}
+                          tickMargin={8}
+                          tick={{ fontSize: 9.5, fill: '#64748b', fontWeight: 700 }}
+                          tickFormatter={(val) => formatFullMetric(Number(val))}
+                          domain={[0, (dataMax: number) => (dataMax > 0 ? Math.ceil(dataMax * 1.22) : 100)]}
                         />
                         {avgInPeriod > 0 && (
                           <ReferenceLine
@@ -1099,6 +1304,7 @@ const DashboardViewComponent: React.FC<DashboardViewProps> = ({
                         )}
                         <Tooltip
                           cursor={{ stroke: '#6366f1', strokeWidth: 1.5, strokeDasharray: '3 3' }}
+                          wrapperStyle={{ zIndex: 50, pointerEvents: 'none' }}
                           content={({ active, payload }) => {
                             if (!active || !payload || !payload.length) return null;
                             const item = payload[0]?.payload as TrendDatum | undefined;
@@ -1129,13 +1335,136 @@ const DashboardViewComponent: React.FC<DashboardViewProps> = ({
                           type="monotone"
                           dataKey="total"
                           stroke="#4f46e5"
-                          strokeWidth={3}
-                          fill="#6366f1"
-                          fillOpacity={0.14}
-                          dot={{ r: 4, fill: '#4f46e5', stroke: '#ffffff', strokeWidth: 2 }}
-                          activeDot={{ r: 6, fill: '#10b981', stroke: '#ffffff', strokeWidth: 2 }}
+                          strokeWidth={2.5}
+                          fill="url(#salesAreaGradient)"
                           isAnimationActive={false}
-                        />
+                          dot={(dotProps: any) => {
+                            const { cx, cy, payload, index } = dotProps;
+                            if (cx == null || cy == null) return null;
+                            const val = Number(payload?.total || 0);
+                            const isPeak = maxVal > 0 && val === maxVal;
+                            const isSelected = selectedPeriodDate && payload?.date === selectedPeriodDate;
+
+                            if (isPeak) {
+                              return (
+                                <g key={`area-dot-peak-${index}`} className="cursor-pointer">
+                                  <circle cx={cx} cy={cy} r={7} fill="#10b981" fillOpacity={0.25} />
+                                  <circle cx={cx} cy={cy} r={4.5} fill="#10b981" stroke="#ffffff" strokeWidth={2} />
+                                </g>
+                              );
+                            }
+                            if (isSelected) {
+                              return (
+                                <g key={`area-dot-sel-${index}`} className="cursor-pointer">
+                                  <circle cx={cx} cy={cy} r={7} fill="#4f46e5" fillOpacity={0.25} />
+                                  <circle cx={cx} cy={cy} r={4.5} fill="#4338ca" stroke="#ffffff" strokeWidth={2} />
+                                </g>
+                              );
+                            }
+                            return (
+                              <circle
+                                key={`area-dot-${index}`}
+                                cx={cx}
+                                cy={cy}
+                                r={val > 0 ? 3.5 : 2}
+                                fill={val > 0 ? '#6366f1' : '#cbd5e1'}
+                                stroke="#ffffff"
+                                strokeWidth={1.5}
+                                className="cursor-pointer"
+                              />
+                            );
+                          }}
+                          activeDot={{ r: 6.5, fill: '#10b981', stroke: '#ffffff', strokeWidth: 2.5 }}
+                        >
+                          <LabelList
+                            dataKey="total"
+                            content={(props: any) => {
+                              const { x, y, value, index } = props;
+                              const num = Number(value || 0);
+                              if (num <= 0) return null;
+
+                              const entry = chartData[index];
+                              const isPeak = maxVal > 0 && num === maxVal;
+                              const isSelected = selectedPeriodDate && entry?.date === selectedPeriodDate;
+
+                              // In monthly mode, only render peak and selected to avoid numbers colliding along the curve
+                              if (trendMode === 'monthly' && !isPeak && !isSelected) {
+                                return null;
+                              }
+
+                              const labelText = formatFullMetric(num);
+                              const posX = x ?? 0;
+                              const posY = Math.max(14, (y ?? 0) - 8);
+                              const textWidth = labelText.length * 5.8;
+
+                              return (
+                                <g key={`area-label-${index}`} className="pointer-events-none select-none">
+                                  {isPeak ? (
+                                    <>
+                                      <rect
+                                        x={posX - (textWidth / 2 + 5)}
+                                        y={posY - 11}
+                                        width={textWidth + 10}
+                                        height={14}
+                                        rx={4}
+                                        fill="#dcfce7"
+                                        stroke="#86efac"
+                                        strokeWidth={1}
+                                      />
+                                      <text
+                                        x={posX}
+                                        y={posY}
+                                        textAnchor="middle"
+                                        fill="#15803d"
+                                        fontSize={9}
+                                        fontWeight={800}
+                                        fontFamily="monospace"
+                                      >
+                                        {labelText}
+                                      </text>
+                                    </>
+                                  ) : isSelected ? (
+                                    <>
+                                      <rect
+                                        x={posX - (textWidth / 2 + 5)}
+                                        y={posY - 11}
+                                        width={textWidth + 10}
+                                        height={14}
+                                        rx={4}
+                                        fill="#e0e7ff"
+                                        stroke="#a5b4fc"
+                                        strokeWidth={1}
+                                      />
+                                      <text
+                                        x={posX}
+                                        y={posY}
+                                        textAnchor="middle"
+                                        fill="#3730a3"
+                                        fontSize={9}
+                                        fontWeight={800}
+                                        fontFamily="monospace"
+                                      >
+                                        {labelText}
+                                      </text>
+                                    </>
+                                  ) : (
+                                    <text
+                                      x={posX}
+                                      y={posY}
+                                      textAnchor="middle"
+                                      fill="#4338ca"
+                                      fontSize={8.5}
+                                      fontWeight={700}
+                                      fontFamily="monospace"
+                                    >
+                                      {labelText}
+                                    </text>
+                                  )}
+                                </g>
+                              );
+                            }}
+                          />
+                        </Area>
                       </AreaChart>
                     )}
                   </ResponsiveContainer>
@@ -1164,10 +1493,16 @@ const DashboardViewComponent: React.FC<DashboardViewProps> = ({
                         </span>
                       </>
                     ) : (
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="w-3 h-1 rounded-full bg-indigo-600" />
-                        منحنى المبيعات الإجمالي
-                      </span>
+                      <>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="w-3 h-1 rounded-full bg-indigo-600" />
+                          منحنى المبيعات الإجمالي
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-emerald-200" />
+                          أعلى ذروة
+                        </span>
+                      </>
                     )}
                     {avgInPeriod > 0 && (
                       <span className="inline-flex items-center gap-1.5">
@@ -1176,7 +1511,7 @@ const DashboardViewComponent: React.FC<DashboardViewProps> = ({
                       </span>
                     )}
                   </div>
-                  <span className="text-[10px] text-slate-400">اضغط على أي عمود لعرض تفاصيله</span>
+                  <span className="text-[10px] text-slate-400">اضغط على أي عمود أو نقطة لعرض التفاصيل</span>
                 </div>
               </>
             )}

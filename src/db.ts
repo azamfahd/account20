@@ -14,6 +14,9 @@ export interface Product {
   supplier_id?: number;
   production_date?: string;
   expiration_date?: string;
+  updated_at?: string;
+  cloud_id?: string;
+  source_device_id?: string;
 }
 
 export interface Supplier {
@@ -43,6 +46,9 @@ export interface Customer {
   balance: number;
   address?: string;
   notes?: string;
+  updated_at?: string;
+  cloud_id?: string;
+  source_device_id?: string;
 }
 
 export interface Sale {
@@ -220,6 +226,7 @@ export interface CashBox {
   remittance_ceiling?: number | null;
   require_approval_above?: number | null;
   cloud_id?: string;
+  updated_at?: string;
   created_at: string;
 }
 
@@ -245,6 +252,8 @@ export interface AppUser {
   name: string;
   username?: string;
   role: 'admin' | 'cashier';
+  role_template?: 'assistant_manager' | 'senior_accountant' | 'standard_cashier' | 'warehouse_keeper' | 'sales_rep' | 'custom';
+  action_permissions?: Record<string, boolean>;
   pin_hash: string;
   password_hash?: string;
   assigned_cash_box_id: number | null;
@@ -386,6 +395,23 @@ export interface AITrainingRecord {
   createdAt: number;
 }
 
+export interface SyncAuditLogRecord {
+  id?: number;
+  entityType: 'product' | 'customer' | 'cash_box' | 'sub_user' | 'voucher' | 'cash_transfer' | 'stock_transfer' | 'stock_allocation' | 'workspace';
+  entityId: string;
+  recordLabel: string;
+  action: 'conflict_resolved' | 'pulled_from_cloud' | 'pushed_to_cloud' | 'queued_offline';
+  winnerSource: 'local' | 'cloud';
+  localUpdatedAt?: string;
+  cloudUpdatedAt?: string;
+  summary: string;
+  previousSnapshot?: string;
+  winningSnapshot?: string;
+  sourceDeviceId?: string;
+  userName?: string;
+  createdAt: string;
+}
+
 export class GroceryDatabase extends Dexie {
   products!: Table<Product>;
   customers!: Table<Customer>;
@@ -414,6 +440,7 @@ export class GroceryDatabase extends Dexie {
   vouchers!: Table<AccountingVoucher>;
   stockTransfers!: Table<StockTransfer>;
   stockAllocations!: Table<StockAllocation>;
+  syncAuditLog!: Table<SyncAuditLogRecord>;
 
   constructor() {
     super('GroceryDB');
@@ -699,6 +726,54 @@ export class GroceryDatabase extends Dexie {
       stockTransfers: '++id, product_id, from_location, to_location, to_user_id, approval_status, created_at',
       stockAllocations: '++id, [user_id+product_id], user_id, product_id, updated_at'
     });
+    this.version(21).stores({
+      products: '++id, name, category, stock_quantity, barcode, supplier_id, expiration_date',
+      customers: '++id, name, phone',
+      sales: '++id, customer_id, created_at, payment_type, cash_box_id, user_id',
+      saleItems: '++id, sale_id, product_id',
+      debts: '++id, customer_id, sale_id, created_at, type, cash_box_id',
+      inventoryLogs: '++id, product_id, created_at',
+      settings: '++id, key',
+      sync_queue: '++id, table, timestamp',
+      notes: '++id, created_at, reminder_date, is_completed',
+      salesSettlements: '++id, created_at, cash_box_id',
+      cashWithdrawals: '++id, created_at, is_repaid, cash_box_id',
+      suppliers: '++id, name, phone',
+      supplierPayments: '++id, supplier_id, payment_date, cash_box_id',
+      aiConversations: 'id, createdAt, updatedAt',
+      aiMessages: 'id, conversationId, timestamp, role',
+      knowledgeDocuments: '++id, title, category, *tags, createdAt',
+      documentChunks: '++id, documentId, chunkIndex, *tags, createdAt',
+      aiFeedback: '++id, messageId, rating, timestamp',
+      aiTrainingData: '++id, query, expectedIntent, expectedEntities',
+      expenses: '++id, category, date, created_at, payment_method, cash_box_id',
+      saleRefunds: '++id, sale_id, customer_id, refunded_at, sale_created_at, cash_box_id',
+      cashBoxes: '++id, box_type, is_default, is_active, assigned_user_id, created_at',
+      cashBoxTransfers: '++id, from_cash_box_id, to_cash_box_id, approval_status, created_at',
+      appUsers: '++id, name, username, role, assigned_cash_box_id, is_active',
+      vouchers: '++id, voucher_number, voucher_type, target_type, cash_box_id, target_cash_box_id, user_id, approval_status, created_at',
+      stockTransfers: '++id, product_id, from_location, to_location, to_user_id, approval_status, created_at',
+      stockAllocations: '++id, [user_id+product_id], user_id, product_id, updated_at',
+      syncAuditLog: '++id, entityType, entityId, winnerSource, createdAt'
+    });
+
+    const attachTimestampHooks = (table: Table<any>) => {
+      table.hook('creating', (_primKey, obj) => {
+        if (obj && !obj.updated_at) {
+          obj.updated_at = new Date().toISOString();
+        }
+      });
+      table.hook('updating', (mods: any) => {
+        if (mods && !('updated_at' in mods)) {
+          return { updated_at: new Date().toISOString() };
+        }
+        return undefined;
+      });
+    };
+
+    attachTimestampHooks(this.products);
+    attachTimestampHooks(this.customers);
+    attachTimestampHooks(this.cashBoxes);
   }
 }
 

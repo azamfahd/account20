@@ -1,9 +1,8 @@
-import * as XLSX from 'xlsx';
+import type * as XLSXTypes from 'xlsx';
 import { saveAs } from 'file-saver';
 import { Capacitor } from '@capacitor/core';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
-import html2pdf from 'html2pdf.js';
 
 /**
  * Helper to convert Blob to Base64 string
@@ -262,7 +261,8 @@ export async function saveFileToDevice(
 /**
  * Download XLSX WorkBook directly to user device in APK or Web
  */
-export async function downloadWorkbook(wb: XLSX.WorkBook, fileName: string): Promise<boolean> {
+export async function downloadWorkbook(wb: XLSXTypes.WorkBook, fileName: string): Promise<boolean> {
+  const XLSX = await import('xlsx');
   try {
     const excelBuffer = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
     const blob = new Blob([excelBuffer], { 
@@ -339,8 +339,11 @@ export async function exportHtmlToPdfFile(
       }
     };
 
+    const html2pdfModule = await import('html2pdf.js');
+    const html2pdfFn = (html2pdfModule as any).default || html2pdfModule;
+
     // Output as Blob rather than direct browser save, so saveFileToDevice handles APK native share & storage
-    const pdfBlob: Blob = await (html2pdf as any)()
+    const pdfBlob: Blob = await html2pdfFn()
       .set(opt)
       .from(sourceElement)
       .output('blob');

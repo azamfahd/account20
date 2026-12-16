@@ -25,10 +25,12 @@ import {
   LogIn,
   Copy,
   Cloud,
-  Package
+  Package,
+  Smartphone
 } from 'lucide-react';
 import { Button } from '../ui/Button';
 import type { AppUser, CashBox } from '../../db';
+import type { CloudLinkedDevice } from '../../services/workspaceCloud';
 import { verifySaltedSecret } from '../../utils/licensing';
 
 export interface PermissionsConfigModalProps {
@@ -69,6 +71,9 @@ export interface PermissionsConfigModalProps {
   onUpdateUser?: (id: number, updates: Partial<AppUser> & { newPin?: string; newPassword?: string }) => Promise<boolean>;
   onDeleteUser?: (id: number) => Promise<boolean>;
   onSwitchActiveUser?: (user: AppUser | null) => void;
+  linkedDevices?: CloudLinkedDevice[];
+  onToggleDeviceBlock?: (deviceId: string, block: boolean) => Promise<void>;
+  onRemoveLinkedDevice?: (deviceId: string) => Promise<void>;
 }
 
 export const ALL_ACTION_DEFINITIONS = [
@@ -118,6 +123,81 @@ export const ALL_ACTION_DEFINITIONS = [
   }
 ];
 
+export const ACCOUNTING_PROFILES = [
+  {
+    id: 'standard_cashier',
+    title: '🛒 كاشير قياسي (مبيعات ودرج)',
+    desc: 'مقيد بصندوقه فقط، لا يغير الصناديق، تتطلب السندات والتحويلات اعتماد المدير.',
+    role: 'cashier' as const,
+    canSwitchBox: false,
+    canTransferBoxes: false,
+    canSettleBox: true,
+    offlineStockOnly: false,
+    requireApprovalVouchers: true,
+    requireApprovalTransfers: true,
+  },
+  {
+    id: 'senior_accountant',
+    title: '📊 محاسب رئيسي (صلاحيات مالية شاملة)',
+    desc: 'صلاحية التنقل بين الصناديق، إجراء التحويلات النقدية، تصفية الصناديق، واعتماد السندات.',
+    role: 'cashier' as const,
+    canSwitchBox: true,
+    canTransferBoxes: true,
+    canSettleBox: true,
+    offlineStockOnly: false,
+    requireApprovalVouchers: false,
+    requireApprovalTransfers: false,
+  },
+  {
+    id: 'warehouse_keeper',
+    title: '📦 مسؤول مخزن وموزع (مبيعات حصص أوفلاين)',
+    desc: 'البيع من الحصة المخزنية فقط، تحويلات مخزنية، بدون صلاحيات نقدية واسعة.',
+    role: 'cashier' as const,
+    canSwitchBox: false,
+    canTransferBoxes: false,
+    canSettleBox: false,
+    offlineStockOnly: true,
+    requireApprovalVouchers: true,
+    requireApprovalTransfers: true,
+  },
+  {
+    id: 'sales_rep',
+    title: '💼 مندوب مبيعات ميداني (بسقف مبيعات وعِهدة)',
+    desc: 'مبيعات مع سقف دورة محدد، عهدة صندوق مرتبطة، سندات تتطلب اعتماد.',
+    role: 'cashier' as const,
+    canSwitchBox: false,
+    canTransferBoxes: false,
+    canSettleBox: true,
+    offlineStockOnly: false,
+    requireApprovalVouchers: true,
+    requireApprovalTransfers: true,
+  },
+  {
+    id: 'assistant_manager',
+    title: '⭐ مدير مساعد (صلاحية كاملة للنظام)',
+    desc: 'صلاحيات إدارية كاملة مشابهة لمدير المتجر مع تتبع الحركات.',
+    role: 'admin' as const,
+    canSwitchBox: true,
+    canTransferBoxes: true,
+    canSettleBox: true,
+    offlineStockOnly: false,
+    requireApprovalVouchers: false,
+    requireApprovalTransfers: false,
+  },
+  {
+    id: 'custom',
+    title: '⚙️ تخصيص يدوي مخصص (حسب رغبتك)',
+    desc: 'ضبط كل صلاحية، سقف، واعتماد بشكل يدوي بالكامل.',
+    role: 'cashier' as const,
+    canSwitchBox: false,
+    canTransferBoxes: true,
+    canSettleBox: true,
+    offlineStockOnly: false,
+    requireApprovalVouchers: true,
+    requireApprovalTransfers: true,
+  }
+];
+
 export const PermissionsConfigModal: React.FC<PermissionsConfigModalProps> = ({
   showPermissionsConfigModal,
   setShowPermissionsConfigModal,
@@ -141,6 +221,9 @@ export const PermissionsConfigModal: React.FC<PermissionsConfigModalProps> = ({
   onUpdateUser,
   onDeleteUser,
   onSwitchActiveUser,
+  linkedDevices = [],
+  onToggleDeviceBlock,
+  onRemoveLinkedDevice,
 }) => {
   if (!showPermissionsConfigModal) return null;
 
@@ -161,11 +244,12 @@ export const PermissionsConfigModal: React.FC<PermissionsConfigModalProps> = ({
   const [userName, setUserName] = useState('');
   const [userUsername, setUserUsername] = useState('');
   const [userRole, setUserRole] = useState<'admin' | 'cashier'>('cashier');
+  const [accountingProfile, setAccountingProfile] = useState<string>('standard_cashier');
   const [userPin, setUserPin] = useState('');
   const [userPassword, setUserPassword] = useState('');
   const [assignedBoxId, setAssignedBoxId] = useState<string>('');
   const [canSwitchBox, setCanSwitchBox] = useState(false);
-  const [canTransferBoxes, setCanTransferBoxes] = useState(true);
+  const [canTransferBoxes, setCanTransferBoxes] = useState(false);
   const [canSettleBox, setCanSettleBox] = useState(true);
   const [salesCeiling, setSalesCeiling] = useState('');
   const [remittanceCeiling, setRemittanceCeiling] = useState('');
@@ -174,16 +258,31 @@ export const PermissionsConfigModal: React.FC<PermissionsConfigModalProps> = ({
   const [requireApprovalTransfers, setRequireApprovalTransfers] = useState(true);
   const [userFormError, setUserFormError] = useState('');
 
+  const handleSelectProfile = (profileId: string) => {
+    setAccountingProfile(profileId);
+    const found = ACCOUNTING_PROFILES.find(p => p.id === profileId);
+    if (found) {
+      setUserRole(found.role);
+      setCanSwitchBox(found.canSwitchBox);
+      setCanTransferBoxes(found.canTransferBoxes);
+      setCanSettleBox(found.canSettleBox);
+      setOfflineStockOnly(found.offlineStockOnly);
+      setRequireApprovalVouchers(found.requireApprovalVouchers);
+      setRequireApprovalTransfers(found.requireApprovalTransfers);
+    }
+  };
+
   const resetUserForm = () => {
     setEditingUserId(null);
     setUserName('');
     setUserUsername('');
+    setAccountingProfile('standard_cashier');
     setUserRole('cashier');
     setUserPin('');
     setUserPassword('');
     setAssignedBoxId(cashBoxes[0]?.id ? String(cashBoxes[0].id) : '');
     setCanSwitchBox(false);
-    setCanTransferBoxes(true);
+    setCanTransferBoxes(false);
     setCanSettleBox(true);
     setSalesCeiling('');
     setRemittanceCeiling('');
@@ -579,6 +678,85 @@ export const PermissionsConfigModal: React.FC<PermissionsConfigModalProps> = ({
                 </div>
               )}
 
+              {workspaceCode && (
+                <div className="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-1.5">
+                      <Smartphone className="w-4 h-4 text-indigo-600" />
+                      <h4 className="text-xs font-black text-slate-800">
+                        أجهزة الفروع والموظفين المرتبطة ({linkedDevices.length})
+                      </h4>
+                    </div>
+                    <span className="text-[10px] font-bold text-slate-400">تحكم سحابي فوري</span>
+                  </div>
+
+                  {linkedDevices.length === 0 ? (
+                    <p className="text-[11px] text-slate-500 font-bold bg-slate-50 p-3 rounded-xl border border-dashed border-slate-200 text-center">
+                      لم يرتبط أي جهاز موظف أو فرع حتى الآن. أرسل للموظف كود المساحة ({workspaceCode}) واسم المستخدم وكلمة المرور الخاصة به.
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {linkedDevices.map((dev) => (
+                        <div
+                          key={dev.deviceId}
+                          className={`p-2.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                            dev.isBlocked
+                              ? 'bg-rose-50/70 border-rose-200'
+                              : 'bg-slate-50 border-slate-200'
+                          }`}
+                        >
+                          <div className="space-y-0.5 text-right">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-xs font-black text-slate-800">{dev.displayName}</span>
+                              <span className="text-[9px] font-mono font-bold bg-sky-50 text-sky-700 border border-sky-200 px-1.5 py-0.5 rounded-full">
+                                @{dev.username}
+                              </span>
+                              <span className={`text-[9px] font-black px-1.5 py-0.5 rounded-full ${
+                                dev.isBlocked
+                                  ? 'bg-rose-600 text-white'
+                                  : 'bg-emerald-100 text-emerald-700'
+                              }`}>
+                                {dev.isBlocked ? 'موقوف / مجمد 🔒' : 'متصل ومفعّل 🟢'}
+                              </span>
+                            </div>
+                            <p className="text-[10px] text-slate-500 font-bold">
+                              الصندوق: {dev.assignedCashBoxName || 'غير محدد'} • جهاز: <span className="font-mono">{dev.deviceId.slice(-8)}</span>
+                              {dev.lastSeenAt ? ` • آخر نشاط: ${new Date(dev.lastSeenAt).toLocaleDateString('ar-SA')}` : ''}
+                            </p>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {onToggleDeviceBlock && (
+                              <button
+                                type="button"
+                                onClick={() => onToggleDeviceBlock(dev.deviceId, !dev.isBlocked)}
+                                className={`px-2.5 py-1.5 rounded-xl text-[10px] font-black border cursor-pointer ${
+                                  dev.isBlocked
+                                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600'
+                                    : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200'
+                                }`}
+                              >
+                                {dev.isBlocked ? 'إعادة تفعيل ✓' : 'تجميد / إيقاف 🔒'}
+                              </button>
+                            )}
+                            {onRemoveLinkedDevice && (
+                              <button
+                                type="button"
+                                onClick={() => onRemoveLinkedDevice(dev.deviceId)}
+                                className="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 rounded-xl cursor-pointer"
+                                title="إزالة الجهاز من السجل"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Add / Edit User Form */}
               <form
                 onSubmit={async (e) => {
@@ -674,16 +852,35 @@ export const PermissionsConfigModal: React.FC<PermissionsConfigModalProps> = ({
                       className="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-xs font-mono font-bold text-left dir-ltr focus:outline-none focus:ring-2 focus:ring-indigo-500"
                     />
                   </div>
-                  <div className="space-y-1">
-                    <label className="text-[10px] font-black text-slate-600 block">الدور الوظيفي</label>
+                  <div className="space-y-1 sm:col-span-2">
+                    <div className="flex items-center justify-between">
+                      <label className="text-[10px] font-black text-slate-600 block">الدور الوظيفي والأدوار المحاسبية الجاهزة</label>
+                      {accountingProfile !== 'custom' && (
+                        <button
+                          type="button"
+                          onClick={() => setAccountingProfile('custom')}
+                          className="text-[10px] font-black text-indigo-600 hover:text-indigo-800 bg-indigo-50 px-2 py-0.5 rounded-lg border border-indigo-200 cursor-pointer"
+                        >
+                          ⚙️ تخصيص صلاحية محددة على ما ترغب
+                        </button>
+                      )}
+                    </div>
                     <select
-                      value={userRole}
-                      onChange={e => setUserRole(e.target.value as 'admin' | 'cashier')}
+                      value={accountingProfile}
+                      onChange={e => handleSelectProfile(e.target.value)}
                       className="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-xs font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500"
                     >
-                      <option value="cashier">كاشير / موزع (مقيد بصلاحياته وصندوقه)</option>
-                      <option value="admin">مدير مساعد (صلاحية كاملة)</option>
+                      {ACCOUNTING_PROFILES.map(prof => (
+                        <option key={`acc-prof-${prof.id}`} value={prof.id}>
+                          {prof.title}
+                        </option>
+                      ))}
                     </select>
+                    {accountingProfile && (
+                      <p className="text-[10px] text-slate-500 font-bold mt-1 px-1">
+                        {ACCOUNTING_PROFILES.find(p => p.id === accountingProfile)?.desc}
+                      </p>
+                    )}
                   </div>
                   <div className="space-y-1">
                     <label className="text-[10px] font-black text-slate-600 block">الصندوق المخصص للمستخدم</label>

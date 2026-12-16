@@ -1,8 +1,8 @@
 {
-  "version": "1.0.30",
-  "versionCode": 36,
-  "buildNumber": 36,
-  "releaseDate": "2026-12-07",
+  "version": "1.0.39",
+  "versionCode": 45,
+  "buildNumber": 45,
+  "releaseDate": "2026-12-16",
   "appName": "النظام المحاسبي الذكي",
   "updateUrl": "https://github.com/azamfahd/account20/releases/download/latest-v2/app-release.apk",
   "minSupportedVersion": "1.0.0",

@@ -1,8 +1,10 @@
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
+  onSnapshot,
   query,
   setDoc,
   where
@@ -17,7 +19,8 @@ import {
   type Customer,
   type Product,
   type StockAllocation,
-  type StockTransfer
+  type StockTransfer,
+  type SyncAuditLogRecord
 } from '../db';
 import {
   getPermanentDeviceID,
@@ -46,6 +49,8 @@ export interface CloudWorkspaceSubUser {
   name: string;
   username: string;
   role: 'admin' | 'cashier';
+  roleTemplate?: 'assistant_manager' | 'senior_accountant' | 'standard_cashier' | 'warehouse_keeper' | 'sales_rep' | 'custom';
+  actionPermissions?: Record<string, boolean>;
   passwordHash: string;
   pinHash?: string;
   assignedCashBoxId: string;
@@ -62,6 +67,42 @@ export interface CloudWorkspaceSubUser {
   updatedAt: string;
 }
 
+export interface CloudLinkedDevice {
+  deviceId: string;
+  subUserId: string;
+  username: string;
+  displayName: string;
+  role: 'admin' | 'cashier';
+  assignedCashBoxId: string;
+  assignedCashBoxName: string;
+  isBlocked: boolean;
+  joinedAt: string;
+  lastSeenAt: string;
+}
+
+export interface CloudBranchActivity {
+  id: string;
+  collectionName: 'vouchers' | 'cash_box_transfers' | 'stock_transfers' | 'sync_ledger';
+  kind: 'sale' | 'voucher' | 'cash_transfer' | 'stock_transfer' | 'stock_adjustment' | 'device_joined';
+  title: string;
+  subtitle: string;
+  amountLabel: string;
+  userName: string;
+  cashBoxName?: string;
+  status?: 'pending' | 'approved' | 'rejected' | 'info';
+  sourceDeviceId?: string;
+  createdAt: string;
+  raw: Record<string, any>;
+}
+
+export interface ResolvedWorkspacePreview {
+  workspaceCode: string;
+  workspaceId: string;
+  storeName: string;
+  subscriptionExpiresAt: string;
+  ownerDisplayName?: string;
+}
+
 export interface PendingSyncOperation {
   id: string;
   workspaceId: string;
@@ -73,6 +114,63 @@ export interface PendingSyncOperation {
 
 const LOCAL_WORKSPACE_META_KEY = '__SYS_PRIMARY_WORKSPACE_META__';
 const PENDING_SYNC_QUEUE_KEY = '__WS_PENDING_SYNC_QUEUE__';
+const APPLIED_LEDGER_IDS_KEY = '__WS_APPLIED_LEDGER_IDS__';
+
+let inFlightQueueFlush: Promise<{ synced: number; remaining: number }> | null = null;
+
+function notifySyncQueueChanged(): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('ws-sync-queue-changed'));
+  }
+}
+
+function toEpochMs(value?: string | null): number {
+  if (!value) return 0;
+  const t = new Date(value).getTime();
+  return Number.isFinite(t) ? t : 0;
+}
+
+export async function recordSyncAuditLog(
+  entry: Omit<SyncAuditLogRecord, 'id' | 'createdAt'> & { createdAt?: string }
+): Promise<void> {
+  try {
+    if (!db.syncAuditLog) return;
+    await db.syncAuditLog.add({
+      ...entry,
+      createdAt: entry.createdAt || new Date().toISOString()
+    });
+    // Keep audit log bounded to latest 500 entries so IndexedDB stays fast
+    const count = await db.syncAuditLog.count();
+    if (count > 550) {
+      const oldest = await db.syncAuditLog.orderBy('id').limit(count - 500).toArray();
+      const ids = oldest.map((o) => o.id).filter((id): id is number => typeof id === 'number');
+      if (ids.length > 0) {
+        await db.syncAuditLog.bulkDelete(ids);
+      }
+    }
+  } catch (err) {
+    console.warn('recordSyncAuditLog skipped:', err);
+  }
+}
+
+function loadAppliedLedgerIds(): Set<string> {
+  if (typeof localStorage === 'undefined') return new Set();
+  try {
+    const raw = localStorage.getItem(APPLIED_LEDGER_IDS_KEY);
+    const parsed = raw ? (JSON.parse(raw) as string[]) : [];
+    return new Set(Array.isArray(parsed) ? parsed : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function saveAppliedLedgerIds(ids: Set<string>): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    const arr = Array.from(ids).slice(-500);
+    localStorage.setItem(APPLIED_LEDGER_IDS_KEY, JSON.stringify(arr));
+  } catch {}
+}
 
 export function deriveWorkspaceCodeFromDevice(deviceID: string): string {
   const clean = (deviceID || 'STORE').replace(/[^A-Z0-9]/gi, '').toUpperCase();
@@ -113,20 +211,58 @@ function savePendingSyncQueue(items: PendingSyncOperation[]): void {
   try {
     localStorage.setItem(PENDING_SYNC_QUEUE_KEY, JSON.stringify(items));
   } catch {}
+  notifySyncQueueChanged();
 }
 
 export function getPendingSyncQueueCount(): number {
   return loadPendingSyncQueue().length;
 }
 
+export function isWorkspaceCodeFormat(input: string): boolean {
+  return /^WS-[A-Z0-9]{4,}$/i.test((input || '').trim());
+}
+
 export function enqueueWorkspaceSyncOperation(op: Omit<PendingSyncOperation, 'id' | 'createdAt'>): void {
   const queue = loadPendingSyncQueue();
+  const deviceId = getPermanentDeviceID();
+  const nowIso = new Date().toISOString();
+  const opId = `sync_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
   queue.push({
     ...op,
-    id: `sync_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-    createdAt: new Date().toISOString()
+    payload: {
+      ...op.payload,
+      sourceDeviceId: op.payload?.sourceDeviceId || deviceId,
+      updatedAt: op.payload?.updatedAt || op.payload?.updated_at || op.payload?.created_at || nowIso
+    },
+    id: opId,
+    createdAt: nowIso
   });
   savePendingSyncQueue(queue);
+
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    const entityType: SyncAuditLogRecord['entityType'] =
+      op.collectionName === 'vouchers'
+        ? 'voucher'
+        : op.collectionName === 'cash_box_transfers'
+        ? 'cash_transfer'
+        : op.collectionName === 'stock_transfers'
+        ? 'stock_transfer'
+        : 'workspace';
+    void recordSyncAuditLog({
+      entityType,
+      entityId: op.docId,
+      recordLabel: String(op.payload?.voucher_number || op.payload?.product_name || op.payload?.sale_id || op.docId),
+      action: 'queued_offline',
+      winnerSource: 'local',
+      localUpdatedAt: nowIso,
+      summary: 'تم حفظ العملية في طابور المزامنة المحلي لحين عودة الإنترنت',
+      sourceDeviceId: deviceId,
+      userName: op.payload?.user_name || op.payload?.requested_by
+    });
+  } else if (typeof navigator !== 'undefined' && navigator.onLine) {
+    void syncPendingWorkspaceQueue().catch(() => {});
+  }
 }
 
 /**
@@ -221,6 +357,8 @@ export async function publishPrimaryWorkspaceToCloud(params: {
       name: user.name,
       username,
       role: user.role,
+      roleTemplate: user.role_template || (user.role === 'admin' ? 'assistant_manager' : 'standard_cashier'),
+      actionPermissions: user.action_permissions || {},
       passwordHash: user.password_hash || user.pin_hash || '',
       pinHash: user.pin_hash || '',
       assignedCashBoxId: String(user.assigned_cash_box_id || ''),
@@ -252,10 +390,62 @@ export async function publishPrimaryWorkspaceToCloud(params: {
     }, { merge: true });
   }
 
-  // 5. Sync Product Catalog snapshot (so secondary devices work offline)
+  // 5. Sync Product Catalog snapshot with Latest-Timestamp Wins check
+  const existingCloudProds = new Map<string, any>();
+  const existingCloudCusts = new Map<string, any>();
+  try {
+    const [cloudProdSnap, cloudCustSnap] = await Promise.all([
+      getDocs(collection(cloudDb, 'workspaces', workspaceId, 'products_snapshot')),
+      getDocs(collection(cloudDb, 'workspaces', workspaceId, 'customers_snapshot'))
+    ]);
+    cloudProdSnap.forEach((d) => existingCloudProds.set(d.id, d.data()));
+    cloudCustSnap.forEach((d) => existingCloudCusts.set(d.id, d.data()));
+  } catch {}
+
   for (const prod of (params.products || []).slice(0, 300)) {
     if (!prod.id) continue;
-    await setDoc(doc(cloudDb, 'workspaces', workspaceId, 'products_snapshot', String(prod.id)), {
+    const prodIdStr = String(prod.id);
+    const cloudProd = existingCloudProds.get(prodIdStr);
+    const localTs = prod.updated_at || now;
+    const cloudTs = cloudProd?.updatedAt || cloudProd?.updated_at;
+
+    if (
+      cloudProd &&
+      cloudTs &&
+      prod.updated_at &&
+      toEpochMs(cloudTs) > toEpochMs(prod.updated_at) &&
+      (Number(cloudProd.sale_price ?? 0) !== Number(prod.sale_price || 0) ||
+        Number(cloudProd.stock_quantity ?? 0) !== Number(prod.stock_quantity || 0) ||
+        String(cloudProd.name || '') !== String(prod.name || ''))
+    ) {
+      // Cloud holds a newer edit -> adopt cloud winner locally & log conflict
+      await db.products.update(prod.id, {
+        name: cloudProd.name || prod.name,
+        category: cloudProd.category || prod.category,
+        barcode: cloudProd.barcode || prod.barcode,
+        sale_price: Number(cloudProd.sale_price ?? prod.sale_price),
+        cost_price: Number(cloudProd.cost_price ?? prod.cost_price),
+        stock_quantity: Number(cloudProd.stock_quantity ?? prod.stock_quantity),
+        unit: cloudProd.unit || prod.unit,
+        updated_at: cloudTs
+      });
+      await recordSyncAuditLog({
+        entityType: 'product',
+        entityId: prodIdStr,
+        recordLabel: prod.name,
+        action: 'conflict_resolved',
+        winnerSource: 'cloud',
+        localUpdatedAt: prod.updated_at,
+        cloudUpdatedAt: cloudTs,
+        summary: `اعتماد نسخة السحابة الأحدث للصنف «${prod.name}» (السعر: ${cloudProd.sale_price}، الكمية: ${cloudProd.stock_quantity})`,
+        previousSnapshot: JSON.stringify({ sale_price: prod.sale_price, stock_quantity: prod.stock_quantity }),
+        winningSnapshot: JSON.stringify({ sale_price: cloudProd.sale_price, stock_quantity: cloudProd.stock_quantity }),
+        sourceDeviceId: cloudProd.sourceDeviceId
+      });
+      continue;
+    }
+
+    await setDoc(doc(cloudDb, 'workspaces', workspaceId, 'products_snapshot', prodIdStr), {
       id: prod.id,
       name: prod.name,
       category: prod.category,
@@ -264,19 +454,57 @@ export async function publishPrimaryWorkspaceToCloud(params: {
       cost_price: Number(prod.cost_price || 0),
       stock_quantity: Number(prod.stock_quantity || 0),
       unit: prod.unit || 'حبة',
-      updatedAt: now
+      sourceDeviceId: params.deviceID,
+      updatedAt: localTs
     }, { merge: true });
   }
 
-  // 6. Sync Customers snapshot (for debt receipt vouchers)
+  // 6. Sync Customers snapshot with Latest-Timestamp Wins check
   for (const cust of (params.customers || []).slice(0, 300)) {
     if (!cust.id) continue;
-    await setDoc(doc(cloudDb, 'workspaces', workspaceId, 'customers_snapshot', String(cust.id)), {
+    const custIdStr = String(cust.id);
+    const cloudCust = existingCloudCusts.get(custIdStr);
+    const localTs = cust.updated_at || now;
+    const cloudTs = cloudCust?.updatedAt || cloudCust?.updated_at;
+
+    if (
+      cloudCust &&
+      cloudTs &&
+      cust.updated_at &&
+      toEpochMs(cloudTs) > toEpochMs(cust.updated_at) &&
+      (Number(cloudCust.balance ?? 0) !== Number(cust.balance || 0) ||
+        String(cloudCust.phone || '') !== String(cust.phone || '') ||
+        String(cloudCust.name || '') !== String(cust.name || ''))
+    ) {
+      await db.customers.update(cust.id, {
+        name: cloudCust.name || cust.name,
+        phone: cloudCust.phone ?? cust.phone,
+        balance: Number(cloudCust.balance ?? cust.balance),
+        updated_at: cloudTs
+      });
+      await recordSyncAuditLog({
+        entityType: 'customer',
+        entityId: custIdStr,
+        recordLabel: cust.name,
+        action: 'conflict_resolved',
+        winnerSource: 'cloud',
+        localUpdatedAt: cust.updated_at,
+        cloudUpdatedAt: cloudTs,
+        summary: `اعتماد نسخة السحابة الأحدث للعميل «${cust.name}» (الرصيد: ${cloudCust.balance})`,
+        previousSnapshot: JSON.stringify({ balance: cust.balance, phone: cust.phone }),
+        winningSnapshot: JSON.stringify({ balance: cloudCust.balance, phone: cloudCust.phone }),
+        sourceDeviceId: cloudCust.sourceDeviceId
+      });
+      continue;
+    }
+
+    await setDoc(doc(cloudDb, 'workspaces', workspaceId, 'customers_snapshot', custIdStr), {
       id: cust.id,
       name: cust.name,
       phone: cust.phone || '',
       balance: Number(cust.balance || 0),
-      updatedAt: now
+      sourceDeviceId: params.deviceID,
+      updatedAt: localTs
     }, { merge: true });
   }
 
@@ -336,10 +564,55 @@ function isSubscriptionStillValid(expiresAt: string): boolean {
 }
 
 /**
+ * Resolves a workspace code (WS-XXXXXX) from workspace_directory and verifies subscription status
+ * before prompting the employee for their personal username/password.
+ */
+export async function resolveWorkspaceByCode(workspaceCode: string): Promise<ResolvedWorkspacePreview> {
+  const cleanCode = (workspaceCode || '').trim().toUpperCase();
+  if (!cleanCode) {
+    throw new Error('يرجى إدخال كود مساحة العمل أولاً.');
+  }
+
+  const dirSnap = await getDoc(doc(cloudDb, 'workspace_directory', cleanCode));
+  if (!dirSnap.exists()) {
+    throw new Error('كود مساحة العمل غير موجود. تأكد من الكود الصحيح من المدير.');
+  }
+
+  const dirData = dirSnap.data() as {
+    workspaceId: string;
+    storeName: string;
+    isActive: boolean;
+    subscriptionExpiresAt: string;
+  };
+
+  if (!dirData.isActive || !isSubscriptionStillValid(dirData.subscriptionExpiresAt)) {
+    throw new Error('اشتراك مساحة العمل الرئيسية منتهٍ أو موقوف حالياً.');
+  }
+
+  let ownerDisplayName = '';
+  try {
+    const wsSnap = await getDoc(doc(cloudDb, 'workspaces', dirData.workspaceId));
+    if (wsSnap.exists()) {
+      const ws = wsSnap.data() as CloudWorkspaceMetadata;
+      ownerDisplayName = ws.ownerDisplayName || ws.ownerEmail || '';
+    }
+  } catch {}
+
+  return {
+    workspaceCode: cleanCode,
+    workspaceId: dirData.workspaceId,
+    storeName: dirData.storeName || 'متجر مرتبط',
+    subscriptionExpiresAt: dirData.subscriptionExpiresAt,
+    ownerDisplayName
+  };
+}
+
+/**
  * Secondary-Device Sub-User Cloud Join ("الارتباط السحابي بمساحة عمل"):
  * Authenticates via workspaceCode + username + password against Firestore WITHOUT needing a new license key,
- * verifies parent workspace subscription is active & unexpired, downloads assigned cash box & stock quotas,
- * saves local Dexie state + WorkspaceEntitlement so device works 100% offline.
+ * verifies parent workspace subscription is active & unexpired, checks device isn't blocked,
+ * downloads assigned cash box & stock quotas, registers device in linked_devices,
+ * and saves local Dexie state + WorkspaceEntitlement so device works 100% offline.
  */
 export async function joinWorkspaceAsSubUser(params: {
   workspaceCode: string;
@@ -368,6 +641,16 @@ export async function joinWorkspaceAsSubUser(params: {
 
   if (!dirData.isActive || !isSubscriptionStillValid(dirData.subscriptionExpiresAt)) {
     throw new Error('اشتراك مساحة العمل الرئيسية منتهٍ أو موقوف حالياً.');
+  }
+
+  const deviceID = getPermanentDeviceID();
+  try {
+    const existingDeviceSnap = await getDoc(doc(cloudDb, 'workspaces', dirData.workspaceId, 'linked_devices', deviceID));
+    if (existingDeviceSnap.exists() && (existingDeviceSnap.data() as any)?.isBlocked === true) {
+      throw new Error('تم إيقاف أو تجميد هذا الجهاز سحابياً من قبل مدير مساحة العمل.');
+    }
+  } catch (err: any) {
+    if (err?.message?.includes('تجميد')) throw err;
   }
 
   // 2. Fetch workspace sub_users and verify credentials using salted SHA-256
@@ -464,6 +747,10 @@ export async function joinWorkspaceAsSubUser(params: {
       name: matchedSubUser!.name,
       username: cleanUsername,
       role: resolvedRole,
+      role_template: matchedSubUser!.roleTemplate || (resolvedRole === 'admin' ? 'assistant_manager' : 'standard_cashier'),
+      action_permissions: matchedSubUser!.actionPermissions && Object.keys(matchedSubUser!.actionPermissions).length > 0
+        ? matchedSubUser!.actionPermissions
+        : undefined,
       password_hash: matchedSubUser!.passwordHash,
       pin_hash: matchedSubUser!.pinHash || matchedSubUser!.passwordHash,
       assigned_cash_box_id: localAssignedCashBoxId,
@@ -478,13 +765,13 @@ export async function joinWorkspaceAsSubUser(params: {
       workspace_id: dirData.workspaceId,
       cloud_id: matchedSubUser!.id,
       is_active: true,
-      created_at: new Date().toISOString()
+      created_at: existingLocalUser?.created_at || new Date().toISOString()
     };
 
     let resolvedUserId: number;
     if (existingLocalUser?.id) {
       resolvedUserId = existingLocalUser.id;
-      await db.appUsers.update(existingLocalUser.id, userPayload);
+      await db.appUsers.put({ ...userPayload, id: existingLocalUser.id });
     } else {
       resolvedUserId = await db.appUsers.add(userPayload);
     }
@@ -555,7 +842,6 @@ export async function joinWorkspaceAsSubUser(params: {
     .filter((u) => (u.username || '').toLowerCase() === cleanUsername)
     .first();
 
-  const deviceID = getPermanentDeviceID();
   const now = new Date().toISOString();
   const entitlement = saveWorkspaceEntitlement({
     workspaceId: dirData.workspaceId,
@@ -578,6 +864,38 @@ export async function joinWorkspaceAsSubUser(params: {
     deviceID
   });
 
+  // Register device in linked_devices and notify manager
+  try {
+    const devRef = doc(cloudDb, 'workspaces', dirData.workspaceId, 'linked_devices', deviceID);
+    const devSnap = await getDoc(devRef);
+    const joinedAt = devSnap.exists() ? ((devSnap.data() as any).joinedAt || now) : now;
+    const deviceRecord: CloudLinkedDevice = {
+      deviceId: deviceID,
+      subUserId: matchedSubUser.id,
+      username: cleanUsername,
+      displayName: matchedSubUser.name,
+      role: matchedSubUser.role,
+      assignedCashBoxId: String(localAssignedCashBoxId || matchedSubUser.assignedCashBoxId || ''),
+      assignedCashBoxName,
+      isBlocked: false,
+      joinedAt,
+      lastSeenAt: now
+    };
+    await setDoc(devRef, deviceRecord, { merge: true });
+
+    await setDoc(doc(cloudDb, 'workspaces', dirData.workspaceId, 'sync_ledger', `join_${deviceID}_${Date.now()}`), {
+      kind: 'device_joined',
+      user_id: matchedSubUser.id,
+      user_name: matchedSubUser.name,
+      username: cleanUsername,
+      cash_box_name: assignedCashBoxName,
+      sourceDeviceId: deviceID,
+      created_at: now
+    }, { merge: true });
+  } catch (err) {
+    console.warn('Could not register linked_device record:', err);
+  }
+
   return {
     entitlement,
     localUser: savedUser!
@@ -585,7 +903,570 @@ export async function joinWorkspaceAsSubUser(params: {
 }
 
 /**
- * Flushes queued offline operations back to Firestore workspace when connected
+ * Verifies whether a linked sub-user device is still authorized (not blocked, sub-user active, workspace active)
+ */
+export async function verifyLinkedDeviceStatus(params: {
+  workspaceId: string;
+  workspaceCode: string;
+  subUserId: string;
+  deviceID: string;
+}): Promise<{ valid: boolean; reason?: string }> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return { valid: true };
+  }
+  try {
+    const dirSnap = await getDoc(doc(cloudDb, 'workspace_directory', params.workspaceCode));
+    if (!dirSnap.exists()) {
+      return { valid: false, reason: 'لم تعد مساحة العمل متاحة.' };
+    }
+    const dirData = dirSnap.data() as any;
+    if (!dirData.isActive || !isSubscriptionStillValid(dirData.subscriptionExpiresAt)) {
+      return { valid: false, reason: 'انتهى اشتراك مساحة العمل الرئيسية أو تم إيقافه.' };
+    }
+
+    const devRef = doc(cloudDb, 'workspaces', params.workspaceId, 'linked_devices', params.deviceID);
+    const devSnap = await getDoc(devRef);
+    if (devSnap.exists() && (devSnap.data() as any)?.isBlocked === true) {
+      return { valid: false, reason: 'تم إيقاف أو تجميد صلاحية هذا الجهاز سحابياً من قِبل المدير.' };
+    }
+
+    const subUsersSnap = await getDocs(collection(cloudDb, 'workspaces', params.workspaceId, 'sub_users'));
+    const matched = subUsersSnap.docs
+      .map(d => d.data() as CloudWorkspaceSubUser)
+      .find(u => String(u.id) === String(params.subUserId));
+
+    if (matched && !matched.isActive) {
+      return { valid: false, reason: 'تم إيقاف حساب الموظف الخاص بك من قِبل المدير.' };
+    }
+
+    if (devSnap.exists()) {
+      await setDoc(devRef, { lastSeenAt: new Date().toISOString() }, { merge: true }).catch(() => {});
+    }
+
+    return { valid: true };
+  } catch {
+    return { valid: true };
+  }
+}
+
+/**
+ * Subscribes in real time to all devices linked to the manager's workspace
+ */
+export function subscribeToLinkedDevices(
+  workspaceId: string,
+  callback: (devices: CloudLinkedDevice[]) => void,
+  onError?: (err: any) => void
+): () => void {
+  if (!workspaceId || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+    return () => {};
+  }
+  try {
+    const colRef = collection(cloudDb, 'workspaces', workspaceId, 'linked_devices');
+    return onSnapshot(colRef, (snap) => {
+      const devices: CloudLinkedDevice[] = [];
+      snap.forEach((docSnap) => {
+        const d = docSnap.data() as CloudLinkedDevice;
+        devices.push({
+          ...d,
+          deviceId: d.deviceId || docSnap.id
+        });
+      });
+      devices.sort((a, b) => new Date(b.lastSeenAt || 0).getTime() - new Date(a.lastSeenAt || 0).getTime());
+      callback(devices);
+    }, (err) => {
+      console.warn('subscribeToLinkedDevices error:', err);
+      onError?.(err);
+    });
+  } catch {
+    return () => {};
+  }
+}
+
+/**
+ * Blocks or unblocks a linked sub-user device remotely from the Manager dashboard
+ */
+export async function setLinkedDeviceBlocked(
+  workspaceId: string,
+  deviceId: string,
+  isBlocked: boolean
+): Promise<void> {
+  await setDoc(doc(cloudDb, 'workspaces', workspaceId, 'linked_devices', deviceId), {
+    isBlocked,
+    updatedAt: new Date().toISOString()
+  }, { merge: true });
+}
+
+/**
+ * Removes a linked device entry from the Manager's workspace
+ */
+export async function removeLinkedDevice(workspaceId: string, deviceId: string): Promise<void> {
+  await deleteDoc(doc(cloudDb, 'workspaces', workspaceId, 'linked_devices', deviceId));
+}
+
+/**
+ * Subscribes in real time to all operations pushed from branch/employee devices across
+ * sync_ledger (sales, stock adjustments, device joins), vouchers, cash_box_transfers, and stock_transfers
+ */
+export function subscribeToWorkspaceLiveActivities(
+  workspaceId: string,
+  callback: (activities: CloudBranchActivity[]) => void,
+  onError?: (err: any) => void
+): () => void {
+  if (!workspaceId || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+    return () => {};
+  }
+
+  const buckets: Record<string, CloudBranchActivity[]> = {
+    sync_ledger: [],
+    vouchers: [],
+    cash_box_transfers: [],
+    stock_transfers: []
+  };
+
+  const emitMerged = () => {
+    const all = [
+      ...buckets.sync_ledger,
+      ...buckets.vouchers,
+      ...buckets.cash_box_transfers,
+      ...buckets.stock_transfers
+    ].sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+    callback(all);
+  };
+
+  const unsubs: Array<() => void> = [];
+
+  try {
+    unsubs.push(
+      onSnapshot(collection(cloudDb, 'workspaces', workspaceId, 'sync_ledger'), (snap) => {
+        const list: CloudBranchActivity[] = [];
+        snap.forEach((docSnap) => {
+          const d = docSnap.data() as any;
+          const kindRaw = d.kind || 'sale';
+          let kind: CloudBranchActivity['kind'] = 'sale';
+          let title = 'عملية جديدة';
+          let subtitle = d.user_name || 'موظف';
+          let amountLabel = '';
+
+          if (kindRaw === 'device_joined') {
+            kind = 'device_joined';
+            title = `ارتباط جهاز فرعي: ${d.user_name || d.username || 'موظف'}`;
+            subtitle = `الصندوق: ${d.cash_box_name || 'غير محدد'} • جهاز ${String(d.sourceDeviceId || '').slice(-6)}`;
+            amountLabel = 'متصل 🟢';
+          } else if (kindRaw === 'stock_adjustment') {
+            kind = 'stock_adjustment';
+            title = `تحديث مخزون: ${d.product_name || 'صنف'}`;
+            subtitle = `${d.user_name || 'موظف'} • ${d.reason || 'تعديل كمية'}`;
+            amountLabel = `${Number(d.quantity_delta ?? d.stock_quantity ?? 0)} وحدة`;
+          } else {
+            kind = 'sale';
+            title = `فاتورة مبيعات #${d.sale_id || docSnap.id}`;
+            subtitle = `${d.user_name || 'موظف'}${d.customer_name ? ` • ${d.customer_name}` : ''}${d.cash_box_name ? ` • ${d.cash_box_name}` : ''}`;
+            amountLabel = `${Number(d.total_amount || 0).toLocaleString('en-US')}`;
+          }
+
+          list.push({
+            id: `sl_${docSnap.id}`,
+            collectionName: 'sync_ledger',
+            kind,
+            title,
+            subtitle,
+            amountLabel,
+            userName: d.user_name || 'موظف',
+            cashBoxName: d.cash_box_name,
+            status: 'info',
+            sourceDeviceId: d.sourceDeviceId,
+            createdAt: d.created_at || '',
+            raw: { ...d, docId: docSnap.id }
+          });
+        });
+        buckets.sync_ledger = list;
+        emitMerged();
+      }, (err) => onError?.(err))
+    );
+
+    unsubs.push(
+      onSnapshot(collection(cloudDb, 'workspaces', workspaceId, 'vouchers'), (snap) => {
+        const list: CloudBranchActivity[] = [];
+        snap.forEach((docSnap) => {
+          const d = docSnap.data() as any;
+          const vType = d.voucher_type === 'receipt' ? 'سند قبض' : 'سند صرف';
+          list.push({
+            id: `v_${docSnap.id}`,
+            collectionName: 'vouchers',
+            kind: 'voucher',
+            title: `${vType} #${d.voucher_number || docSnap.id}`,
+            subtitle: `${d.user_name || 'موظف'} • ${d.party_name || ''}${d.cash_box_name ? ` • ${d.cash_box_name}` : ''}`,
+            amountLabel: `${Number(d.amount || 0).toLocaleString('en-US')}`,
+            userName: d.user_name || 'موظف',
+            cashBoxName: d.cash_box_name,
+            status: d.approval_status === 'pending' ? 'pending' : d.approval_status === 'rejected' ? 'rejected' : 'approved',
+            sourceDeviceId: d.sourceDeviceId,
+            createdAt: d.created_at || '',
+            raw: { ...d, docId: docSnap.id }
+          });
+        });
+        buckets.vouchers = list;
+        emitMerged();
+      }, (err) => onError?.(err))
+    );
+
+    unsubs.push(
+      onSnapshot(collection(cloudDb, 'workspaces', workspaceId, 'cash_box_transfers'), (snap) => {
+        const list: CloudBranchActivity[] = [];
+        snap.forEach((docSnap) => {
+          const d = docSnap.data() as any;
+          list.push({
+            id: `cbt_${docSnap.id}`,
+            collectionName: 'cash_box_transfers',
+            kind: 'cash_transfer',
+            title: `تحويل نقدي #${d.voucher_number || docSnap.id}`,
+            subtitle: `${d.user_name || 'موظف'} • بين الصناديق`,
+            amountLabel: `${Number(d.amount || 0).toLocaleString('en-US')}`,
+            userName: d.user_name || 'موظف',
+            status: d.approval_status === 'pending' ? 'pending' : d.approval_status === 'rejected' ? 'rejected' : 'approved',
+            sourceDeviceId: d.sourceDeviceId,
+            createdAt: d.created_at || '',
+            raw: { ...d, docId: docSnap.id }
+          });
+        });
+        buckets.cash_box_transfers = list;
+        emitMerged();
+      }, (err) => onError?.(err))
+    );
+
+    unsubs.push(
+      onSnapshot(collection(cloudDb, 'workspaces', workspaceId, 'stock_transfers'), (snap) => {
+        const list: CloudBranchActivity[] = [];
+        snap.forEach((docSnap) => {
+          const d = docSnap.data() as any;
+          list.push({
+            id: `st_${docSnap.id}`,
+            collectionName: 'stock_transfers',
+            kind: 'stock_transfer',
+            title: `حركة مخزون: ${d.product_name || docSnap.id}`,
+            subtitle: `${d.requested_by || d.to_user_name || 'موظف'} • ${d.to_user_name || ''}`,
+            amountLabel: `${Number(d.quantity || 0)} وحدة`,
+            userName: d.requested_by || d.to_user_name || 'موظف',
+            status: d.approval_status === 'pending' ? 'pending' : d.approval_status === 'rejected' ? 'rejected' : 'approved',
+            sourceDeviceId: d.sourceDeviceId,
+            createdAt: d.created_at || '',
+            raw: { ...d, docId: docSnap.id }
+          });
+        });
+        buckets.stock_transfers = list;
+        emitMerged();
+      }, (err) => onError?.(err))
+    );
+  } catch {
+    // fallback cleanup
+  }
+
+  return () => {
+    unsubs.forEach(u => {
+      try { u(); } catch {}
+    });
+  };
+}
+
+/**
+ * Pulls latest cloud snapshots, vouchers, and branch sync_ledger events,
+ * reconciling differences using Latest-Timestamp Wins (updatedAt) and saving an audit trail.
+ */
+export async function pullAndReconcileWorkspaceFromCloud(
+  workspaceId: string,
+  options?: { isPrimaryOwner?: boolean }
+): Promise<{ pulled: number; conflicts: number }> {
+  if (!workspaceId || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+    return { pulled: 0, conflicts: 0 };
+  }
+
+  let pulled = 0;
+  let conflicts = 0;
+  const selfDeviceId = getPermanentDeviceID();
+
+  try {
+    const [boxesSnap, productsSnap, customersSnap, vouchersSnap, ledgerSnap] = await Promise.all([
+      getDocs(collection(cloudDb, 'workspaces', workspaceId, 'cash_boxes')),
+      getDocs(collection(cloudDb, 'workspaces', workspaceId, 'products_snapshot')),
+      getDocs(collection(cloudDb, 'workspaces', workspaceId, 'customers_snapshot')),
+      getDocs(collection(cloudDb, 'workspaces', workspaceId, 'vouchers')),
+      options?.isPrimaryOwner
+        ? getDocs(collection(cloudDb, 'workspaces', workspaceId, 'sync_ledger'))
+        : Promise.resolve(null)
+    ]);
+
+    // 1. Reconcile Products (Latest-Timestamp Wins)
+    const localProducts = await db.products.toArray();
+    for (const pDoc of productsSnap.docs) {
+      const cp = pDoc.data() as any;
+      const cloudTs = cp.updatedAt || cp.updated_at || '';
+      const existing = localProducts.find(
+        (lp) =>
+          String(lp.id) === String(cp.id) ||
+          (cp.barcode && lp.barcode === cp.barcode) ||
+          lp.name === cp.name
+      );
+
+      if (!existing) {
+        await db.products.add({
+          name: cp.name,
+          category: cp.category || 'عام',
+          barcode: cp.barcode || undefined,
+          sale_price: Number(cp.sale_price ?? cp.price_retail ?? 0),
+          cost_price: Number(cp.cost_price || 0),
+          stock_quantity: Number(cp.stock_quantity || 0),
+          unit: cp.unit || 'حبة',
+          cloud_id: pDoc.id,
+          source_device_id: cp.sourceDeviceId,
+          updated_at: cloudTs || new Date().toISOString()
+        });
+        pulled++;
+        await recordSyncAuditLog({
+          entityType: 'product',
+          entityId: pDoc.id,
+          recordLabel: cp.name || pDoc.id,
+          action: 'pulled_from_cloud',
+          winnerSource: 'cloud',
+          cloudUpdatedAt: cloudTs,
+          summary: `استيراد صنف جديد من السحابة: «${cp.name}»`,
+          sourceDeviceId: cp.sourceDeviceId
+        });
+        continue;
+      }
+
+      if (!existing.id) continue;
+      const hasDiff =
+        Number(cp.sale_price ?? existing.sale_price) !== Number(existing.sale_price) ||
+        Number(cp.stock_quantity ?? existing.stock_quantity) !== Number(existing.stock_quantity) ||
+        Number(cp.cost_price ?? existing.cost_price) !== Number(existing.cost_price);
+
+      if (!hasDiff) continue;
+
+      const localMs = toEpochMs(existing.updated_at);
+      const cloudMs = toEpochMs(cloudTs);
+
+      if (cloudMs > localMs) {
+        await db.products.update(existing.id, {
+          sale_price: Number(cp.sale_price ?? existing.sale_price),
+          cost_price: Number(cp.cost_price ?? existing.cost_price),
+          stock_quantity: Number(cp.stock_quantity ?? existing.stock_quantity),
+          unit: cp.unit || existing.unit,
+          updated_at: cloudTs
+        });
+        pulled++;
+        if (localMs > 0) {
+          conflicts++;
+          await recordSyncAuditLog({
+            entityType: 'product',
+            entityId: String(existing.id),
+            recordLabel: existing.name,
+            action: 'conflict_resolved',
+            winnerSource: 'cloud',
+            localUpdatedAt: existing.updated_at,
+            cloudUpdatedAt: cloudTs,
+            summary: `تعارض مخزون/سعر للصنف «${existing.name}» — تم اعتماد نسخة السحابة الأحدث`,
+            previousSnapshot: JSON.stringify({ sale_price: existing.sale_price, stock_quantity: existing.stock_quantity }),
+            winningSnapshot: JSON.stringify({ sale_price: cp.sale_price, stock_quantity: cp.stock_quantity }),
+            sourceDeviceId: cp.sourceDeviceId
+          });
+        }
+      } else if (localMs > cloudMs && options?.isPrimaryOwner) {
+        conflicts++;
+        await recordSyncAuditLog({
+          entityType: 'product',
+          entityId: String(existing.id),
+          recordLabel: existing.name,
+          action: 'conflict_resolved',
+          winnerSource: 'local',
+          localUpdatedAt: existing.updated_at,
+          cloudUpdatedAt: cloudTs,
+          summary: `تعارض مخزون/سعر للصنف «${existing.name}» — التعديل المحلي أحدث وسيتم اعتماده`,
+          previousSnapshot: JSON.stringify({ sale_price: cp.sale_price, stock_quantity: cp.stock_quantity }),
+          winningSnapshot: JSON.stringify({ sale_price: existing.sale_price, stock_quantity: existing.stock_quantity }),
+          sourceDeviceId: selfDeviceId
+        });
+      }
+    }
+
+    // 2. Reconcile Customers (Latest-Timestamp Wins)
+    const localCustomers = await db.customers.toArray();
+    for (const cDoc of customersSnap.docs) {
+      const cc = cDoc.data() as any;
+      const cloudTs = cc.updatedAt || cc.updated_at || '';
+      const existing = localCustomers.find(
+        (lc) =>
+          String(lc.id) === String(cc.id) ||
+          (cc.phone && lc.phone === cc.phone) ||
+          lc.name === cc.name
+      );
+
+      if (!existing) {
+        await db.customers.add({
+          name: cc.name,
+          phone: cc.phone || '',
+          balance: Number(cc.balance ?? cc.total_debt ?? 0),
+          cloud_id: cDoc.id,
+          source_device_id: cc.sourceDeviceId,
+          updated_at: cloudTs || new Date().toISOString()
+        });
+        pulled++;
+        continue;
+      }
+
+      if (!existing.id) continue;
+      const hasDiff =
+        Number(cc.balance ?? existing.balance) !== Number(existing.balance) ||
+        String(cc.phone || '') !== String(existing.phone || '');
+
+      if (!hasDiff) continue;
+      const localMs = toEpochMs(existing.updated_at);
+      const cloudMs = toEpochMs(cloudTs);
+
+      if (cloudMs > localMs) {
+        await db.customers.update(existing.id, {
+          balance: Number(cc.balance ?? existing.balance),
+          phone: cc.phone ?? existing.phone,
+          updated_at: cloudTs
+        });
+        pulled++;
+        if (localMs > 0) {
+          conflicts++;
+          await recordSyncAuditLog({
+            entityType: 'customer',
+            entityId: String(existing.id),
+            recordLabel: existing.name,
+            action: 'conflict_resolved',
+            winnerSource: 'cloud',
+            localUpdatedAt: existing.updated_at,
+            cloudUpdatedAt: cloudTs,
+            summary: `تعارض حساب العميل «${existing.name}» — تم اعتماد الرصيد الأحدث من السحابة (${cc.balance})`,
+            previousSnapshot: JSON.stringify({ balance: existing.balance }),
+            winningSnapshot: JSON.stringify({ balance: cc.balance }),
+            sourceDeviceId: cc.sourceDeviceId
+          });
+        }
+      }
+    }
+
+    // 3. Reconcile Cash Boxes policies/settings
+    const localBoxes = await db.cashBoxes.toArray();
+    for (const bDoc of boxesSnap.docs) {
+      const cb = bDoc.data() as any;
+      const existing = localBoxes.find((lb) => lb.cloud_id === bDoc.id || lb.name === cb.name);
+      if (existing?.id) {
+        const localMs = toEpochMs(existing.updated_at);
+        const cloudMs = toEpochMs(cb.updatedAt);
+        if (cloudMs > localMs) {
+          await db.cashBoxes.update(existing.id, {
+            sales_ceiling: cb.sales_ceiling ?? existing.sales_ceiling,
+            remittance_ceiling: cb.remittance_ceiling ?? existing.remittance_ceiling,
+            require_approval_above: cb.require_approval_above ?? existing.require_approval_above,
+            is_active: cb.is_active !== false,
+            updated_at: cb.updatedAt
+          });
+          pulled++;
+        }
+      }
+    }
+
+    // 4. Reconcile Voucher approvals from Cloud
+    if (db.vouchers) {
+      const localVouchers = await db.vouchers.toArray();
+      for (const vDoc of vouchersSnap.docs) {
+        const cv = vDoc.data() as any;
+        const existing = localVouchers.find(
+          (lv) => lv.cloud_id === vDoc.id || lv.voucher_number === cv.voucher_number
+        );
+        if (existing?.id && cv.approval_status && cv.approval_status !== existing.approval_status) {
+          const localMs = toEpochMs(existing.approved_at || existing.created_at);
+          const cloudMs = toEpochMs(cv.approved_at || cv.updatedAt || cv.created_at);
+          if (cloudMs >= localMs) {
+            await db.vouchers.update(existing.id, {
+              approval_status: cv.approval_status,
+              approved_by: cv.approved_by || existing.approved_by,
+              approved_at: cv.approved_at || existing.approved_at,
+              rejection_reason: cv.rejection_reason || existing.rejection_reason
+            });
+            pulled++;
+            await recordSyncAuditLog({
+              entityType: 'voucher',
+              entityId: existing.voucher_number,
+              recordLabel: `سند #${existing.voucher_number}`,
+              action: 'pulled_from_cloud',
+              winnerSource: 'cloud',
+              cloudUpdatedAt: cv.approved_at || cv.updatedAt,
+              summary: `تحديث حالة اعتماد السند #${existing.voucher_number} إلى «${cv.approval_status}»`,
+              sourceDeviceId: cv.sourceDeviceId
+            });
+          }
+        }
+      }
+    }
+
+    // 5. Reconcile remote branch stock adjustments from sync_ledger (Owner only)
+    if (ledgerSnap && !ledgerSnap.empty) {
+      const appliedIds = loadAppliedLedgerIds();
+      let idsChanged = false;
+      const freshProducts = await db.products.toArray();
+
+      for (const lDoc of ledgerSnap.docs) {
+        if (appliedIds.has(lDoc.id)) continue;
+        const entry = lDoc.data() as any;
+        if (!entry.sourceDeviceId || entry.sourceDeviceId === selfDeviceId) {
+          appliedIds.add(lDoc.id);
+          idsChanged = true;
+          continue;
+        }
+        if (entry.kind === 'stock_adjustment' && entry.product_name) {
+          const targetProd = freshProducts.find(
+            (p) =>
+              (entry.product_id && String(p.id) === String(entry.product_id)) ||
+              p.name === entry.product_name
+          );
+          if (targetProd?.id && typeof entry.stock_quantity === 'number') {
+            const entryMs = toEpochMs(entry.updatedAt || entry.created_at);
+            const localMs = toEpochMs(targetProd.updated_at);
+            if (entryMs > localMs) {
+              await db.products.update(targetProd.id, {
+                stock_quantity: Math.max(0, Number(entry.stock_quantity)),
+                updated_at: entry.updatedAt || entry.created_at
+              });
+              pulled++;
+              conflicts++;
+              await recordSyncAuditLog({
+                entityType: 'product',
+                entityId: String(targetProd.id),
+                recordLabel: targetProd.name,
+                action: 'conflict_resolved',
+                winnerSource: 'cloud',
+                localUpdatedAt: targetProd.updated_at,
+                cloudUpdatedAt: entry.updatedAt || entry.created_at,
+                summary: `مزامنة تعديل مخزون من جهاز فرعي (${entry.user_name || 'موظف'}) للصنف «${targetProd.name}»`,
+                previousSnapshot: JSON.stringify({ stock_quantity: targetProd.stock_quantity }),
+                winningSnapshot: JSON.stringify({ stock_quantity: entry.stock_quantity }),
+                sourceDeviceId: entry.sourceDeviceId,
+                userName: entry.user_name
+              });
+            }
+          }
+        }
+        appliedIds.add(lDoc.id);
+        idsChanged = true;
+      }
+
+      if (idsChanged) {
+        saveAppliedLedgerIds(appliedIds);
+      }
+    }
+  } catch (err) {
+    console.warn('pullAndReconcileWorkspaceFromCloud warning:', err);
+  }
+
+  return { pulled, conflicts };
+}
+
+/**
+ * Flushes queued offline operations back to Firestore workspace when connected (deduplicated single-flight)
  */
 export async function syncPendingWorkspaceQueue(): Promise<{ synced: number; remaining: number }> {
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -593,21 +1474,44 @@ export async function syncPendingWorkspaceQueue(): Promise<{ synced: number; rem
     return { synced: 0, remaining: current.length };
   }
 
-  const queue = loadPendingSyncQueue();
-  if (queue.length === 0) return { synced: 0, remaining: 0 };
-
-  const remaining: PendingSyncOperation[] = [];
-  let synced = 0;
-
-  for (const op of queue) {
-    try {
-      await setDoc(doc(cloudDb, 'workspaces', op.workspaceId, op.collectionName, op.docId), op.payload, { merge: true });
-      synced++;
-    } catch {
-      remaining.push(op);
-    }
+  if (inFlightQueueFlush) {
+    return inFlightQueueFlush;
   }
 
-  savePendingSyncQueue(remaining);
-  return { synced, remaining: remaining.length };
+  inFlightQueueFlush = (async () => {
+    const queue = loadPendingSyncQueue();
+    if (queue.length === 0) return { synced: 0, remaining: 0 };
+
+    const remaining: PendingSyncOperation[] = [];
+    let synced = 0;
+
+    for (const op of queue) {
+      try {
+        await setDoc(doc(cloudDb, 'workspaces', op.workspaceId, op.collectionName, op.docId), op.payload, { merge: true });
+        synced++;
+      } catch {
+        remaining.push(op);
+      }
+    }
+
+    savePendingSyncQueue(remaining);
+
+    if (synced > 0) {
+      await recordSyncAuditLog({
+        entityType: 'workspace',
+        entityId: queue[0]?.workspaceId || 'workspace',
+        recordLabel: `مزامنة ${synced} عملية أوفلاين`,
+        action: 'pushed_to_cloud',
+        winnerSource: 'local',
+        localUpdatedAt: new Date().toISOString(),
+        summary: `تم رفع ومزامنة ${synced} عملية معلقة إلى قاعدة البيانات السحابية بنجاح`
+      });
+    }
+
+    return { synced, remaining: remaining.length };
+  })().finally(() => {
+    inFlightQueueFlush = null;
+  });
+
+  return inFlightQueueFlush;
 }

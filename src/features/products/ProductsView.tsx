@@ -188,7 +188,12 @@ const ProductsViewComponent: React.FC<ProductsViewProps> = ({
           <Button 
             variant="primary" 
             className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-medium text-xs shadow-xs transition-all cursor-pointer whitespace-nowrap" 
-            onClick={() => { setScannerMode('manual'); setShowAddProduct(true); }}
+            onClick={() => {
+              verifyAdminPermission('edit_product', () => {
+                setScannerMode('manual');
+                setShowAddProduct(true);
+              }, '➕ صلاحية إضافة صنف جديد للمخزون');
+            }}
           >
             <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
             <span>إضافة منتج</span>
