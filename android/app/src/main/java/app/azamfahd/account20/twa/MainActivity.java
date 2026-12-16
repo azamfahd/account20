@@ -33,16 +33,13 @@ public class MainActivity extends BridgeActivity {
 
             settings.setJavaScriptEnabled(true);
             settings.setDomStorageEnabled(true);
-            settings.setDatabaseEnabled(true);
             settings.setJavaScriptCanOpenWindowsAutomatically(true);
             settings.setSupportMultipleWindows(false);
 
             // Enable Cookies (including 3rd-party for Firebase/Google Auth)
             CookieManager cookieManager = CookieManager.getInstance();
             cookieManager.setAcceptCookie(true);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                cookieManager.setAcceptThirdPartyCookies(webView, true);
-            }
+            cookieManager.setAcceptThirdPartyCookies(webView, true);
 
             // Clean WebView signature safely to avoid Google OAuth malformed header or 403 blocks
             try {
