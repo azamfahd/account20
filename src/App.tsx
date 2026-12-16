@@ -7,6 +7,7 @@ import { SidebarButton } from './components/sidebar/SidebarButton';
 import { formatDateTimeWithDay, formatDateWithDay } from './utils/formatters';
 import { applyPriceRounding } from './utils/formatters';
 import { getProductBadgeStyles } from './utils/productBadge';
+import { computeCheckoutAmounts } from './utils/checkoutAmounts';
 import {
   enrichSalesWithCustomerNames,
   enrichSupplierPaymentsWithNames,
@@ -6475,30 +6476,19 @@ export default function App() {
   };
 
   const handleCheckout = async () => {
-    const rawTotal = cart.reduce((sum, item) => sum + (item.price * item.quantity), 0);
-    const total = applyCurrencyRounding(rawTotal);
-
-    // Calculate actual paid amount
-    let actualPaid: number;
-    if (paidAmountInput !== '' && !isNaN(parseFloat(paidAmountInput))) {
-      actualPaid = applyCurrencyRounding(Math.max(0, parseFloat(paidAmountInput)));
-    } else {
-      actualPaid = paymentType === 'cash' ? total : 0;
-    }
-
-    let remaining = applyCurrencyRounding(total - actualPaid);
-
-    // Require customer whenever there is an unpaid debt balance
-    if (remaining > 0 && !selectedCustomer) {
+    const checkoutAmounts = computeCheckoutAmounts({
+      cart,
+      paidAmountInput,
+      paymentType,
+      hasCustomer: Boolean(selectedCustomer),
+      applyRounding: applyCurrencyRounding,
+    });
+    if (!checkoutAmounts.ok) {
       showNotification('يرجى تحديد عميل لتسجيل المبلغ المتبقي كآجل، أو دفع كامل قيمة الفاتورة نقداً', 'error');
       return;
     }
-
-    // For anonymous walk-in cash customers, any amount handed over above total is change, not stored customer credit
-    if (!selectedCustomer && remaining < 0) {
-      actualPaid = total;
-      remaining = 0;
-    }
+    const { total, remaining, effectivePaymentType, paymentStatus } = checkoutAmounts;
+    let actualPaid = checkoutAmounts.actualPaid;
 
     // Enforce Enterprise Ceilings (Sales Ceiling & Remittance Cash Custody Ceiling) & Offline Stock Quota
     const salesCheck = checkUserSalesCeilingStatus({
@@ -6537,20 +6527,6 @@ export default function App() {
           return;
         }
       }
-    }
-
-    const effectivePaymentType: 'cash' | 'debt' = remaining > 0 ? 'debt' : 'cash';
-
-    // Determine payment status
-    let paymentStatus: 'unpaid' | 'partial' | 'paid' | 'overpaid';
-    if (actualPaid <= 0 && remaining > 0) {
-      paymentStatus = 'unpaid';
-    } else if (remaining > 0) {
-      paymentStatus = 'partial';
-    } else if (remaining === 0) {
-      paymentStatus = 'paid';
-    } else {
-      paymentStatus = 'overpaid';
     }
 
     let previousBalance = 0;

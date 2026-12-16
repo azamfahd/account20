@@ -1,0 +1,40 @@
+name: CI (lint, tests, build)
+
+on:
+  pull_request:
+  push:
+    branches-ignore:
+      - main
+      - master
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Type-check, test and build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps
+
+      - name: Type-check (tsc)
+        run: npm run lint
+
+      - name: Logic tests
+        run: npm test
+
+      - name: UI smoke tests
+        run: npm run test:ui
+
+      - name: Build
+        run: npm run build
