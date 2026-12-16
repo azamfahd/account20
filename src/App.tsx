@@ -3,23 +3,6 @@ import * as XLSX from 'xlsx';
 import html2pdf from 'html2pdf.js';
 import { ConnectionStatus } from './components/ConnectionStatus';
 import BarcodeScanner from './components/BarcodeScanner';
-import { SidebarButton } from './components/sidebar/SidebarButton';
-import { formatDateTimeWithDay, formatDateWithDay } from './utils/formatters';
-import { applyPriceRounding } from './utils/formatters';
-import { getProductBadgeStyles } from './utils/productBadge';
-import { computeCheckoutAmounts } from './utils/checkoutAmounts';
-import {
-  enrichSalesWithCustomerNames,
-  enrichSupplierPaymentsWithNames,
-  filterSettlementsForCashBox,
-  filterVisibleOwnerNotices,
-  computeCustomerStats,
-  buildCustomerLedgerEntries,
-  deriveProductCategories,
-  countProductsByCategory,
-  computePosProducts,
-} from './utils/selectors';
-import { hashPIN, isSHA256 } from './utils/pin';
 const SmartAnalytics = lazy(() => import('./components/SmartAnalytics'));
 const SmartImport = lazy(() => import('./components/SmartImport'));
 const SettingsView = lazy(() => import('./features/settings/SettingsView'));
@@ -770,9 +753,23 @@ export default function App() {
     };
   }, [allSalesForDetails, allSaleItemsForDetails, products]);
 
-  const enrichedSales = React.useMemo(() => enrichSalesWithCustomerNames(sales, customers), [sales, customers]);
+  const enrichedSales = React.useMemo(() => {
+    const customerMap = new Map(customers.map(c => [c.id, c.name]));
+    return sales.map(s => ({
+      ...s,
+      customer_name: s.customer_id ? customerMap.get(s.customer_id) : 'زبون نقدي'
+    }));
+  }, [sales, customers]);
 
-  const enrichedSupplierPayments = React.useMemo(() => enrichSupplierPaymentsWithNames(supplierPayments, suppliers), [supplierPayments, suppliers]);
+  const enrichedSupplierPayments = React.useMemo(() => {
+    const supplierMap = new Map(suppliers.map(s => [s.id, s.name]));
+    return [...supplierPayments]
+      .map(p => ({
+        ...p,
+        supplier_name: supplierMap.get(p.supplier_id) || 'مورد مجهول'
+      }))
+      .sort((a, b) => new Date(b.payment_date).getTime() - new Date(a.payment_date).getTime());
+  }, [supplierPayments, suppliers]);
 
   const [summary, setSummary] = useState<Summary>(() => {
     const cached = localStorage.getItem('cached_summary');
@@ -1457,7 +1454,15 @@ export default function App() {
       .reduce((sum, s) => sum + Math.max(0, Number(s.total_amount || 0)), 0);
   }, [activeUser, effectiveOperationBoxId, enterpriseCashSummary]);
 
-  const posProducts = React.useMemo(() => computePosProducts(products, activeUser, allStockAllocations), [products, activeUser, allStockAllocations]);
+  const posProducts = React.useMemo(() => {
+    if (!activeUser || activeUser.role === 'admin' || !activeUser.offline_stock_only) {
+      return products;
+    }
+    return products.map(p => ({
+      ...p,
+      stock_quantity: getUserProductStockLimit({ user: activeUser, product: p, allocations: allStockAllocations })
+    }));
+  }, [products, activeUser, allStockAllocations]);
 
   const { perBoxStates, consolidatedState: consolidatedCashBoxState } = enterpriseCashSummary;
 
@@ -1472,7 +1477,10 @@ export default function App() {
     return perBoxStates[settlementTargetBoxId] ?? cashBoxState;
   }, [perBoxStates, settlementTargetBoxId, cashBoxState]);
 
-  const filteredSettlementsForView = React.useMemo(() => filterSettlementsForCashBox(salesSettlements, viewedCashBoxId, defaultMainBoxId), [salesSettlements, viewedCashBoxId, defaultMainBoxId]);
+  const filteredSettlementsForView = React.useMemo(() => {
+    if (viewedCashBoxId == null) return salesSettlements;
+    return salesSettlements.filter(s => (s.cash_box_id ?? defaultMainBoxId) === viewedCashBoxId);
+  }, [salesSettlements, viewedCashBoxId, defaultMainBoxId]);
 
   const {
     lastSettleDate,
@@ -2051,7 +2059,15 @@ export default function App() {
     return () => unsub();
   }, [isOnline]);
 
-  const visibleOwnerNotices = useMemo(() => filterVisibleOwnerNotices(ownerNotices, dismissedNoticeIds, deviceID), [ownerNotices, dismissedNoticeIds, deviceID]);
+  const visibleOwnerNotices = useMemo(() => {
+    return ownerNotices.filter((n) => {
+      if (n.isActive === false) return false;
+      if (dismissedNoticeIds.includes(n.id)) return false;
+      const target = (n.targetDeviceId || 'all').trim();
+      if (!target || target === 'all') return true;
+      return Boolean(deviceID && target.toUpperCase() === deviceID.toUpperCase());
+    });
+  }, [ownerNotices, dismissedNoticeIds, deviceID]);
 
   const handleDismissOwnerNotice = (noticeId: string) => {
     setDismissedNoticeIds((prev) => {
@@ -2774,7 +2790,16 @@ export default function App() {
     }
   };
 
+  const hashPIN = async (pin: string): Promise<string> => {
+    const msgBuffer = new TextEncoder().encode(pin);
+    const hashBuffer = await window.crypto.subtle.digest('SHA-256', msgBuffer);
+    const hashArray = Array.from(new Uint8Array(hashBuffer));
+    return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+  };
 
+  const isSHA256 = (str: string): boolean => {
+    return typeof str === 'string' && /^[a-f0-9]{64}$/i.test(str);
+  };
 
   const verifyPinMatches = async (input: string, storedHashOrPlain: string): Promise<boolean> => {
     return verifySaltedSecret(input, storedHashOrPlain);
@@ -3030,8 +3055,12 @@ export default function App() {
     });
   };
 
-
-  const applyCurrencyRounding = (price: number): number => applyPriceRounding(price, roundingFactor);
+  const applyCurrencyRounding = (price: number): number => {
+    if (roundingFactor && roundingFactor > 0) {
+      return Math.round(price / roundingFactor) * roundingFactor;
+    }
+    return Number(price.toFixed(2));
+  };
 
   const formatPrice = (price: number) => {
     const val = typeof price === 'number' && !isNaN(price) ? price : 0;
@@ -3039,12 +3068,94 @@ export default function App() {
     return `${roundedPrice.toLocaleString('en-US')} ${currency}`;
   };
 
+  const formatDateTimeWithDay = (dateInput: string | Date | number | undefined | null) => {
+    if (!dateInput) return '';
+    const dateObj = new Date(dateInput);
+    if (isNaN(dateObj.getTime())) return '';
+    
+    const daysOfWeek = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+    const dayName = daysOfWeek[dateObj.getDay()];
+    
+    const day = String(dateObj.getDate()).padStart(2, '0');
+    const month = String(dateObj.getMonth() + 1).padStart(2, '0');
+    const year = dateObj.getFullYear();
+    
+    let hours = dateObj.getHours();
+    const minutes = String(dateObj.getMinutes()).padStart(2, '0');
+    const ampm = hours >= 12 ? 'م' : 'ص';
+    hours = hours % 12;
+    hours = hours ? hours : 12;
+    const formattedTime = `${String(hours).padStart(2, '0')}:${minutes} ${ampm}`;
+    
+    return `${dayName}، ${year}/${month}/${day} - ${formattedTime}`;
+  };
 
+  const formatDateWithDay = (dateInput: string | Date | number | undefined | null) => {
+    if (!dateInput) return '';
+    const dateObj = new Date(dateInput);
+    if (isNaN(dateObj.getTime())) return '';
+    
+    const daysOfWeek = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+    const dayName = daysOfWeek[dateObj.getDay()];
+    
+    const day = String(dateObj.getDate()).padStart(2, '0');
+    const month = String(dateObj.getMonth() + 1).padStart(2, '0');
+    const year = dateObj.getFullYear();
+    
+    return `${dayName}، ${year}/${month}/${day}`;
+  };
 
+  const getProductBadgeStyles = (name: string) => {
+    const colors = [
+      { bg: 'bg-indigo-50/70 text-indigo-700 border-indigo-100', dot: 'bg-indigo-500' },
+      { bg: 'bg-emerald-50/70 text-emerald-700 border-emerald-100', dot: 'bg-emerald-500' },
+      { bg: 'bg-blue-50/70 text-blue-700 border-blue-100', dot: 'bg-blue-500' },
+      { bg: 'bg-amber-50/70 text-amber-700 border-amber-100', dot: 'bg-amber-500' },
+      { bg: 'bg-rose-50/70 text-rose-700 border-rose-100', dot: 'bg-rose-500' },
+      { bg: 'bg-purple-50/70 text-purple-700 border-purple-100', dot: 'bg-purple-500' },
+      { bg: 'bg-teal-50/70 text-teal-700 border-teal-100', dot: 'bg-teal-500' },
+      { bg: 'bg-cyan-50/70 text-cyan-700 border-cyan-100', dot: 'bg-cyan-500' },
+      { bg: 'bg-orange-50/70 text-orange-700 border-orange-100', dot: 'bg-orange-500' },
+      { bg: 'bg-violet-50/70 text-violet-700 border-violet-100', dot: 'bg-violet-500' },
+      { bg: 'bg-pink-50/70 text-pink-700 border-pink-100', dot: 'bg-pink-500' },
+    ];
+    
+    if (!name) return colors[0];
+    
+    let hash = 0;
+    for (let i = 0; i < name.length; i++) {
+      hash = name.charCodeAt(i) + ((hash << 5) - hash);
+    }
+    const index = Math.abs(hash) % colors.length;
+    return colors[index];
+  };
 
-  const customerStats = React.useMemo(() => computeCustomerStats(customerHistory, showCustomerDetails, getSaleCheckoutCashPaid), [customerHistory, showCustomerDetails]);
+  const customerStats = React.useMemo(() => {
+    if (!showCustomerDetails) return { totalPurchased: 0, totalPaid: 0 };
+    // Total purchases: sum of sales + standalone debt adjustments (type === 'purchase')
+    const salesTotal = customerHistory.sales.reduce((sum, s) => sum + (Number(s.total_amount) || 0), 0);
+    const manualDebtIncreases = customerHistory.debts
+      .filter(d => !d.sale_id && d.type === 'purchase')
+      .reduce((sum, d) => sum + (Number(d.amount) || 0), 0);
+    const totalPurchased = salesTotal + manualDebtIncreases;
 
-  const ledgerEntries = React.useMemo(() => buildCustomerLedgerEntries(customerHistory), [customerHistory]);
+    // Total payments: standalone debt payments + capped sale payments (excess > total_amount is already counted in directPayments/debts)
+    const directPayments = customerHistory.debts
+      .filter(d => (!d.sale_id && d.type === 'payment') || (d.sale_id && d.type === 'payment'))
+      .reduce((sum, d) => sum + (Number(d.amount) || 0), 0);
+    const salesPaid = customerHistory.sales.reduce((sum, s) => sum + getSaleCheckoutCashPaid(s), 0);
+    const totalPaid = directPayments + salesPaid;
+
+    return { totalPurchased, totalPaid };
+  }, [customerHistory, showCustomerDetails]);
+
+  const ledgerEntries = React.useMemo(() => {
+    const entries = [
+      ...customerHistory.sales.map(s => ({ ...s, entryType: 'sale' })),
+      ...customerHistory.debts.filter(d => !d.sale_id).map(d => ({ ...d, entryType: 'debt_entry' }))
+    ];
+    return entries.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+  }, [customerHistory]);
 
   useEffect(() => {
     const init = async () => {
@@ -3054,7 +3165,11 @@ export default function App() {
     init();
   }, []); // Empty dependency array ensures this runs only once on mount
 
-  const categories: string[] = React.useMemo(() => deriveProductCategories(products), [products]);
+  const categories: string[] = React.useMemo(() => {
+    const rawCategories = Array.from(new Set(products.map(p => p.category).filter(Boolean) as string[]));
+    const filtered = rawCategories.filter(cat => cat !== 'الكل');
+    return ['الكل', ...filtered];
+  }, [products]);
 
   const categoryIcons: Record<string, React.ReactNode> = {
     'الكل': <Package className="w-4 h-4" />,
@@ -3069,7 +3184,16 @@ export default function App() {
     'خبز': <Croissant className="w-4 h-4" />,
   };
 
-  const categoryCounts = React.useMemo(() => countProductsByCategory(products), [products]);
+  const categoryCounts = React.useMemo(() => {
+    const counts: Record<string, number> = {};
+    products.forEach(p => {
+      const cat = p.category || 'عام';
+      counts[cat] = (counts[cat] || 0) + 1;
+    });
+    // For 'الكل', count all products
+    counts['الكل'] = products.length;
+    return counts;
+  }, [products]);
 
   const fetchProductHistory = async (product: Product) => {
     const history = await db.inventoryLogs
@@ -6476,19 +6600,30 @@ export default function App() {
   };
 
   const handleCheckout = async () => {
-    const checkoutAmounts = computeCheckoutAmounts({
-      cart,
-      paidAmountInput,
-      paymentType,
-      hasCustomer: Boolean(selectedCustomer),
-      applyRounding: applyCurrencyRounding,
-    });
-    if (!checkoutAmounts.ok) {
+    const rawTotal = cart.reduce((sum, item) => sum + (item.price * item.quantity), 0);
+    const total = applyCurrencyRounding(rawTotal);
+
+    // Calculate actual paid amount
+    let actualPaid: number;
+    if (paidAmountInput !== '' && !isNaN(parseFloat(paidAmountInput))) {
+      actualPaid = applyCurrencyRounding(Math.max(0, parseFloat(paidAmountInput)));
+    } else {
+      actualPaid = paymentType === 'cash' ? total : 0;
+    }
+
+    let remaining = applyCurrencyRounding(total - actualPaid);
+
+    // Require customer whenever there is an unpaid debt balance
+    if (remaining > 0 && !selectedCustomer) {
       showNotification('يرجى تحديد عميل لتسجيل المبلغ المتبقي كآجل، أو دفع كامل قيمة الفاتورة نقداً', 'error');
       return;
     }
-    const { total, remaining, effectivePaymentType, paymentStatus } = checkoutAmounts;
-    let actualPaid = checkoutAmounts.actualPaid;
+
+    // For anonymous walk-in cash customers, any amount handed over above total is change, not stored customer credit
+    if (!selectedCustomer && remaining < 0) {
+      actualPaid = total;
+      remaining = 0;
+    }
 
     // Enforce Enterprise Ceilings (Sales Ceiling & Remittance Cash Custody Ceiling) & Offline Stock Quota
     const salesCheck = checkUserSalesCeilingStatus({
@@ -6527,6 +6662,20 @@ export default function App() {
           return;
         }
       }
+    }
+
+    const effectivePaymentType: 'cash' | 'debt' = remaining > 0 ? 'debt' : 'cash';
+
+    // Determine payment status
+    let paymentStatus: 'unpaid' | 'partial' | 'paid' | 'overpaid';
+    if (actualPaid <= 0 && remaining > 0) {
+      paymentStatus = 'unpaid';
+    } else if (remaining > 0) {
+      paymentStatus = 'partial';
+    } else if (remaining === 0) {
+      paymentStatus = 'paid';
+    } else {
+      paymentStatus = 'overpaid';
     }
 
     let previousBalance = 0;
@@ -9598,3 +9747,44 @@ export default function App() {
   );
 }
 
+const SidebarButton = ({ active, onClick, icon, label, badge, badgeColor = 'emerald', isLocked }: any) => (
+  <button 
+    onClick={onClick}
+    className={`w-full flex items-center justify-between p-2 rounded-xl transition-all duration-200 cursor-pointer text-right group ${
+      active 
+        ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/10 font-bold translate-x-[-1px]' 
+        : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900 border border-transparent hover:border-slate-100/50'
+    }`}
+  >
+    <div className="flex items-center gap-3">
+      <span className={`w-4 h-4 flex items-center justify-center transition-transform duration-200 group-hover:scale-105 ${active ? 'text-white' : 'text-slate-400 group-hover:text-emerald-600'}`}>
+        {icon}
+      </span>
+      <span className="text-[11px] sm:text-xs font-bold leading-none">{label}</span>
+    </div>
+    {isLocked ? (
+      <span className={`text-[9px] font-black px-1.5 py-0.5 rounded-md flex items-center gap-0.5 shrink-0 ${
+        active 
+          ? 'bg-white/20 text-white' 
+          : 'bg-amber-50 text-amber-700 border border-amber-200/80 shadow-2xs'
+      }`}>
+        <Lock className="w-2.5 h-2.5" />
+        <span>محمي</span>
+      </span>
+    ) : badge ? (
+      <span className={`text-[9px] font-black px-1.5 py-0.5 rounded-md ${
+        active 
+          ? 'bg-white/20 text-white' 
+          : badgeColor === 'red' 
+            ? 'bg-red-50 text-red-650 border border-red-100' 
+            : badgeColor === 'amber'
+              ? 'bg-amber-50 text-amber-650 border border-amber-100'
+              : badgeColor === 'violet'
+                ? 'bg-violet-50 text-violet-650 border border-violet-100'
+                : 'bg-emerald-50 text-emerald-700 border border-emerald-100'
+      }`}>
+        {badge}
+      </span>
+    ) : null}
+  </button>
+);

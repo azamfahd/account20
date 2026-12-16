@@ -8,48 +8,9 @@ import { createServer as createViteServer } from 'vite';
 async function startServer() {
   const app = express();
   const httpServer = http.createServer(app);
-  // CORS: only explicitly allowlisted origins may call the API cross-origin.
-  // The bundled app is served from the same origin, so it needs no CORS headers.
-  const allowedOrigins = (process.env.ALLOWED_ORIGINS || '')
-    .split(',')
-    .map((o) => o.trim())
-    .filter(Boolean);
-  app.use(cors({ origin: (origin, cb) => cb(null, !origin || allowedOrigins.includes(origin)) }));
+  app.use(cors());
   app.use(express.json({ limit: '100mb' }));
   app.use(express.urlencoded({ limit: '100mb', extended: true }));
-
-  // Rejects cross-site requests to sensitive endpoints (backup read/write, file export).
-  // Browsers send Sec-Fetch-Site on every request; same-origin app calls pass.
-  const requireSameOrigin: express.RequestHandler = (req, res, next) => {
-    const fetchSite = req.headers['sec-fetch-site'];
-    if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') {
-      return res.status(403).json({ error: 'Cross-site request blocked' });
-    }
-    const origin = req.headers.origin;
-    if (!fetchSite && origin) {
-      const host = req.headers['x-forwarded-host'] || req.headers.host;
-      let originHost = '';
-      try { originHost = new URL(origin).host; } catch { /* invalid origin */ }
-      if (originHost !== host) {
-        return res.status(403).json({ error: 'Cross-origin request blocked' });
-      }
-    }
-    return next();
-  };
-  app.use(['/api/backup', '/api/export'], requireSameOrigin);
-
-  // Only these MIME types are echoed back as-is. Anything else (HTML, SVG, XML, JS...)
-  // is forced to a binary download so user-supplied content cannot run on this origin.
-  const SAFE_DOWNLOAD_MIME_TYPES = new Set([
-    'application/json',
-    'application/pdf',
-    'application/vnd.ms-excel',
-    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-    'application/vnd.android.package-archive',
-    'application/zip',
-    'text/csv',
-    'text/plain',
-  ]);
 
   // Local File Database Backup endpoints (قاعدة بيانات النظام)
   app.get('/api/health', (req, res) => {
@@ -118,10 +79,7 @@ async function startServer() {
       const rawName = fileName || 'export.dat';
       const encodedName = encodeURIComponent(rawName);
       
-      const baseMime = typeof mimeType === 'string' ? mimeType.split(';')[0].trim().toLowerCase() : '';
-      const safeMime = SAFE_DOWNLOAD_MIME_TYPES.has(baseMime) ? baseMime : 'application/octet-stream';
-      res.setHeader('Content-Type', safeMime);
-      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Type', mimeType || 'application/octet-stream');
       res.setHeader('Content-Disposition', `attachment; filename="${encodedName}"; filename*=UTF-8''${encodedName}`);
       
       if (textContent) {
@@ -152,8 +110,6 @@ async function startServer() {
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
-        // Dev only: allow the platform preview host (mirrors vite.config.ts preview.allowedHosts)
-        allowedHosts: true,
         hmr: disableHmr ? false : { server: httpServer },
         ...(disableHmr ? { ws: false as const } : {}),
       },
