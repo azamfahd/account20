@@ -17,6 +17,7 @@ import {
   NOTE_LINE_HEIGHT_CLASSES,
   getNoteBorderClass,
 } from '../../utils/noteFormatting';
+import { escapeHtml } from '../../utils/sanitize';
 
 export { renderFormattedNoteText };
 
@@ -73,12 +74,17 @@ export const NoteDetailsModal: React.FC<NoteDetailsModalProps> = ({
     const date = formatDateWithDay(selectedNote.created_at);
     const total = selectedNote.calculated_total ? `الإجمالي المحسوب: ${selectedNote.calculated_total.toLocaleString('ar-SA')} ريال` : '';
 
+    const safeTitle = escapeHtml(title);
+    const safeContent = escapeHtml(content);
+    const safeDate = escapeHtml(date);
+    const safeTotal = escapeHtml(total);
+
     printWindow.document.write(`
       <!DOCTYPE html>
       <html dir="rtl" lang="ar">
       <head>
         <meta charset="utf-8" />
-        <title>${title}</title>
+        <title>${safeTitle}</title>
         <style>
           body { font-family: 'Segoe UI', Tahoma, sans-serif; padding: 25px; direction: rtl; text-align: right; color: #1e293b; }
           .header { border-bottom: 2px solid #e2e8f0; padding-bottom: 12px; margin-bottom: 16px; }
@@ -90,11 +96,11 @@ export const NoteDetailsModal: React.FC<NoteDetailsModalProps> = ({
       </head>
       <body>
         <div class="header">
-          <div class="title">${title}</div>
-          <div class="date">📅 تاريخ التدوين: ${date}</div>
+          <div class="title">${safeTitle}</div>
+          <div class="date">📅 تاريخ التدوين: ${safeDate}</div>
         </div>
-        <div class="content">${content}</div>
-        ${total ? `<div class="total">${total}</div>` : ''}
+        <div class="content">${safeContent}</div>
+        ${total ? `<div class="total">${safeTotal}</div>` : ''}
         <script>
           window.onload = function() { window.print(); window.close(); }
         </script>

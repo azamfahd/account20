@@ -20,6 +20,18 @@ service cloud.firestore {
       );
     }
 
+    function isActiveWorkspace(workspaceId) {
+      return exists(/databases/$(database)/documents/workspaces/$(workspaceId))
+        && get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.isActive == true;
+    }
+
+    function isActiveLinkedDevice(workspaceId, devId) {
+      return devId is string
+        && devId.size() >= 6
+        && exists(/databases/$(database)/documents/workspaces/$(workspaceId)/linked_devices/$(devId))
+        && get(/databases/$(database)/documents/workspaces/$(workspaceId)/linked_devices/$(devId)).data.isBlocked != true;
+    }
+
     // Application global version configuration: public read, Owner-only write
     match /app_config/{docId} {
       allow read: if true;
@@ -47,7 +59,8 @@ service cloud.firestore {
       allow get: if true;
       allow list: if isOwner();
       allow create, update: if isOwner() || (
-        request.resource.data.deviceId == deviceId
+        (resource == null || resource.data.status != 'approved')
+        && request.resource.data.deviceId == deviceId
         && request.resource.data.status == 'pending'
         && !('licenseKey' in request.resource.data)
         && !('approvedAt' in request.resource.data)
@@ -65,7 +78,8 @@ service cloud.firestore {
       allow list: if isOwner();
       allow create, update: if isSignedIn()
         && request.resource.data.workspaceId is string
-        && request.resource.data.ownerUid == request.auth.uid;
+        && request.resource.data.ownerUid == request.auth.uid
+        && (resource == null || resource.data.ownerUid == request.auth.uid || isOwner());
       allow delete: if isOwner() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
     }
 
@@ -79,12 +93,20 @@ service cloud.firestore {
       allow update: if isWorkspaceOwner(workspaceId);
       allow delete: if isOwner() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
 
-      // Sub-users: prevent storing plaintext passwords or plaintext PINs
+      // Sub-users: block collection listing/enumeration; allow exact-doc lookup when workspace is active; block plaintext secrets
       match /sub_users/{subUserId} {
-        allow read: if isWorkspaceOwner(workspaceId) || (
-          exists(/databases/$(database)/documents/workspaces/$(workspaceId))
-          && get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.isActive == true
-        );
+        allow get: if isWorkspaceOwner(workspaceId) || isActiveWorkspace(workspaceId);
+        allow list: if isWorkspaceOwner(workspaceId);
+        allow create, update: if isWorkspaceOwner(workspaceId)
+          && !('password' in request.resource.data)
+          && !('pin' in request.resource.data);
+        allow delete: if isWorkspaceOwner(workspaceId);
+      }
+
+      // Username-keyed login pointer for O(1) sub-user lookup without listing all staff credentials
+      match /sub_user_logins/{username} {
+        allow get: if isWorkspaceOwner(workspaceId) || isActiveWorkspace(workspaceId);
+        allow list: if isWorkspaceOwner(workspaceId);
         allow create, update: if isWorkspaceOwner(workspaceId)
           && !('password' in request.resource.data)
           && !('pin' in request.resource.data);
@@ -92,64 +114,59 @@ service cloud.firestore {
       }
 
       match /cash_boxes/{boxId} {
-        allow read: if isWorkspaceOwner(workspaceId) || (
-          exists(/databases/$(database)/documents/workspaces/$(workspaceId))
-          && get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.isActive == true
-        );
+        allow read: if isWorkspaceOwner(workspaceId) || isActiveWorkspace(workspaceId);
         allow write: if isWorkspaceOwner(workspaceId);
       }
 
       match /stock_allocations/{allocId} {
-        allow read: if isWorkspaceOwner(workspaceId) || (
-          exists(/databases/$(database)/documents/workspaces/$(workspaceId))
-          && get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.isActive == true
-        );
+        allow read: if isWorkspaceOwner(workspaceId) || isActiveWorkspace(workspaceId);
         allow write: if isWorkspaceOwner(workspaceId);
       }
 
       match /products_snapshot/{productId} {
-        allow read: if isWorkspaceOwner(workspaceId) || (
-          exists(/databases/$(database)/documents/workspaces/$(workspaceId))
-          && get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.isActive == true
-        );
+        allow read: if isWorkspaceOwner(workspaceId) || isActiveWorkspace(workspaceId);
         allow write: if isWorkspaceOwner(workspaceId);
       }
 
       match /customers_snapshot/{customerId} {
-        allow read: if isWorkspaceOwner(workspaceId) || (
-          exists(/databases/$(database)/documents/workspaces/$(workspaceId))
-          && get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.isActive == true
-        );
+        allow read: if isWorkspaceOwner(workspaceId) || isActiveWorkspace(workspaceId);
         allow write: if isWorkspaceOwner(workspaceId);
       }
 
       // Linked branch/employee devices: devices can register/heartbeat unless blocked; only workspace owner can block or delete
       match /linked_devices/{deviceId} {
-        allow read: if isWorkspaceOwner(workspaceId) || (
-          exists(/databases/$(database)/documents/workspaces/$(workspaceId))
-          && get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.isActive == true
-        );
+        allow get: if isWorkspaceOwner(workspaceId) || isActiveWorkspace(workspaceId);
+        allow list: if isWorkspaceOwner(workspaceId);
         allow create, update: if isWorkspaceOwner(workspaceId) || (
-          exists(/databases/$(database)/documents/workspaces/$(workspaceId))
-          && get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.isActive == true
+          isActiveWorkspace(workspaceId)
+          && request.resource.data.deviceId == deviceId
           && (!('isBlocked' in request.resource.data) || request.resource.data.isBlocked == false)
           && (resource == null || resource.data.isBlocked != true)
         );
         allow delete: if isWorkspaceOwner(workspaceId);
       }
 
-      // Vouchers, transfers & offline ledger pushes from verified active workspace devices
+      // Vouchers, transfers & offline ledger pushes from registered unblocked workspace devices only
       match /{ledgerCol}/{docId} {
         allow read: if isWorkspaceOwner(workspaceId) || (
           ledgerCol in ['vouchers', 'cash_box_transfers', 'stock_transfers', 'sync_ledger']
-          && exists(/databases/$(database)/documents/workspaces/$(workspaceId))
-          && get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.isActive == true
+          && isActiveWorkspace(workspaceId)
         );
-        allow write: if isWorkspaceOwner(workspaceId) || (
+        allow create: if isWorkspaceOwner(workspaceId) || (
           ledgerCol in ['vouchers', 'cash_box_transfers', 'stock_transfers', 'sync_ledger']
-          && exists(/databases/$(database)/documents/workspaces/$(workspaceId))
-          && get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.isActive == true
+          && isActiveWorkspace(workspaceId)
+          && isActiveLinkedDevice(workspaceId, request.resource.data.sourceDeviceId)
+          && request.resource.data.created_at is string
+          && (!('approval_status' in request.resource.data) || request.resource.data.approval_status != 'approved' || ledgerCol == 'sync_ledger')
         );
+        allow update: if isWorkspaceOwner(workspaceId) || (
+          ledgerCol in ['vouchers', 'cash_box_transfers', 'stock_transfers', 'sync_ledger']
+          && isActiveWorkspace(workspaceId)
+          && request.resource.data.sourceDeviceId == resource.data.sourceDeviceId
+          && isActiveLinkedDevice(workspaceId, request.resource.data.sourceDeviceId)
+          && (!('approval_status' in request.resource.data) || request.resource.data.approval_status == resource.data.approval_status)
+        );
+        allow delete: if isWorkspaceOwner(workspaceId);
       }
     }
   }

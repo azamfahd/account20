@@ -25,6 +25,7 @@ export interface SecureActivationPayload {
   deviceID: string;
   activationDetails: ActivationDetails | null;
   firstInstallDate: string;
+  trialConsumed?: boolean;
   tamperSignature: string;
   hardwareFingerprint: string;
   updatedAt: string;
@@ -376,43 +377,174 @@ export function generateSalt(byteLength: number = 16): string {
   return Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-/**
- * Hashes any secret (password or PIN) with a random or supplied salt: `${salt}:${sha256Hex}`
- */
-export async function hashSecretSalted(secret: string, providedSalt?: string): Promise<string> {
-  const salt = providedSalt || generateSalt(12);
-  const enc = new TextEncoder();
-  const payload = `${salt}:${secret}`;
-  const data = enc.encode(payload);
+const PBKDF2_ITERATIONS = 100_000;
+const PIN_LOCKOUT_STORAGE_KEY = '__SYS_PIN_ATTEMPTS_V1__';
+let memoryPinAttempts: { failedCount: number; lockedUntil: number } = { failedCount: 0, lockedUntil: 0 };
+
+function hexFromBytes(bytes: Uint8Array): string {
+  return Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function bytesFromHex(hex: string): Uint8Array {
+  const clean = hex.trim();
+  const out = new Uint8Array(Math.floor(clean.length / 2));
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16) || 0;
+  }
+  return out;
+}
+
+function constantTimeEqualStr(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+async function derivePbkdf2Hex(secret: string, saltHex: string, iterations: number = PBKDF2_ITERATIONS): Promise<string> {
   const cryptoSubtle = globalThis.crypto?.subtle;
   if (!cryptoSubtle) {
     throw new Error('Web Crypto Subtle API is unavailable in this environment.');
   }
+  const enc = new TextEncoder();
+  const baseKey = await cryptoSubtle.importKey(
+    'raw',
+    enc.encode(secret),
+    { name: 'PBKDF2' },
+    false,
+    ['deriveBits']
+  );
+  const saltBytes = /^[a-f0-9]+$/i.test(saltHex) && saltHex.length % 2 === 0
+    ? bytesFromHex(saltHex)
+    : enc.encode(saltHex);
+  const bits = await cryptoSubtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt: saltBytes as BufferSource,
+      iterations,
+      hash: 'SHA-256'
+    },
+    baseKey,
+    256
+  );
+  return hexFromBytes(new Uint8Array(bits));
+}
+
+async function hashLegacySha256Salted(secret: string, salt: string): Promise<string> {
+  const cryptoSubtle = globalThis.crypto?.subtle;
+  if (!cryptoSubtle) {
+    throw new Error('Web Crypto Subtle API is unavailable in this environment.');
+  }
+  const data = new TextEncoder().encode(`${salt}:${secret}`);
   const hashBuf = await cryptoSubtle.digest('SHA-256', data);
-  const hashHex = Array.from(new Uint8Array(hashBuf))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
-  return `${salt}:${hashHex}`;
+  return `${salt}:${hexFromBytes(new Uint8Array(hashBuf))}`;
 }
 
 /**
- * Verifies a plaintext secret against stored `${salt}:${sha256Hex}` (or legacy unsalted sha256)
+ * Hashes any secret (password or PIN) using PBKDF2-HMAC-SHA256 (100,000 iterations) with random salt.
+ * Output format: `pbkdf2:100000:${saltHex}:${derivedHex}`
+ */
+export async function hashSecretSalted(secret: string, providedSalt?: string): Promise<string> {
+  const salt = providedSalt || generateSalt(16);
+  const derivedHex = await derivePbkdf2Hex(secret, salt, PBKDF2_ITERATIONS);
+  return `pbkdf2:${PBKDF2_ITERATIONS}:${salt}:${derivedHex}`;
+}
+
+/**
+ * Verifies a plaintext secret against PBKDF2 (`pbkdf2:iter:salt:hex`),
+ * legacy salted SHA-256 (`salt:hex`), or legacy unsalted SHA-256.
  */
 export async function verifySaltedSecret(secret: string, storedHash: string | undefined | null): Promise<boolean> {
   if (!secret || !storedHash) return false;
   const trimmed = storedHash.trim();
   if (!trimmed) return false;
 
+  if (trimmed.startsWith('pbkdf2:')) {
+    const parts = trimmed.split(':');
+    if (parts.length !== 4) return false;
+    const iterations = parseInt(parts[1], 10);
+    const salt = parts[2];
+    const expectedHex = parts[3];
+    if (!salt || !expectedHex || !Number.isFinite(iterations) || iterations < 1000) return false;
+    const derivedHex = await derivePbkdf2Hex(secret, salt, iterations);
+    return constantTimeEqualStr(derivedHex, expectedHex);
+  }
+
   if (trimmed.includes(':')) {
     const [salt] = trimmed.split(':');
     if (!salt) return false;
-    const recomputed = await hashSecretSalted(secret, salt);
-    return recomputed === trimmed;
+    const recomputed = await hashLegacySha256Salted(secret, salt);
+    return constantTimeEqualStr(recomputed, trimmed);
   }
 
   // Legacy unsalted SHA-256 support
   const legacyHash = await hashPINString(secret);
-  return legacyHash === trimmed;
+  return constantTimeEqualStr(legacyHash, trimmed);
+}
+
+/**
+ * Persistent PIN brute-force rate limiter / cooldown tracker
+ */
+export function getPinLockoutState(scope: string = 'global'): { isLockedOut: boolean; remainingSeconds: number; failedCount: number } {
+  const key = `${PIN_LOCKOUT_STORAGE_KEY}_${scope}`;
+  let state = memoryPinAttempts;
+  if (typeof localStorage !== 'undefined') {
+    try {
+      const raw = localStorage.getItem(key);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed.failedCount === 'number' && typeof parsed.lockedUntil === 'number') {
+          state = parsed;
+        }
+      }
+    } catch {}
+  }
+  const now = Date.now();
+  if (state.lockedUntil > now) {
+    return {
+      isLockedOut: true,
+      remainingSeconds: Math.ceil((state.lockedUntil - now) / 1000),
+      failedCount: state.failedCount
+    };
+  }
+  return { isLockedOut: false, remainingSeconds: 0, failedCount: state.failedCount };
+}
+
+export function recordPinFailure(scope: string = 'global'): { isLockedOut: boolean; remainingSeconds: number; failedCount: number } {
+  const current = getPinLockoutState(scope);
+  const failedCount = current.failedCount + 1;
+  let lockSeconds = 0;
+  if (failedCount >= 10) {
+    lockSeconds = 300;
+  } else if (failedCount >= 7) {
+    lockSeconds = 120;
+  } else if (failedCount >= 5) {
+    lockSeconds = 30;
+  }
+  const lockedUntil = lockSeconds > 0 ? Date.now() + lockSeconds * 1000 : 0;
+  const nextState = { failedCount, lockedUntil };
+  memoryPinAttempts = nextState;
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.setItem(`${PIN_LOCKOUT_STORAGE_KEY}_${scope}`, JSON.stringify(nextState));
+    } catch {}
+  }
+  return {
+    isLockedOut: lockSeconds > 0,
+    remainingSeconds: lockSeconds,
+    failedCount
+  };
+}
+
+export function resetPinFailures(scope: string = 'global'): void {
+  memoryPinAttempts = { failedCount: 0, lockedUntil: 0 };
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.removeItem(`${PIN_LOCKOUT_STORAGE_KEY}_${scope}`);
+    } catch {}
+  }
 }
 
 function computeWorkspaceEntitlementSignature(entitlement: Omit<WorkspaceEntitlement, 'tamperSignature'>): string {
@@ -550,8 +682,22 @@ export async function initializeLicensingVault(): Promise<{
     }
   }
 
+  // Preserve earliest known firstInstallDate and trialConsumed flag across storage resets
+  const existingLocalDate = vault?.firstInstallDate;
+  const idbVaultBackup = await readFromIsolatedDB('active_vault');
+  const idbDate = idbVaultBackup?.firstInstallDate;
+  let resolvedInstallDate = existingLocalDate || idbDate || new Date().toISOString();
+  if (existingLocalDate && idbDate) {
+    const tLocal = new Date(existingLocalDate).getTime();
+    const tIdb = new Date(idbDate).getTime();
+    if (!Number.isNaN(tIdb) && (Number.isNaN(tLocal) || tIdb < tLocal)) {
+      resolvedInstallDate = idbDate;
+    }
+  }
+  const resolvedTrialConsumed = Boolean(vault?.trialConsumed || idbVaultBackup?.trialConsumed);
+
   const deviceID = vault?.deviceID || getPermanentDeviceID();
-  const firstInstallDate = vault?.firstInstallDate || new Date().toISOString();
+  const firstInstallDate = resolvedInstallDate;
   let activationDetails: ActivationDetails | null = vault?.activationDetails || null;
   let isActivated = false;
   let activationDaysLeft: number | null = null;
@@ -600,6 +746,7 @@ export async function initializeLicensingVault(): Promise<{
     deviceID,
     activationDetails,
     firstInstallDate,
+    trialConsumed: resolvedTrialConsumed,
     tamperSignature: activationDetails
       ? computeTamperProofSignature(
           deviceID,
@@ -758,18 +905,39 @@ export async function hashPINString(pin: string): Promise<string> {
 }
 
 /**
- * Resets the 7-day trial period cleanly in the license vault and browser caches
+ * Starts the 7-day trial period ONLY if a trial has not already been consumed/expired on this device.
  */
-export function resetTrialPeriod(): { success: boolean; daysLeft: number } {
+export function resetTrialPeriod(): { success: boolean; daysLeft: number; reason?: string } {
   const vault = getStoredLicensingVault();
   const deviceID = vault?.deviceID || getPermanentDeviceID();
   const now = new Date();
   const hwFingerprint = vault?.hardwareFingerprint || getHardwareDeviceFingerprint();
 
+  if (vault?.trialConsumed) {
+    return { success: false, daysLeft: 0, reason: 'already_consumed' };
+  }
+  if (vault?.firstInstallDate) {
+    const installedAtMs = new Date(vault.firstInstallDate).getTime();
+    const elapsedDays = (now.getTime() - installedAtMs) / (1000 * 60 * 60 * 24);
+    if (!Number.isNaN(installedAtMs) && elapsedDays >= 7) {
+      saveLicensingVault({
+        deviceID,
+        activationDetails: vault.activationDetails || null,
+        firstInstallDate: vault.firstInstallDate,
+        trialConsumed: true,
+        tamperSignature: vault.tamperSignature || '',
+        hardwareFingerprint: hwFingerprint,
+        updatedAt: now.toISOString()
+      });
+      return { success: false, daysLeft: 0, reason: 'trial_expired' };
+    }
+  }
+
   saveLicensingVault({
     deviceID,
     activationDetails: vault?.activationDetails || null,
     firstInstallDate: now.toISOString(),
+    trialConsumed: true,
     tamperSignature: vault?.tamperSignature || '',
     hardwareFingerprint: hwFingerprint,
     updatedAt: now.toISOString()
@@ -794,19 +962,60 @@ export function activateOwnerLifetime(deviceID?: string): { success: boolean; de
 }
 
 /**
- * Validates master owner passcodes for direct authorization
+ * Owner passcode verification MUST happen server-side (never via client-embedded secrets).
+ * Calls POST /api/owner/verify-passcode on the host server.
  */
-export function verifyOwnerMasterPasscode(code: string): boolean {
-  if (!code) return false;
-  const clean = code.trim().toLowerCase();
-  const accepted = [
-    '2525',
-    '0025',
-    'azamfahd25',
-    'azamfahd25@gmail.com',
-    'azam2026',
-    'owner2026',
-    'af-owner'
-  ];
-  return accepted.includes(clean);
+export async function verifyOwnerMasterPasscodeServer(code: string): Promise<{
+  ok: boolean;
+  ownerToken?: string;
+  notConfigured?: boolean;
+  rateLimited?: boolean;
+  message?: string;
+}> {
+  const trimmed = (code || '').trim();
+  if (!trimmed) {
+    return { ok: false, message: 'الرجاء إدخال رمز مرور المالك.' };
+  }
+  if (typeof window !== 'undefined' && (window as any).Capacitor?.isNativePlatform?.()) {
+    return {
+      ok: false,
+      notConfigured: true,
+      message: 'لتفعيل المالك في تطبيق الأندرويد يرجى تسجيل الدخول بحساب Google المعتمد للمالك.'
+    };
+  }
+  try {
+    const res = await fetch('/api/owner/verify-passcode', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ passcode: trimmed })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 429) {
+      return { ok: false, rateLimited: true, message: data?.error || 'تم تجاوز عدد المحاولات المسموح. انتظر قليلاً.' };
+    }
+    if (res.status === 503 || data?.notConfigured) {
+      return {
+        ok: false,
+        notConfigured: true,
+        message: data?.error || 'التحقق بالرمز غير مفعّل على الخادم؛ يرجى تسجيل الدخول بحساب Google الخاص بالمالك.'
+      };
+    }
+    if (!res.ok || !data?.success) {
+      return { ok: false, message: data?.error || 'رمز المرور الخاص بالمالك غير صحيح!' };
+    }
+    return { ok: true, ownerToken: data.ownerToken };
+  } catch {
+    return {
+      ok: false,
+      notConfigured: true,
+      message: 'تعذر الوصول للخادم للتحقق؛ يرجى تسجيل الدخول بحساب Google الخاص بالمالك.'
+    };
+  }
+}
+
+/**
+ * Deprecated synchronous stub — client-side hardcoded owner passcodes are removed for security.
+ */
+export function verifyOwnerMasterPasscode(_code: string): boolean {
+  return false;
 }

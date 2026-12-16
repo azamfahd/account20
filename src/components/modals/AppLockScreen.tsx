@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Lock, Unlock, ShieldCheck, KeyRound, AlertCircle, Clock, Store, Eye, EyeOff, Users } from 'lucide-react';
 import type { AppUser } from '../../db';
+import { getPinLockoutState, recordPinFailure, resetPinFailures } from '../../utils/licensing';
 
 export interface AppLockScreenProps {
   isLocked: boolean;
@@ -87,6 +88,11 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
 
   const checkPinMatch = async (candidatePin: string) => {
     if (!candidatePin.trim()) return;
+    const lockout = getPinLockoutState('app_lock');
+    if (lockout.isLockedOut) {
+      setErrorMsg(`⏳ تم قفل المحاولات مؤقتاً لكثرة الأخطاء. انتظر ${lockout.remainingSeconds} ثانية.`);
+      return;
+    }
     setIsVerifying(true);
     try {
       let isMatch = false;
@@ -150,12 +156,19 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
       }
 
       if (isMatch) {
+        resetPinFailures('app_lock');
         setInputPin('');
         setErrorMsg('');
         setIsVerifying(false);
         onUnlock(matchedUser);
       } else {
-        setErrorMsg('❌ كلمة السر / الرمز غير صحيح! يرجى المحاولة مرة أخرى.');
+        const nextLock = recordPinFailure('app_lock');
+        setInputPin('');
+        setErrorMsg(
+          nextLock.isLockedOut
+            ? `⛔ محاولات خاطئة متكررة! تم إيقاف التحقق لمدة ${nextLock.remainingSeconds} ثانية.`
+            : '❌ كلمة السر / الرمز غير صحيح! يرجى المحاولة مرة أخرى.'
+        );
         setIsVerifying(false);
       }
     } catch (err) {

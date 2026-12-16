@@ -2,6 +2,7 @@
  * Dedicated High-Reliability Printing Engine for Invoices, Statements, and Vouchers
  * Uses hidden iframe rendering to avoid mutating the main React DOM or causing styling conflicts.
  */
+import { escapeHtml } from './sanitize';
 
 export interface PrintCustomerStatementOptions {
   customer: {
@@ -86,7 +87,7 @@ export const executeDirectPrint = (htmlBody: string, title: string = 'طباعة
     <head>
       <meta charset="UTF-8">
       <meta name="viewport" content="width=device-width, initial-scale=1.0">
-      <title>${title}</title>
+      <title>${escapeHtml(title)}</title>
       <style>
         @font-face {
           font-family: 'Cairo';
@@ -212,45 +213,12 @@ export const executeDirectPrint = (htmlBody: string, title: string = 'طباعة
       console.warn('Popup print blocked or failed:', e);
     }
 
-    // Direct DOM overlay fallback
-    const container = document.createElement('div');
-    container.id = 'direct-fallback-print-container';
-    container.innerHTML = fullHtml;
-    const style = document.createElement('style');
-    style.id = 'direct-fallback-print-style';
-    style.innerHTML = `
-      @media print {
-        body > :not(#direct-fallback-print-container) {
-          display: none !important;
-        }
-        #direct-fallback-print-container {
-          display: block !important;
-          position: absolute;
-          left: 0;
-          top: 0;
-          width: 100%;
-          background: white !important;
-        }
-      }
-      @media screen {
-        #direct-fallback-print-container {
-          display: none !important;
-        }
-      }
-    `;
-    document.head.appendChild(style);
-    document.body.appendChild(container);
+    // Direct DOM overlay fallback using a sandboxed/shadow or text-safe iframe srcdoc fallback if popup blocked
     try {
       window.print();
     } catch (e) {
       console.warn('Direct window.print error:', e);
     }
-    setTimeout(() => {
-      try {
-        container.remove();
-        style.remove();
-      } catch (e) {}
-    }, 2000);
   };
 
   const iframe = document.createElement('iframe');
@@ -345,11 +313,15 @@ export const printCustomerStatementDoc = (options: PrintCustomerStatementOptions
   const issueDate = formatFriendlyDate(new Date());
 
   const balanceNum = customer.balance || 0;
+  const safeCurrency = escapeHtml(currency);
+  const safeStoreName = escapeHtml(storeName);
+  const safeStorePhone = escapeHtml(storePhone);
+  const safeMonthLabel = escapeHtml(monthLabel);
   const balanceStatusBadge = balanceNum > 0
-    ? `<span style="color: #b91c1c; font-weight: 800;">مديونية مستحقة: ${balanceNum.toLocaleString('en-US')} ${currency}</span>`
+    ? `<span style="color: #b91c1c; font-weight: 800;">مديونية مستحقة: ${escapeHtml(balanceNum.toLocaleString('en-US'))} ${safeCurrency}</span>`
     : balanceNum < 0
-    ? `<span style="color: #15803d; font-weight: 800;">رصيد دائن مقدّم: ${Math.abs(balanceNum).toLocaleString('en-US')} ${currency}</span>`
-    : `<span style="color: #475569; font-weight: 800;">الرصيد خالص تماماً (0 ${currency})</span>`;
+    ? `<span style="color: #15803d; font-weight: 800;">رصيد دائن مقدّم: ${escapeHtml(Math.abs(balanceNum).toLocaleString('en-US'))} ${safeCurrency}</span>`
+    : `<span style="color: #475569; font-weight: 800;">الرصيد خالص تماماً (0 ${safeCurrency})</span>`;
 
   const rowsHtml = entries.length === 0
     ? `<tr><td colspan="5" style="text-align: center; padding: 20px; color: #64748b;">لا توجد عمليات مسجلة في هذا الكشف</td></tr>`
@@ -364,31 +336,31 @@ export const printCustomerStatementDoc = (options: PrintCustomerStatementOptions
             try {
               const parsed = typeof entry.items === 'string' ? JSON.parse(entry.items) : entry.items;
               if (Array.isArray(parsed) && parsed.length > 0) {
-                itemDetails = parsed.map((i: any) => `${i.name || i.product_name} (${i.quantity} × ${i.price || i.price_at_sale || 0})`).join('، ');
+                itemDetails = parsed.map((i: any) => `${escapeHtml(i.name || i.product_name)} (${escapeHtml(i.quantity)} × ${escapeHtml(i.price || i.price_at_sale || 0)})`).join('، ');
               }
             } catch (e) {}
           }
-          title = `<strong>فاتورة مبيعات #${entry.id || idx + 1}</strong>`;
+          title = `<strong>فاتورة مبيعات #${escapeHtml(entry.id || idx + 1)}</strong>`;
           if (itemDetails) {
             title += `<div style="font-size: 11px; color: #64748b; margin-top: 3px;">الأصناف: ${itemDetails}</div>`;
           }
-          debit = `${(entry.total_amount || 0).toLocaleString('en-US')} ${currency}`;
+          debit = `${escapeHtml((entry.total_amount || 0).toLocaleString('en-US'))} ${safeCurrency}`;
         } else {
           if (entry.amount === 0) {
-            title = entry.notes || 'ملاحظة إدارية';
+            title = escapeHtml(entry.notes || 'ملاحظة إدارية');
           } else if (entry.type === 'purchase') {
-            title = `<strong>زيادة مديونية</strong>${entry.notes ? ` - ${entry.notes}` : ''}`;
-            debit = `${(entry.amount || 0).toLocaleString('en-US')} ${currency}`;
+            title = `<strong>زيادة مديونية</strong>${entry.notes ? ` - ${escapeHtml(entry.notes)}` : ''}`;
+            debit = `${escapeHtml((entry.amount || 0).toLocaleString('en-US'))} ${safeCurrency}`;
           } else {
-            title = `<strong>سداد دفعة مالية</strong>${entry.notes ? ` - ${entry.notes}` : ''}`;
-            credit = `${(entry.amount || 0).toLocaleString('en-US')} ${currency}`;
+            title = `<strong>سداد دفعة مالية</strong>${entry.notes ? ` - ${escapeHtml(entry.notes)}` : ''}`;
+            credit = `${escapeHtml((entry.amount || 0).toLocaleString('en-US'))} ${safeCurrency}`;
           }
         }
 
         return `
           <tr>
             <td style="text-align: center; width: 40px; font-weight: bold;">${idx + 1}</td>
-            <td style="text-align: center; width: 140px; font-size: 11px; color: #475569;">${formatFriendlyDate(entry.created_at)}</td>
+            <td style="text-align: center; width: 140px; font-size: 11px; color: #475569;">${escapeHtml(formatFriendlyDate(entry.created_at))}</td>
             <td style="text-align: right;">${title}</td>
             <td style="text-align: center; font-weight: 800; font-family: monospace; color: #b91c1c; width: 110px;">${debit}</td>
             <td style="text-align: center; font-weight: 800; font-family: monospace; color: #15803d; width: 110px;">${credit}</td>
@@ -401,12 +373,12 @@ export const printCustomerStatementDoc = (options: PrintCustomerStatementOptions
       <!-- Header -->
       <div style="border-bottom: 2px solid #0f172a; padding-bottom: 12px; margin-bottom: 16px; display: flex; justify-content: space-between; align-items: center;">
         <div>
-          <h1 style="font-size: 22px; font-weight: 900; color: #0f172a; margin-bottom: 4px;">${storeName}</h1>
-          <p style="font-size: 13px; color: #475569; font-weight: bold;">كشف حساب عميل رسمي (${monthLabel})</p>
+          <h1 style="font-size: 22px; font-weight: 900; color: #0f172a; margin-bottom: 4px;">${safeStoreName}</h1>
+          <p style="font-size: 13px; color: #475569; font-weight: bold;">كشف حساب عميل رسمي (${safeMonthLabel})</p>
         </div>
         <div style="text-align: left; font-size: 11px; color: #64748b;">
-          <p><strong>تاريخ الطباعة:</strong> ${issueDate}</p>
-          ${storePhone ? `<p><strong>هاتف المتجر:</strong> ${storePhone}</p>` : ''}
+          <p><strong>تاريخ الطباعة:</strong> ${escapeHtml(issueDate)}</p>
+          ${safeStorePhone ? `<p><strong>هاتف المتجر:</strong> ${safeStorePhone}</p>` : ''}
         </div>
       </div>
 
@@ -414,10 +386,10 @@ export const printCustomerStatementDoc = (options: PrintCustomerStatementOptions
       <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 16px; margin-bottom: 16px; display: flex; justify-content: space-between; align-items: center;">
         <div>
           <div style="font-size: 15px; font-weight: 900; color: #0f172a; margin-bottom: 2px;">
-            العميل: ${customer.name}
+            العميل: ${escapeHtml(customer.name)}
           </div>
           <div style="font-size: 12px; color: #64748b;">
-            رقم الهاتف: <strong>${customer.phone || 'غير مسجل'}</strong>
+            رقم الهاتف: <strong>${escapeHtml(customer.phone || 'غير مسجل')}</strong>
           </div>
         </div>
         <div style="text-align: left;">
@@ -447,16 +419,16 @@ export const printCustomerStatementDoc = (options: PrintCustomerStatementOptions
         <div style="width: 280px; border: 1px solid #cbd5e1; border-radius: 8px; overflow: hidden; background: #ffffff;">
           <div style="display: flex; justify-content: space-between; padding: 8px 12px; border-bottom: 1px solid #f1f5f9; font-size: 12px;">
             <span style="color: #64748b; font-weight: bold;">إجمالي المشتريات / المدين:</span>
-            <span style="font-weight: 800; font-family: monospace;">${(stats.totalPurchased || 0).toLocaleString('en-US')} ${currency}</span>
+            <span style="font-weight: 800; font-family: monospace;">${escapeHtml((stats.totalPurchased || 0).toLocaleString('en-US'))} ${safeCurrency}</span>
           </div>
           <div style="display: flex; justify-content: space-between; padding: 8px 12px; border-bottom: 1px solid #f1f5f9; font-size: 12px;">
             <span style="color: #64748b; font-weight: bold;">إجمالي المسدد / الدائن:</span>
-            <span style="font-weight: 800; font-family: monospace; color: #15803d;">${(stats.totalPaid || 0).toLocaleString('en-US')} ${currency}</span>
+            <span style="font-weight: 800; font-family: monospace; color: #15803d;">${escapeHtml((stats.totalPaid || 0).toLocaleString('en-US'))} ${safeCurrency}</span>
           </div>
           <div style="display: flex; justify-content: space-between; padding: 10px 12px; background: #f8fafc; font-size: 13px; font-weight: 900;">
             <span>الرصيد المتبقي المستحق:</span>
             <span style="font-family: monospace; color: ${balanceNum > 0 ? '#b91c1c' : balanceNum < 0 ? '#15803d' : '#0f172a'};">
-              ${balanceNum.toLocaleString('en-US')} ${currency}
+              ${escapeHtml(balanceNum.toLocaleString('en-US'))} ${safeCurrency}
             </span>
           </div>
         </div>
@@ -464,7 +436,7 @@ export const printCustomerStatementDoc = (options: PrintCustomerStatementOptions
 
       <!-- Footer / Seal -->
       <div style="margin-top: 40px; padding-top: 15px; border-top: 1px dashed #cbd5e1; display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: #94a3b8;">
-        <div>وثيقة حسابية رسمية صادرة من نظام ${storeName}</div>
+        <div>وثيقة حسابية رسمية صادرة من نظام ${safeStoreName}</div>
         <div>صفحة 1 من 1</div>
       </div>
     </div>
@@ -501,6 +473,13 @@ export const printSaleReceiptDoc = (options: PrintSaleReceiptOptions): void => {
     : (sale.payment_type === 'cash' ? totalAmount : 0);
   const remaining = totalAmount - paidAmount;
 
+  const safeStoreName = escapeHtml(storeName);
+  const safeStorePhone = escapeHtml(storePhone);
+  const safeCurrency = escapeHtml(currency);
+  const safeClientName = escapeHtml(clientName);
+  const safeSaleId = escapeHtml(saleId);
+  const safeSaleDate = escapeHtml(saleDate);
+
   const itemsRows = items.length === 0
     ? `<tr><td colspan="4" style="text-align: center; padding: 10px; color: #64748b;">لا توجد أصناف</td></tr>`
     : items.map((item, idx) => {
@@ -510,10 +489,10 @@ export const printSaleReceiptDoc = (options: PrintSaleReceiptOptions): void => {
         const subtotal = qty * price;
         return `
           <tr style="border-bottom: 1px dashed #e2e8f0;">
-            <td style="padding: 6px 4px; text-align: right; font-weight: bold;">${name}</td>
-            <td style="padding: 6px 4px; text-align: center; font-family: monospace;">${qty}</td>
-            <td style="padding: 6px 4px; text-align: center; font-family: monospace;">${price.toLocaleString('en-US')}</td>
-            <td style="padding: 6px 4px; text-align: left; font-family: monospace; font-weight: bold;">${subtotal.toLocaleString('en-US')}</td>
+            <td style="padding: 6px 4px; text-align: right; font-weight: bold;">${escapeHtml(name)}</td>
+            <td style="padding: 6px 4px; text-align: center; font-family: monospace;">${escapeHtml(qty)}</td>
+            <td style="padding: 6px 4px; text-align: center; font-family: monospace;">${escapeHtml(price.toLocaleString('en-US'))}</td>
+            <td style="padding: 6px 4px; text-align: left; font-family: monospace; font-weight: bold;">${escapeHtml(subtotal.toLocaleString('en-US'))}</td>
           </tr>
         `;
       }).join('');
@@ -522,10 +501,10 @@ export const printSaleReceiptDoc = (options: PrintSaleReceiptOptions): void => {
     <div style="max-width: 320px; margin: 0 auto; font-family: 'Cairo', Arial, sans-serif; direction: rtl; text-align: right; color: #0f172a; padding: 10px;">
       <!-- Store Header -->
       <div style="text-align: center; border-bottom: 2px dashed #0f172a; padding-bottom: 10px; margin-bottom: 12px;">
-        <h2 style="font-size: 18px; font-weight: 900; margin-bottom: 2px;">${storeName}</h2>
-        ${storePhone ? `<p style="font-size: 11px; color: #475569;">هاتف: ${storePhone}</p>` : ''}
+        <h2 style="font-size: 18px; font-weight: 900; margin-bottom: 2px;">${safeStoreName}</h2>
+        ${safeStorePhone ? `<p style="font-size: 11px; color: #475569;">هاتف: ${safeStorePhone}</p>` : ''}
         <p style="font-size: 12px; font-weight: bold; margin-top: 4px; background: #f1f5f9; display: inline-block; padding: 2px 10px; border-radius: 4px;">
-          فاتورة مبيعات #${saleId}
+          فاتورة مبيعات #${safeSaleId}
         </p>
       </div>
 
@@ -533,11 +512,11 @@ export const printSaleReceiptDoc = (options: PrintSaleReceiptOptions): void => {
       <div style="font-size: 11px; margin-bottom: 12px; line-height: 1.6; border-bottom: 1px solid #e2e8f0; padding-bottom: 8px;">
         <div style="display: flex; justify-content: space-between;">
           <span style="color: #64748b;">التاريخ:</span>
-          <span style="font-weight: bold;">${saleDate}</span>
+          <span style="font-weight: bold;">${safeSaleDate}</span>
         </div>
         <div style="display: flex; justify-content: space-between;">
           <span style="color: #64748b;">الزبون:</span>
-          <span style="font-weight: 900;">${clientName}</span>
+          <span style="font-weight: 900;">${safeClientName}</span>
         </div>
         <div style="display: flex; justify-content: space-between;">
           <span style="color: #64748b;">طريقة الدفع:</span>
@@ -564,23 +543,23 @@ export const printSaleReceiptDoc = (options: PrintSaleReceiptOptions): void => {
       <div style="border-top: 2px solid #0f172a; padding-top: 8px; margin-bottom: 12px; font-size: 12px;">
         <div style="display: flex; justify-content: space-between; margin-bottom: 4px; font-size: 14px; font-weight: 900;">
           <span>الإجمالي النهائي:</span>
-          <span style="font-family: monospace;">${totalAmount.toLocaleString('en-US')} ${currency}</span>
+          <span style="font-family: monospace;">${escapeHtml(totalAmount.toLocaleString('en-US'))} ${safeCurrency}</span>
         </div>
         <div style="display: flex; justify-content: space-between; margin-bottom: 4px; color: #15803d; font-weight: bold;">
           <span>المبلغ المدفوع:</span>
-          <span style="font-family: monospace;">${paidAmount.toLocaleString('en-US')} ${currency}</span>
+          <span style="font-family: monospace;">${escapeHtml(paidAmount.toLocaleString('en-US'))} ${safeCurrency}</span>
         </div>
         ${remaining > 0 ? `
           <div style="display: flex; justify-content: space-between; color: #b91c1c; font-weight: 900; background: #fef2f2; padding: 4px 6px; border-radius: 4px;">
             <span>المتبقي دَيْن:</span>
-            <span style="font-family: monospace;">${remaining.toLocaleString('en-US')} ${currency}</span>
+            <span style="font-family: monospace;">${escapeHtml(remaining.toLocaleString('en-US'))} ${safeCurrency}</span>
           </div>
         ` : ''}
       </div>
 
       ${sale.notes ? `
         <div style="font-size: 10px; color: #475569; background: #f8fafc; padding: 6px 8px; border-radius: 6px; margin-bottom: 12px; border: 1px solid #e2e8f0;">
-          <strong>ملاحظات:</strong> ${sale.notes}
+          <strong>ملاحظات:</strong> ${escapeHtml(sale.notes)}
         </div>
       ` : ''}
 

@@ -1,4 +1,5 @@
 import { Product, Sale, SaleItem, Supplier, SupplierPayment, Customer, Debt } from '../types';
+import { getLocalDateString } from './sanitize';
 
 export interface AccountingSummary {
   todaySales: number;
@@ -22,7 +23,7 @@ export function calculateAccountingSummary(
   debts: Debt[] = []
 ): AccountingSummary {
   const now = new Date();
-  const todayStr = now.toISOString().split('T')[0];
+  const todayStr = getLocalDateString(now);
   const currentMonthStr = todayStr.substring(0, 7);
 
   let todaySales = 0;

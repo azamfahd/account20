@@ -31,7 +31,7 @@ import {
 import { Button } from '../ui/Button';
 import type { AppUser, CashBox } from '../../db';
 import type { CloudLinkedDevice } from '../../services/workspaceCloud';
-import { verifySaltedSecret } from '../../utils/licensing';
+import { getPinLockoutState, recordPinFailure, resetPinFailures, verifySaltedSecret } from '../../utils/licensing';
 
 export interface PermissionsConfigModalProps {
   showPermissionsConfigModal: boolean;
@@ -313,13 +313,25 @@ export const PermissionsConfigModal: React.FC<PermissionsConfigModalProps> = ({
       setVerifyError('الرجاء إدخال الرمز الحالي أولاً');
       return;
     }
+    const lockState = getPinLockoutState('admin_pin');
+    if (lockState.isLockedOut) {
+      setVerifyError(`⏳ تم إيقاف التحقق مؤقتاً لكثرة المحاولات. انتظر ${lockState.remainingSeconds} ثانية.`);
+      return;
+    }
     const isCorrect = await verifyPinMatches(verifyPinInput, adminPin);
     if (isCorrect) {
+      resetPinFailures('admin_pin');
       setIsUnlocked(true);
       setVerifyError('');
       showNotification('🔓 تم التحقق من الهوية بنجاح وفك قفل لوحة الصلاحيات!', 'success');
     } else {
-      setVerifyError('❌ رمز الأمان المدخل غير صحيح! يرجى المحاولة مرة أخرى.');
+      const nextLock = recordPinFailure('admin_pin');
+      setVerifyPinInput('');
+      setVerifyError(
+        nextLock.isLockedOut
+          ? `⛔ محاولات خاطئة متكررة! تم القفل لمدة ${nextLock.remainingSeconds} ثانية.`
+          : '❌ رمز الأمان المدخل غير صحيح! يرجى المحاولة مرة أخرى.'
+      );
     }
   };
 
@@ -329,8 +341,8 @@ export const PermissionsConfigModal: React.FC<PermissionsConfigModalProps> = ({
       setPinChangeError('الرجاء إدخال الرمز / كلمة السر الجديدة');
       return;
     }
-    if (newPin.trim().length < 2) {
-      setPinChangeError('يجب أن تتكون كلمة السر من 2 أحرف/أرقام على الأقل');
+    if (newPin.trim().length < 4) {
+      setPinChangeError('يجب أن تتكون كلمة السر من 4 خانات على الأقل');
       return;
     }
     if (newPin !== confirmPin) {

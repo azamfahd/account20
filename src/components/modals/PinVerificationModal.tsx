@@ -2,6 +2,7 @@ import React, { useRef, useEffect } from 'react';
 import { motion } from 'motion/react';
 import { X, Lock, ShieldAlert, KeyRound } from 'lucide-react';
 import { Button } from '../ui/Button';
+import { getPinLockoutState, recordPinFailure, resetPinFailures } from '../../utils/licensing';
 
 export interface PinVerificationModalProps {
   pinModal: {
@@ -51,13 +52,17 @@ export const PinVerificationModal: React.FC<PinVerificationModalProps> = ({
       if (newVal.length > 32) return p;
 
       if (p.actionType !== 'setup_first') {
-        verifyPinMatches(newVal, adminPin).then(isMatch => {
-          if (isMatch && !hasSucceededRef.current) {
-            setTimeout(() => {
-              triggerSuccessOnce(p.onSuccess);
-            }, 40);
-          }
-        });
+        const lockState = getPinLockoutState('admin_pin');
+        if (!lockState.isLockedOut) {
+          verifyPinMatches(newVal, adminPin).then(isMatch => {
+            if (isMatch && !hasSucceededRef.current) {
+              resetPinFailures('admin_pin');
+              setTimeout(() => {
+                triggerSuccessOnce(p.onSuccess);
+              }, 40);
+            }
+          });
+        }
       }
       return { ...p, inputVal: newVal, error: '' };
     });
@@ -80,14 +85,31 @@ export const PinVerificationModal: React.FC<PinVerificationModalProps> = ({
       }
       updateAdminPin(pinModal.inputVal);
       updatePermissionsEnabled(true);
+      resetPinFailures('admin_pin');
       showNotification('🔑 تم تعيين رمز أمان المدير وتفعيل نظام الحماية بنجاح!', 'success');
       triggerSuccessOnce(pinModal.onSuccess);
     } else {
+      const lockState = getPinLockoutState('admin_pin');
+      if (lockState.isLockedOut) {
+        setPinModal((p: any) => ({
+          ...p,
+          error: `⏳ تم إيقاف التحقق مؤقتاً لكثرة المحاولات الخاطئة. انتظر ${lockState.remainingSeconds} ثانية.`,
+        }));
+        return;
+      }
       verifyPinMatches(pinModal.inputVal, adminPin).then(isMatch => {
         if (isMatch) {
+          resetPinFailures('admin_pin');
           triggerSuccessOnce(pinModal.onSuccess);
         } else {
-          setPinModal((p: any) => ({ ...p, error: '❌ رمز المرور غير صحيح! يرجى المحاولة مرة أخرى.' }));
+          const nextLock = recordPinFailure('admin_pin');
+          setPinModal((p: any) => ({
+            ...p,
+            inputVal: '',
+            error: nextLock.isLockedOut
+              ? `⛔ محاولات خاطئة متكررة! تم القفل لمدة ${nextLock.remainingSeconds} ثانية.`
+              : '❌ رمز المرور غير صحيح! يرجى المحاولة مرة أخرى.',
+          }));
         }
       });
     }
@@ -137,13 +159,17 @@ export const PinVerificationModal: React.FC<PinVerificationModalProps> = ({
               onChange={(e) => {
                 setPinModal((p: any) => ({ ...p, inputVal: e.target.value, error: '' }));
                 if (pinModal.actionType !== 'setup_first') {
-                  verifyPinMatches(e.target.value, adminPin).then(isMatch => {
-                    if (isMatch && !hasSucceededRef.current) {
-                      setTimeout(() => {
-                        triggerSuccessOnce(pinModal.onSuccess);
-                      }, 40);
-                    }
-                  });
+                  const lockState = getPinLockoutState('admin_pin');
+                  if (!lockState.isLockedOut) {
+                    verifyPinMatches(e.target.value, adminPin).then(isMatch => {
+                      if (isMatch && !hasSucceededRef.current) {
+                        resetPinFailures('admin_pin');
+                        setTimeout(() => {
+                          triggerSuccessOnce(pinModal.onSuccess);
+                        }, 40);
+                      }
+                    });
+                  }
                 }
               }}
               onKeyDown={(e) => {

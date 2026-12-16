@@ -375,6 +375,10 @@ export async function publishPrimaryWorkspaceToCloud(params: {
       updatedAt: now
     };
     await setDoc(doc(cloudDb, 'workspaces', workspaceId, 'sub_users', subDocId), subPayload, { merge: true });
+    const cleanUsername = (user.username || '').trim().toLowerCase();
+    if (cleanUsername) {
+      await setDoc(doc(cloudDb, 'workspaces', workspaceId, 'sub_user_logins', cleanUsername), subPayload, { merge: true });
+    }
   }
 
   // 4. Sync Stock Allocations
@@ -653,17 +657,11 @@ export async function joinWorkspaceAsSubUser(params: {
     if (err?.message?.includes('تجميد')) throw err;
   }
 
-  // 2. Fetch workspace sub_users and verify credentials using salted SHA-256
-  const subUsersSnap = await getDocs(collection(cloudDb, 'workspaces', dirData.workspaceId, 'sub_users'));
-  let matchedSubUser: CloudWorkspaceSubUser | null = null;
-
-  for (const d of subUsersSnap.docs) {
-    const candidate = d.data() as CloudWorkspaceSubUser;
-    if ((candidate.username || '').trim().toLowerCase() === cleanUsername) {
-      matchedSubUser = candidate;
-      break;
-    }
-  }
+  // 2. Fetch workspace sub-user record by exact username (single-doc get, non-enumerable)
+  const loginDocSnap = await getDoc(doc(cloudDb, 'workspaces', dirData.workspaceId, 'sub_user_logins', cleanUsername));
+  let matchedSubUser: CloudWorkspaceSubUser | null = loginDocSnap.exists()
+    ? (loginDocSnap.data() as CloudWorkspaceSubUser)
+    : null;
 
   if (!matchedSubUser) {
     throw new Error('اسم المستخدم غير مسجل ضمن فريق مساحة العمل هذه.');
@@ -909,6 +907,7 @@ export async function verifyLinkedDeviceStatus(params: {
   workspaceId: string;
   workspaceCode: string;
   subUserId: string;
+  username?: string;
   deviceID: string;
 }): Promise<{ valid: boolean; reason?: string }> {
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -930,10 +929,18 @@ export async function verifyLinkedDeviceStatus(params: {
       return { valid: false, reason: 'تم إيقاف أو تجميد صلاحية هذا الجهاز سحابياً من قِبل المدير.' };
     }
 
-    const subUsersSnap = await getDocs(collection(cloudDb, 'workspaces', params.workspaceId, 'sub_users'));
-    const matched = subUsersSnap.docs
-      .map(d => d.data() as CloudWorkspaceSubUser)
-      .find(u => String(u.id) === String(params.subUserId));
+    let matched: CloudWorkspaceSubUser | null = null;
+    if (params.username) {
+      const loginSnap = await getDoc(
+        doc(cloudDb, 'workspaces', params.workspaceId, 'sub_user_logins', params.username.trim().toLowerCase())
+      );
+      if (loginSnap.exists()) matched = loginSnap.data() as CloudWorkspaceSubUser;
+    } else if (params.subUserId) {
+      const subSnap = await getDoc(
+        doc(cloudDb, 'workspaces', params.workspaceId, 'sub_users', String(params.subUserId))
+      );
+      if (subSnap.exists()) matched = subSnap.data() as CloudWorkspaceSubUser;
+    }
 
     if (matched && !matched.isActive) {
       return { valid: false, reason: 'تم إيقاف حساب الموظف الخاص بك من قِبل المدير.' };
@@ -1197,8 +1204,10 @@ export async function pullAndReconcileWorkspaceFromCloud(
 
     // 1. Reconcile Products (Latest-Timestamp Wins)
     const localProducts = await db.products.toArray();
+    const deletedIds = loadDeletedEntityIds();
     for (const pDoc of productsSnap.docs) {
       const cp = pDoc.data() as any;
+      if (deletedIds.has(pDoc.id) || cp.__deleted) continue;
       const cloudTs = cp.updatedAt || cp.updated_at || '';
       const existing = localProducts.find(
         (lp) =>
@@ -1292,6 +1301,7 @@ export async function pullAndReconcileWorkspaceFromCloud(
     const localCustomers = await db.customers.toArray();
     for (const cDoc of customersSnap.docs) {
       const cc = cDoc.data() as any;
+      if (deletedIds.has(cDoc.id) || cc.__deleted) continue;
       const cloudTs = cc.updatedAt || cc.updated_at || '';
       const existing = localCustomers.find(
         (lc) =>
@@ -1515,3 +1525,69 @@ export async function syncPendingWorkspaceQueue(): Promise<{ synced: number; rem
 
   return inFlightQueueFlush;
 }
+
+/**
+ * Deletes/wipes the cloud workspace from Firestore (workspaces/{workspaceId} and workspace_directory/{workspaceCode})
+ */
+export async function deleteCloudWorkspace(workspaceId: string, workspaceCode?: string): Promise<void> {
+  if (!workspaceId) return;
+  try {
+    const auth = getCloudAuth();
+    if (!auth?.currentUser) {
+      console.warn('deleteCloudWorkspace skipped remote deletion: no active cloud user session.');
+      return;
+    }
+    await deleteDoc(doc(cloudDb, 'workspaces', workspaceId));
+    if (workspaceCode) {
+      await deleteDoc(doc(cloudDb, 'workspace_directory', workspaceCode.trim().toUpperCase()));
+    }
+  } catch (err) {
+    console.warn('deleteCloudWorkspace warning:', err);
+  }
+}
+
+const DELETED_ENTITY_IDS_KEY = '__WS_DELETED_ENTITY_IDS__';
+
+function loadDeletedEntityIds(): Set<string> {
+  if (typeof localStorage === 'undefined') return new Set();
+  try {
+    const raw = localStorage.getItem(DELETED_ENTITY_IDS_KEY);
+    const parsed = raw ? (JSON.parse(raw) as string[]) : [];
+    return new Set(Array.isArray(parsed) ? parsed : []);
+  } catch {
+    return new Set();
+  }
+}
+
+export function deleteWorkspaceEntityCloud(params: {
+  workspaceId: string;
+  collectionName: 'products_snapshot' | 'customers_snapshot' | 'vouchers';
+  docId: string;
+  recordLabel?: string;
+}): void {
+  if (typeof localStorage !== 'undefined') {
+    try {
+      const set = loadDeletedEntityIds();
+      set.add(String(params.docId));
+      localStorage.setItem(DELETED_ENTITY_IDS_KEY, JSON.stringify(Array.from(set).slice(-500)));
+    } catch {}
+  }
+
+  const deviceId = getPermanentDeviceID();
+  const nowIso = new Date().toISOString();
+
+  enqueueWorkspaceSyncOperation({
+    workspaceId: params.workspaceId,
+    collectionName: params.collectionName as any,
+    docId: String(params.docId),
+    payload: {
+      __deleted: true,
+      updatedAt: nowIso,
+      sourceDeviceId: deviceId
+    }
+  });
+
+  void deleteDoc(doc(cloudDb, 'workspaces', params.workspaceId, params.collectionName, String(params.docId))).catch(() => {});
+}
+
+

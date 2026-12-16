@@ -1701,6 +1701,7 @@ export default function SmartAnalytics
 
   // --- Dynamic Professional PDF Report Generation ---
   const handleExportPDF = async () => {
+    const { escapeHtml } = await import('../utils/sanitize');
     const element = document.createElement('div');
     element.innerHTML = `
       <div dir="rtl" style="font-family: Arial, sans-serif; padding: 35px; background: #ffffff; color: #0f172a; line-height: 1.6;">
@@ -1708,7 +1709,7 @@ export default function SmartAnalytics
         <!-- Header banner -->
         <div style="text-align: center; border-bottom: 3px double #6366f1; padding-bottom: 20px; margin-bottom: 30px;">
           <h1 style="color: #4f46e5; margin: 0 0 5px 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px;">تقرير تحليلي مالي متكامل للعمليات</h1>
-          <h2 style="color: #475569; margin: 0 0 10px 0; font-size: 18px;">${storeName}</h2>
+          <h2 style="color: #475569; margin: 0 0 10px 0; font-size: 18px;">${escapeHtml(storeName)}</h2>
           <div style="font-size: 11px; color: #64748b; font-weight: bold; margin-top: 5px;">
             تاريخ إصدار التقرير: ${new Date().toLocaleString('ar-SA')} | نطاق البحث: ${
               dateFilter === 'today' ? 'اليوم الحالي' : 
@@ -1785,13 +1786,13 @@ export default function SmartAnalytics
             <tbody>
               ${(dailySalesBreakdown || []).map(d => `
                 <tr style="background: #ffffff; border-bottom: 1px solid #e2e8f0;">
-                  <td style="border: 1px solid #cbd5e1; padding: 8px; font-weight: bold; color: #1e293b;">${d.dateStr}</td>
-                  <td style="border: 1px solid #cbd5e1; padding: 8px; text-align: center; font-weight: bold;">${d.count}</td>
-                  <td style="border: 1px solid #cbd5e1; padding: 8px;">${formatPrice(d.cashAmount)}</td>
-                  <td style="border: 1px solid #cbd5e1; padding: 8px;">${formatPrice(d.debtAmount)}</td>
-                  <td style="border: 1px solid #cbd5e1; padding: 8px; font-weight: 900; color: #4f46e5;">${formatPrice(d.totalAmount)}</td>
-                  <td style="border: 1px solid #cbd5e1; padding: 8px; font-weight: 900; color: #b45309;">${formatPrice(d.cost)}</td>
-                  <td style="border: 1px solid #cbd5e1; padding: 8px; font-weight: 900; color: #16a34a;">${formatPrice(d.profit)}</td>
+                  <td style="border: 1px solid #cbd5e1; padding: 8px; font-weight: bold; color: #1e293b;">${escapeHtml(d.dateStr)}</td>
+                  <td style="border: 1px solid #cbd5e1; padding: 8px; text-align: center; font-weight: bold;">${escapeHtml(d.count)}</td>
+                  <td style="border: 1px solid #cbd5e1; padding: 8px;">${escapeHtml(formatPrice(d.cashAmount))}</td>
+                  <td style="border: 1px solid #cbd5e1; padding: 8px;">${escapeHtml(formatPrice(d.debtAmount))}</td>
+                  <td style="border: 1px solid #cbd5e1; padding: 8px; font-weight: 900; color: #4f46e5;">${escapeHtml(formatPrice(d.totalAmount))}</td>
+                  <td style="border: 1px solid #cbd5e1; padding: 8px; font-weight: 900; color: #b45309;">${escapeHtml(formatPrice(d.cost))}</td>
+                  <td style="border: 1px solid #cbd5e1; padding: 8px; font-weight: 900; color: #16a34a;">${escapeHtml(formatPrice(d.profit))}</td>
                 </tr>
               `).join('')}
             </tbody>
@@ -1817,12 +1818,12 @@ export default function SmartAnalytics
             <tbody>
               ${(customerSalesBreakdown || []).map(c => `
                 <tr style="background: #ffffff; border-bottom: 1px solid #e2e8f0;">
-                  <td style="border: 1px solid #cbd5e1; padding: 8px; font-weight: bold; color: #0f172a;">${c.name}</td>
-                  <td style="border: 1px solid #cbd5e1; padding: 8px; text-align: center; font-weight: bold;">${c.count}</td>
-                  <td style="border: 1px solid #cbd5e1; padding: 8px;">${formatPrice(c.cashAmount)}</td>
-                  <td style="border: 1px solid #cbd5e1; padding: 8px;">${formatPrice(c.debtAmount)}</td>
-                  <td style="border: 1px solid #cbd5e1; padding: 8px; font-weight: 900; color: #4f46e5;">${formatPrice(c.totalAmount)}</td>
-                  <td style="border: 1px solid #cbd5e1; padding: 8px; font-weight: bold; color: ${c.balance > 0 ? '#dc2626' : '#1e293b'}">${formatPrice(c.balance)}</td>
+                  <td style="border: 1px solid #cbd5e1; padding: 8px; font-weight: bold; color: #0f172a;">${escapeHtml(c.name)}</td>
+                  <td style="border: 1px solid #cbd5e1; padding: 8px; text-align: center; font-weight: bold;">${escapeHtml(c.count)}</td>
+                  <td style="border: 1px solid #cbd5e1; padding: 8px;">${escapeHtml(formatPrice(c.cashAmount))}</td>
+                  <td style="border: 1px solid #cbd5e1; padding: 8px;">${escapeHtml(formatPrice(c.debtAmount))}</td>
+                  <td style="border: 1px solid #cbd5e1; padding: 8px; font-weight: 900; color: #4f46e5;">${escapeHtml(formatPrice(c.totalAmount))}</td>
+                  <td style="border: 1px solid #cbd5e1; padding: 8px; font-weight: bold; color: ${c.balance > 0 ? '#dc2626' : '#1e293b'}">${escapeHtml(formatPrice(c.balance))}</td>
                 </tr>
               `).join('')}
             </tbody>
@@ -1844,10 +1845,10 @@ export default function SmartAnalytics
             <tbody>
               ${(topProductsChart || []).map(p => `
                 <tr style="background: #ffffff; border-bottom: 1px solid #e2e8f0;">
-                  <td style="border: 1px solid #cbd5e1; padding: 8px; font-weight: bold; color: #1e293b;">${p.name}</td>
-                  <td style="border: 1px solid #cbd5e1; padding: 8px; text-align: center; font-weight: bold;">${p.quantity}</td>
-                  <td style="border: 1px solid #cbd5e1; padding: 8px; font-weight: bold; color: #4f46e5;">${formatPrice(p.revenue)}</td>
-                  <td style="border: 1px solid #cbd5e1; padding: 8px; font-weight: bold; color: #16a34a;">${formatPrice(p.profit)}</td>
+                  <td style="border: 1px solid #cbd5e1; padding: 8px; font-weight: bold; color: #1e293b;">${escapeHtml(p.name)}</td>
+                  <td style="border: 1px solid #cbd5e1; padding: 8px; text-align: center; font-weight: bold;">${escapeHtml(p.quantity)}</td>
+                  <td style="border: 1px solid #cbd5e1; padding: 8px; font-weight: bold; color: #4f46e5;">${escapeHtml(formatPrice(p.revenue))}</td>
+                  <td style="border: 1px solid #cbd5e1; padding: 8px; font-weight: bold; color: #16a34a;">${escapeHtml(formatPrice(p.profit))}</td>
                 </tr>
               `).join('')}
             </tbody>
@@ -1857,7 +1858,7 @@ export default function SmartAnalytics
         <!-- Signatures and closing footer -->
         <div style="margin-top: 50px; border-top: 1px dashed #cbd5e1; padding-top: 15px; text-align: center; font-size: 11px; color: #64748b;">
           <p style="margin: 0;">يخضع هذا التقرير لجرد الأنظمة الحسابية الحية للمتجر، تم نسخه الكترونياً ومعالجته بذكاء مالي.</p>
-          <p style="margin: 5px 0 0 0; font-weight: bold; color: #4f46e5;">${storeName} الحسابي</p>
+          <p style="margin: 5px 0 0 0; font-weight: bold; color: #4f46e5;">${escapeHtml(storeName)} الحسابي</p>
         </div>
 
       </div>
@@ -1976,7 +1977,8 @@ export default function SmartAnalytics
         XLSX.utils.book_append_sheet(wb, wsSupp, 'حسابات_الموردين');
       }
 
-      const dateStr = new Date().toISOString().split('T')[0];
+      const { getLocalDateString } = await import('../utils/sanitize');
+      const dateStr = getLocalDateString();
       await downloadWorkbook(wb, `تقرير_التحليلات_المحاسبية_المتكاملة_${dateStr}.xlsx`);
     } catch (err) {
       console.error('Failed to export Excel report:', err);

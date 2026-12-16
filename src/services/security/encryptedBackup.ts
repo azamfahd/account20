@@ -807,7 +807,7 @@ export async function exportProtectedExcelBackup(
       'المعرف': u.id || '',
       'الاسم': u.name,
       'الدور': u.role === 'admin' ? 'مدير' : 'كاشير',
-      'رمز الدخول': u.pin_hash || '',
+      'رمز الدخول': '[محمي]',
       'الصندوق المخصص': u.assigned_cash_box_id ?? '',
       'تبديل الصندوق': u.can_switch_cash_box ? 'نعم' : 'لا',
       'التحويل بين الصناديق': u.can_transfer_between_boxes ? 'نعم' : 'لا',
@@ -817,7 +817,8 @@ export async function exportProtectedExcelBackup(
     })));
   }
 
-  const fileName = `${store}_مصنف_إكسل_محمي_${new Date().toISOString().split('T')[0]}.xlsx`;
+  const { getLocalDateString } = await import('../../utils/sanitize');
+  const fileName = `${store}_مصنف_إكسل_محمي_${getLocalDateString()}.xlsx`;
   const success = await downloadWorkbook(wb, fileName);
 
   // Update last backup date in database

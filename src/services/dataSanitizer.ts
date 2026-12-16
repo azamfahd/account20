@@ -767,10 +767,11 @@ export function sanitizeAndRepairDatabase(rawData: any): { sanitizedData: any; r
       const canSwitchRaw = u.can_switch_cash_box !== undefined ? u.can_switch_cash_box : u['تبديل الصندوق'];
       const canTransferRaw = u.can_transfer_between_boxes !== undefined ? u.can_transfer_between_boxes : u['التحويل بين الصناديق'];
       const canSettleRaw = u.can_settle_cash_box !== undefined ? u.can_settle_cash_box : u['تسوية الصندوق'];
+      const rawPin = String(u.pin_hash || u['رمز الدخول'] || '');
       const userObj: any = {
         name: safeString(u.name || u['الاسم'] || '', `مستخدم #${idx + 1}`, 'المستخدمون', 'الاسم'),
         role: u.role === 'admin' || u['الدور'] === 'مدير' ? 'admin' : 'cashier',
-        pin_hash: String(u.pin_hash || u['رمز الدخول'] || ''),
+        pin_hash: rawPin === '[محمي]' ? '' : rawPin,
         assigned_cash_box_id: assignedRaw !== undefined && assignedRaw !== null && assignedRaw !== '' ? Number(assignedRaw) : null,
         can_switch_cash_box: canSwitchRaw === undefined ? false : (canSwitchRaw === true || canSwitchRaw === 1 || canSwitchRaw === 'نعم'),
         can_transfer_between_boxes: canTransferRaw === undefined ? true : (canTransferRaw === true || canTransferRaw === 1 || canTransferRaw === 'نعم'),
@@ -1186,7 +1187,7 @@ export function convertJsonDatabaseToExcel(jsonData: any): XLSX.WorkBook {
       'المعرف': u.id,
       'الاسم': u.name,
       'الدور': u.role === 'admin' ? 'مدير' : 'كاشير',
-      'رمز الدخول': u.pin_hash || '',
+      'رمز الدخول': '[محمي]',
       'الصندوق المخصص': u.assigned_cash_box_id ?? '',
       'تبديل الصندوق': u.can_switch_cash_box ? 'نعم' : 'لا',
       'التحويل بين الصناديق': u.can_transfer_between_boxes ? 'نعم' : 'لا',

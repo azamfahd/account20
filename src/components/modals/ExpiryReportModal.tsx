@@ -179,7 +179,8 @@ export const ExpiryReportModal: React.FC<ExpiryReportModalProps> = ({
       ws['!dir'] = 'rtl';
       XLSX.utils.book_append_sheet(wb, ws, tabTitleMap[activeSubTab] || 'تقرير_الصلاحية');
 
-      const dateStr = new Date().toISOString().split('T')[0];
+      const { getLocalDateString } = await import('../../utils/sanitize');
+      const dateStr = getLocalDateString();
       await downloadWorkbook(wb, `تقرير_صلاحية_المخزون_${activeSubTab}_${dateStr}.xlsx`);
     } catch (err) {
       console.error('Export error:', err);
@@ -189,7 +190,8 @@ export const ExpiryReportModal: React.FC<ExpiryReportModalProps> = ({
   };
 
   // Export to PDF / Print
-  const handlePrintPDF = () => {
+  const handlePrintPDF = async () => {
+    const { escapeHtml, getLocalDateString } = await import('../../utils/sanitize');
     const tabNameArabic = 
       activeSubTab === 'critical7' ? 'المنتجات التي أوشكت صلاحيتها على الانتهاء (أقل من 7 أيام)' :
       activeSubTab === 'expired' ? 'المنتجات منتهية الصلاحية' :
@@ -200,22 +202,22 @@ export const ExpiryReportModal: React.FC<ExpiryReportModalProps> = ({
     element.innerHTML = `
       <div dir="rtl" style="font-family: Arial, sans-serif; padding: 25px; color: #1e293b;">
         <div style="text-align: center; border-bottom: 2px solid #cbd5e1; padding-bottom: 12px; margin-bottom: 20px;">
-          <h2 style="margin: 0 0 6px; font-size: 20px; color: #0f172a;">${tabNameArabic}</h2>
-          <p style="margin: 0; font-size: 11px; color: #64748b;">تاريخ التقرير: ${new Date().toLocaleString('ar-SA')} | إجمالي الأصناف: ${activeList.length}</p>
+          <h2 style="margin: 0 0 6px; font-size: 20px; color: #0f172a;">${escapeHtml(tabNameArabic)}</h2>
+          <p style="margin: 0; font-size: 11px; color: #64748b;">تاريخ التقرير: ${escapeHtml(new Date().toLocaleString('ar-SA'))} | إجمالي الأصناف: ${activeList.length}</p>
         </div>
 
         <div style="display: flex; gap: 15px; margin-bottom: 15px; background: #f8fafc; padding: 10px; border-radius: 8px; border: 1px solid #e2e8f0;">
           <div style="flex: 1; text-align: center;">
             <span style="font-size: 10px; color: #64748b; display: block;">عدد الأصناف</span>
-            <strong style="font-size: 14px; color: #0f172a;">${metrics.count}</strong>
+            <strong style="font-size: 14px; color: #0f172a;">${escapeHtml(metrics.count)}</strong>
           </div>
           <div style="flex: 1; text-align: center;">
             <span style="font-size: 10px; color: #64748b; display: block;">إجمالي القطع المتبقية</span>
-            <strong style="font-size: 14px; color: #0f172a;">${metrics.totalUnits}</strong>
+            <strong style="font-size: 14px; color: #0f172a;">${escapeHtml(metrics.totalUnits)}</strong>
           </div>
           <div style="flex: 1; text-align: center;">
             <span style="font-size: 10px; color: #b91c1c; display: block;">إجمالي قيمة التكلفة المعرضة للخسارة</span>
-            <strong style="font-size: 14px; color: #b91c1c;">${formatPrice(metrics.totalCost)}</strong>
+            <strong style="font-size: 14px; color: #b91c1c;">${escapeHtml(formatPrice(metrics.totalCost))}</strong>
           </div>
         </div>
 
@@ -247,12 +249,12 @@ export const ExpiryReportModal: React.FC<ExpiryReportModalProps> = ({
               return `
                 <tr style="background: ${rowBg};">
                   <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: center;">${idx + 1}</td>
-                  <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: right; font-weight: bold; color: ${isCrit ? '#b91c1c' : '#1e293b'};">${item.name}</td>
-                  <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: right;">${item.category || '-'}</td>
-                  <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: center; font-weight: bold;">${item.stock_quantity} ${item.unit || ''}</td>
-                  <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: center;">${item.expiration_date || '-'}</td>
-                  <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: center; font-weight: bold; color: ${isCrit ? '#dc2626' : '#d97706'};">${daysText}</td>
-                  <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: left;">${formatPrice((item.cost_price || 0) * (item.stock_quantity || 0))}</td>
+                  <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: right; font-weight: bold; color: ${isCrit ? '#b91c1c' : '#1e293b'};">${escapeHtml(item.name)}</td>
+                  <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: right;">${escapeHtml(item.category || '-')}</td>
+                  <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: center; font-weight: bold;">${escapeHtml(item.stock_quantity)} ${escapeHtml(item.unit || '')}</td>
+                  <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: center;">${escapeHtml(item.expiration_date || '-')}</td>
+                  <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: center; font-weight: bold; color: ${isCrit ? '#dc2626' : '#d97706'};">${escapeHtml(daysText)}</td>
+                  <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: left;">${escapeHtml(formatPrice((item.cost_price || 0) * (item.stock_quantity || 0)))}</td>
                 </tr>
               `;
             }).join('')}
@@ -261,7 +263,7 @@ export const ExpiryReportModal: React.FC<ExpiryReportModalProps> = ({
       </div>
     `;
 
-    const fileName = `تقرير_صلاحية_المخزون_${new Date().toISOString().split('T')[0]}.pdf`;
+    const fileName = `تقرير_صلاحية_المخزون_${getLocalDateString()}.pdf`;
     exportHtmlToPdfFile(element, fileName, {
       margin: 0.3,
       format: 'a4',

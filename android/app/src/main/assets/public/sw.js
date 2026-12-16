@@ -85,7 +85,7 @@ define(['./workbox-932c7012'], (function (workbox) { 'use strict';
     "revision": "ff79d4a5e43d65b3b56d2ee6d9f42467"
   }, {
     "url": "index.html",
-    "revision": "5a87999487bb7802d9a59bb4e559007f"
+    "revision": "156f18aeba9905c43e905b7dbc7cc41c"
   }, {
     "url": "icon.svg",
     "revision": "00d4b7713fc05c8160de1d0418c900bf"
@@ -177,16 +177,16 @@ define(['./workbox-932c7012'], (function (workbox) { 'use strict';
     "url": "assets/vendor-IUG7u1zV.js",
     "revision": null
   }, {
-    "url": "assets/vectorEngine-FGZKFg6_.js",
+    "url": "assets/vectorEngine-4BMuqmAU.js",
     "revision": null
   }, {
-    "url": "assets/trainingManager-ZYg-SRd9.js",
+    "url": "assets/trainingManager-8SEdL02D.js",
     "revision": null
   }, {
     "url": "assets/qr-scanner-CgynIvtM.js",
     "revision": null
   }, {
-    "url": "assets/printUtils-CQMxuiAf.js",
+    "url": "assets/printUtils-DN-kEY5w.js",
     "revision": null
   }, {
     "url": "assets/pdf-export-BZgaw7z5.js",
@@ -201,16 +201,16 @@ define(['./workbox-932c7012'], (function (workbox) { 'use strict';
     "url": "assets/math-engine-BjxkXGjk.js",
     "revision": null
   }, {
+    "url": "assets/index-DTUVwPNi.js",
+    "revision": null
+  }, {
     "url": "assets/index-DE6l_z3y.css",
     "revision": null
   }, {
-    "url": "assets/index-CY6KwCZ5.js",
+    "url": "assets/index-C_ASTj9o.js",
     "revision": null
   }, {
-    "url": "assets/index-CTpyHdyC.js",
-    "revision": null
-  }, {
-    "url": "assets/index-C3IYLITA.js",
+    "url": "assets/index-BD0OxfQC.js",
     "revision": null
   }, {
     "url": "assets/icons-npWXgGdy.js",
@@ -219,157 +219,157 @@ define(['./workbox-932c7012'], (function (workbox) { 'use strict';
     "url": "assets/firebase-C4E-gI7f.js",
     "revision": null
   }, {
-    "url": "assets/excelSync-CMSrnfwU.js",
+    "url": "assets/excelSync-C2-CnNey.js",
     "revision": null
   }, {
-    "url": "assets/encryptedBackup-CPk8B2E6.js",
+    "url": "assets/encryptedBackup-md3Z6RBV.js",
     "revision": null
   }, {
     "url": "assets/db-D8rY7Uk4.js",
     "revision": null
   }, {
-    "url": "assets/dataSanitizer-Dbk9yU-3.js",
+    "url": "assets/dataSanitizer-DETAVw49.js",
     "revision": null
   }, {
     "url": "assets/charts-CZQdZCJY.js",
     "revision": null
   }, {
-    "url": "assets/WithdrawModal-C_rmb6J0.js",
+    "url": "assets/WithdrawModal-COsAiuCj.js",
     "revision": null
   }, {
-    "url": "assets/VoucherModal-CvocO3Eq.js",
+    "url": "assets/VoucherModal-f7X5lD-x.js",
     "revision": null
   }, {
-    "url": "assets/VoucherCenterModal-DDtB4gjD.js",
+    "url": "assets/VoucherCenterModal-BMCCGhVB.js",
     "revision": null
   }, {
     "url": "assets/VisualModelsExtension-MpK-8ww9.js",
     "revision": null
   }, {
-    "url": "assets/SuppliersView-fGx7U54h.js",
+    "url": "assets/SuppliersView-C4vn881R.js",
     "revision": null
   }, {
-    "url": "assets/SupplierSummaryModal-C6yh7s-h.js",
+    "url": "assets/SupplierSummaryModal-B7k7SYxm.js",
     "revision": null
   }, {
-    "url": "assets/SupplierPaymentModal-NS45r5tL.js",
+    "url": "assets/SupplierPaymentModal-CTRV48KP.js",
     "revision": null
   }, {
-    "url": "assets/SupplierPaymentDetailsModal-CtfGNx4E.js",
+    "url": "assets/SupplierPaymentDetailsModal-B2ZszvHx.js",
     "revision": null
   }, {
-    "url": "assets/SupplierDetailsModal-BBtyUw2j.js",
+    "url": "assets/SupplierDetailsModal-CJqtuyju.js",
     "revision": null
   }, {
-    "url": "assets/StockTransferModal-v3yh9xJv.js",
+    "url": "assets/StockTransferModal-C3jXzDwC.js",
     "revision": null
   }, {
-    "url": "assets/SmartImport-DVAXJRF_.js",
+    "url": "assets/SmartImport-CMOMuUHi.js",
     "revision": null
   }, {
-    "url": "assets/SmartAnalytics-DeJcbQeD.js",
+    "url": "assets/SmartAnalytics-BKvdGTSu.js",
     "revision": null
   }, {
-    "url": "assets/SmartAdvisorModal-D-ugETrA.js",
+    "url": "assets/SmartAdvisorModal-Ctt-CMCg.js",
     "revision": null
   }, {
-    "url": "assets/SettleModal-C2uqpq3k.js",
+    "url": "assets/SettleModal-Dztd01Q3.js",
     "revision": null
   }, {
-    "url": "assets/SettingsView-BclJ3sxP.js",
+    "url": "assets/SettingsView-CapD7vaD.js",
     "revision": null
   }, {
-    "url": "assets/SecurityTeamView-wgug4o82.js",
+    "url": "assets/SecurityTeamView-CfApWNuc.js",
     "revision": null
   }, {
-    "url": "assets/SecureBackupModal-fkHGYoNQ.js",
+    "url": "assets/SecureBackupModal-CrEEInd8.js",
     "revision": null
   }, {
-    "url": "assets/SalesSummaryModal-BBaIm4MY.js",
+    "url": "assets/SalesSummaryModal-CM1FMMEh.js",
     "revision": null
   }, {
-    "url": "assets/ReceiptModal-CEUcemxc.js",
+    "url": "assets/ReceiptModal-ptXNF0pb.js",
     "revision": null
   }, {
-    "url": "assets/ProfitSummaryModal-4oxJJ-1Q.js",
+    "url": "assets/ProfitSummaryModal-DwXdTAvt.js",
     "revision": null
   }, {
-    "url": "assets/ProductsView-3ZrYd7n2.js",
+    "url": "assets/ProductsView-D7pljAGP.js",
     "revision": null
   }, {
-    "url": "assets/PosView-ETrbl1Aq.js",
+    "url": "assets/PosView-D6hRSZYc.js",
     "revision": null
   }, {
-    "url": "assets/PinVerificationModal-CZvg-7l2.js",
+    "url": "assets/PinVerificationModal-CPuhuSEB.js",
     "revision": null
   }, {
-    "url": "assets/OwnerDashboardModal-WkUQvdKl.js",
+    "url": "assets/OwnerDashboardModal-PgzMfaBr.js",
     "revision": null
   }, {
-    "url": "assets/NotesView-BGNYFWsA.js",
+    "url": "assets/NotesView-C1F0u6H-.js",
     "revision": null
   }, {
-    "url": "assets/NoteDetailsModal-Cut6tMxU.js",
+    "url": "assets/NoteDetailsModal-COFQlhIV.js",
     "revision": null
   }, {
-    "url": "assets/MonthlySalesDetailsModal-DgGCBem_.js",
+    "url": "assets/MonthlySalesDetailsModal-BoJDSKEj.js",
     "revision": null
   }, {
-    "url": "assets/InventoryDetailsModal-9q8RYxne.js",
+    "url": "assets/InventoryDetailsModal-BRK2wAVa.js",
     "revision": null
   }, {
-    "url": "assets/InstallAppModal-B0BUoHH9.js",
+    "url": "assets/InstallAppModal-CCGFJhKb.js",
     "revision": null
   }, {
     "url": "assets/HistoryView-DJV04DGh.js",
     "revision": null
   }, {
-    "url": "assets/GoogleAccountModal-DHHKgDEp.js",
+    "url": "assets/GoogleAccountModal-oMBgIFHG.js",
     "revision": null
   }, {
-    "url": "assets/ExpensesModal-DbZrG_lg.js",
+    "url": "assets/ExpensesModal-DlKtPtVE.js",
     "revision": null
   }, {
-    "url": "assets/ExcelSyncCenterModal-D5JLcBt9.js",
+    "url": "assets/ExcelSyncCenterModal-D9QZtdl0.js",
     "revision": null
   }, {
     "url": "assets/EditProductModal-DSmSa883.js",
     "revision": null
   }, {
-    "url": "assets/EditCustomerModal-CZzeoaT7.js",
+    "url": "assets/EditCustomerModal-Cm1Wq7VU.js",
     "revision": null
   }, {
-    "url": "assets/DecryptBackupModal-D9j_E8Pm.js",
+    "url": "assets/DecryptBackupModal-BQox9dsS.js",
     "revision": null
   }, {
-    "url": "assets/DataAuditReportModal-DOgov8Z3.js",
+    "url": "assets/DataAuditReportModal-bPdwykXG.js",
     "revision": null
   }, {
-    "url": "assets/DashboardView-Bi5GIOzy.js",
+    "url": "assets/DashboardView-UFWCm2kl.js",
     "revision": null
   }, {
-    "url": "assets/DailyLogModal-BiEXg3AH.js",
+    "url": "assets/DailyLogModal-89WWlfA9.js",
     "revision": null
   }, {
-    "url": "assets/CustomersView-B53OqtdF.js",
+    "url": "assets/CustomersView-DFsDotAG.js",
     "revision": null
   }, {
-    "url": "assets/CustomerStatementPrintModal-w1AH6Hqf.js",
+    "url": "assets/CustomerStatementPrintModal-Bt-sPc9N.js",
     "revision": null
   }, {
-    "url": "assets/CustomerReceivablesModal-K9k6o60E.js",
+    "url": "assets/CustomerReceivablesModal-g-Dd8V5a.js",
     "revision": null
   }, {
-    "url": "assets/CustomerPaymentModal-BQftzURI.js",
+    "url": "assets/CustomerPaymentModal-BDrJtowf.js",
     "revision": null
   }, {
-    "url": "assets/CustomerDetailsModal-Dt4xjExO.js",
+    "url": "assets/CustomerDetailsModal-BETVZL38.js",
     "revision": null
   }, {
-    "url": "assets/CustomerAdjustmentModal-Cq_Bi3R6.js",
+    "url": "assets/CustomerAdjustmentModal-DlG8ajYv.js",
     "revision": null
   }, {
-    "url": "assets/CashBoxManagerModal-CwbsFJTm.js",
+    "url": "assets/CashBoxManagerModal-QSPDy8ab.js",
     "revision": null
   }, {
     "url": "assets/Card-C8miA_5j.js",
@@ -378,16 +378,16 @@ define(['./workbox-932c7012'], (function (workbox) { 'use strict';
     "url": "assets/BarcodeScanner-DJGvporW.js",
     "revision": null
   }, {
-    "url": "assets/BackupOptionsModal-BkAcgiYb.js",
+    "url": "assets/BackupOptionsModal-Bnw5e-qj.js",
     "revision": null
   }, {
     "url": "assets/ApprovalInboxModal-CI59JDwX.js",
     "revision": null
   }, {
-    "url": "assets/AnomalyReviewModal-b8vJlS9s.js",
+    "url": "assets/AnomalyReviewModal-C0OBdAPE.js",
     "revision": null
   }, {
-    "url": "assets/AddSupplierModal-Df-z2rdl.js",
+    "url": "assets/AddSupplierModal-DYlQMPiG.js",
     "revision": null
   }, {
     "url": "assets/AddProductModal-mk16Wu59.js",
@@ -396,7 +396,7 @@ define(['./workbox-932c7012'], (function (workbox) { 'use strict';
     "url": "assets/AddNoteModal-CCl5OG13.js",
     "revision": null
   }, {
-    "url": "assets/AddCustomerModal-CHnaNJC_.js",
+    "url": "assets/AddCustomerModal-D40RjrJS.js",
     "revision": null
   }, {
     "url": "icon.png",

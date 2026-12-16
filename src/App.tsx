@@ -169,9 +169,13 @@ import {
   verifySaltedSecret,
   resetTrialPeriod,
   activateOwnerLifetime,
-  verifyOwnerMasterPasscode,
+  verifyOwnerMasterPasscodeServer,
+  getPinLockoutState,
+  recordPinFailure,
+  resetPinFailures,
   type WorkspaceEntitlement
 } from './utils/licensing';
+import { escapeHtml, getLocalDateString } from './utils/sanitize';
 import { useLiveQuery } from './hooks/useLiveQuery';
 import { 
   submitActivationRequest, 
@@ -695,10 +699,10 @@ export default function App() {
       });
     });
 
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = getLocalDateString();
     const yesterdayDate = new Date();
     yesterdayDate.setDate(yesterdayDate.getDate() - 1);
-    const yesterdayStr = yesterdayDate.toISOString().split('T')[0];
+    const yesterdayStr = getLocalDateString(yesterdayDate);
 
     const daysList = Object.keys(dayGroups).sort((a,b) => b.localeCompare(a)).map(key => {
       let niceLabel = key;
@@ -1119,13 +1123,16 @@ export default function App() {
   const [authenticatedUser, setAuthenticatedUser] = useState<any>(null);
   const [authenticatedEmail, setAuthenticatedEmail] = useState<string>('');
   const [isSuperOwnerLoggedIn, setIsSuperOwnerLoggedIn] = useState(false);
+  const [ownerSessionToken, setOwnerSessionToken] = useState<string>('');
+  const isCheckingOutRef = useRef<boolean>(false);
   const [googleAuthError, setGoogleAuthError] = useState<string>('');
   const isSuperOwnerUser = useMemo(() => {
     return Boolean(
-      authenticatedUser &&
-      (isSuperOwnerLoggedIn || isSuperOwner(authenticatedUser) || isSuperOwner(authenticatedEmail))
+      (authenticatedUser &&
+        (isSuperOwnerLoggedIn || isSuperOwner(authenticatedUser) || isSuperOwner(authenticatedEmail))) ||
+      (isSuperOwnerLoggedIn && Boolean(ownerSessionToken))
     );
-  }, [authenticatedUser, isSuperOwnerLoggedIn, authenticatedEmail]);
+  }, [authenticatedUser, isSuperOwnerLoggedIn, authenticatedEmail, ownerSessionToken]);
   const [hasPendingUpdate, setHasPendingUpdate] = useState(false);
   const [showUpdateBanner, setShowUpdateBanner] = useState(false);
   const [remoteAppConfig, setRemoteAppConfig] = useState<AppVersionConfig | null>(null);
@@ -1597,11 +1604,32 @@ export default function App() {
   const [autoBackupFileStatus, setAutoBackupFileStatus] = useState<{ exists: boolean, lastModified?: string, size?: number, path?: string } | null>(null);
   const [isBackupSyncing, setIsBackupSyncing] = useState(false);
 
+  const getBackupAuthHeaders = async (includeJson = false): Promise<Record<string, string> | null> => {
+    const headers: Record<string, string> = {};
+    if (includeJson) headers['Content-Type'] = 'application/json';
+    if (authenticatedUser && typeof authenticatedUser.getIdToken === 'function') {
+      try {
+        const token = await authenticatedUser.getIdToken();
+        if (token) {
+          headers['Authorization'] = `Bearer ${token}`;
+          return headers;
+        }
+      } catch {}
+    }
+    if (ownerSessionToken) {
+      headers['X-Owner-Session'] = ownerSessionToken;
+      return headers;
+    }
+    return null;
+  };
+
   const fetchBackupStatus = async () => {
     if (typeof window !== 'undefined' && (window as any).Capacitor?.isNativePlatform?.()) return;
     if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    const headers = await getBackupAuthHeaders(false);
+    if (!headers) return;
     try {
-      const res = await fetch('/api/backup/status');
+      const res = await fetch('/api/backup/status', { headers });
       if (res.ok) {
         const data = await res.json();
         setAutoBackupFileStatus(data);
@@ -1616,19 +1644,24 @@ export default function App() {
       fetchBackupStatus();
     }, 2500);
     return () => clearTimeout(timer);
-  }, []);
+  }, [authenticatedUser, ownerSessionToken]);
 
   // Debounced auto backup to disk on operations
   useEffect(() => {
     if (!isAutoBackupEnabled) return;
     if (typeof window !== 'undefined' && (window as any).Capacitor?.isNativePlatform?.()) return;
     if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    if (!authenticatedUser && !ownerSessionToken) return;
     if (products.length === 0 && customers.length === 0 && allSalesForCashBox.length === 0) return;
 
     const backupTimer = setTimeout(async () => {
+      const headers = await getBackupAuthHeaders(true);
+      if (!headers) return;
       try {
         setIsBackupSyncing(true);
-        const safeSettings = appSettings.filter(s => !isSystemLicensingKey(s.key));
+        const safeSettings = appSettings.filter(s => !isSystemLicensingKey(s.key) && s.key !== 'adminPin');
+        const rawUsers = db.appUsers ? await db.appUsers.toArray() : [];
+        const safeUsers = rawUsers.map(({ pin_hash: _p, password_hash: _pw, ...rest }) => rest);
         const data = {
           products,
           customers,
@@ -1643,7 +1676,7 @@ export default function App() {
           saleRefunds: db.saleRefunds ? await db.saleRefunds.toArray() : [],
           cashBoxes: db.cashBoxes ? await db.cashBoxes.toArray() : [],
           cashBoxTransfers: db.cashBoxTransfers ? await db.cashBoxTransfers.toArray() : [],
-          appUsers: db.appUsers ? await db.appUsers.toArray() : [],
+          appUsers: safeUsers,
           vouchers: db.vouchers ? await db.vouchers.toArray() : [],
           stockTransfers: db.stockTransfers ? await db.stockTransfers.toArray() : [],
           stockAllocations: db.stockAllocations ? await db.stockAllocations.toArray() : [],
@@ -1659,7 +1692,7 @@ export default function App() {
         };
         const response = await fetch('/api/backup', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers,
           body: JSON.stringify(data),
         });
         if (response.ok) {
@@ -1676,7 +1709,7 @@ export default function App() {
     }, 8000); // 8 seconds debounce of idle time prevents freezes during active typing/selling
 
     return () => clearTimeout(backupTimer);
-  }, [products, customers, suppliers, allSalesForCashBox, appSettings, notes, isAutoBackupEnabled]);
+  }, [products, customers, suppliers, allSalesForCashBox, appSettings, notes, isAutoBackupEnabled, authenticatedUser, ownerSessionToken]);
 
   useEffect(() => {
     const checkReminders = () => {
@@ -1753,7 +1786,7 @@ export default function App() {
     const pinSetting = appSettings.find(s => s.key === 'adminPin');
     if (pinSetting) {
       if (pinSetting.value && !isSHA256(pinSetting.value)) {
-        // Automatically migrate plaintext PIN to secure SHA-256 hash
+        // Automatically migrate plaintext PIN to salted PBKDF2-HMAC-SHA256 hash
         hashPIN(pinSetting.value).then(hashed => {
           db.settings.where('key').equals('adminPin').first().then(existing => {
             if (existing) {
@@ -1958,6 +1991,7 @@ export default function App() {
         workspaceId: workspaceEntitlement.workspaceId,
         workspaceCode: workspaceEntitlement.workspaceCode,
         subUserId: workspaceEntitlement.subUserId,
+        username: workspaceEntitlement.username,
         deviceID
       });
       if (!cancelled && !res.valid) {
@@ -2372,7 +2406,7 @@ export default function App() {
   useEffect(() => {
     if (products.length === 0) return;
 
-    const today = new Date().toISOString().split('T')[0];
+    const today = getLocalDateString();
     const lastAlert = localStorage.getItem('last_expiration_alert_date');
 
     if (lastAlert !== today) {
@@ -3046,14 +3080,15 @@ export default function App() {
   };
 
   const hashPIN = async (pin: string): Promise<string> => {
-    const msgBuffer = new TextEncoder().encode(pin);
-    const hashBuffer = await window.crypto.subtle.digest('SHA-256', msgBuffer);
-    const hashArray = Array.from(new Uint8Array(hashBuffer));
-    return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+    return hashSecretSalted(pin);
   };
 
   const isSHA256 = (str: string): boolean => {
-    return typeof str === 'string' && /^[a-f0-9]{64}$/i.test(str);
+    return typeof str === 'string' && (
+      str.startsWith('pbkdf2:') ||
+      /^[a-f0-9]{16,64}:[a-f0-9]{64}$/i.test(str) ||
+      /^[a-f0-9]{64}$/i.test(str)
+    );
   };
 
   const verifyPinMatches = async (input: string, storedHashOrPlain: string): Promise<boolean> => {
@@ -3136,6 +3171,7 @@ export default function App() {
     await signOutGoogle();
     setAuthenticatedUser(null);
     setAuthenticatedEmail('');
+    setOwnerSessionToken('');
     setIsSuperOwnerLoggedIn(false);
     showNotification('تم تسجيل الخروج من حساب Google بنجاح.', 'success');
   };
@@ -3197,8 +3233,9 @@ export default function App() {
     if (e) e.preventDefault();
     setOwnerPasscodeError('');
     const code = ownerPasscodeInput.trim();
-    if (!verifyOwnerMasterPasscode(code)) {
-      setOwnerPasscodeError('رمز المرور الخاص بالمالك غير صحيح! يرجى التأكد والمحاولة مجدداً.');
+    const verification = await verifyOwnerMasterPasscodeServer(code);
+    if (!verification.ok) {
+      setOwnerPasscodeError(verification.message || 'رمز المرور الخاص بالمالك غير صحيح! يرجى التأكد والمحاولة مجدداً.');
       return;
     }
     const res = activateOwnerLifetime(deviceID);
@@ -3213,11 +3250,13 @@ export default function App() {
       } catch (_) {}
       setActivationDetails(res.details);
       setIsActivated(true);
+      if (verification.ownerToken) {
+        setOwnerSessionToken(verification.ownerToken);
+      }
       setIsSuperOwnerLoggedIn(true);
-      setAuthenticatedEmail('azamfahd25@gmail.com');
       setShowOwnerPasscodeModal(false);
       setOwnerPasscodeInput('');
-      showNotification('👑 مرحباً بك يا أستاذ عزام! تم تفعيل هذا الجهاز كمالك للنظام ومدى الحياة وفتح كافة الصلاحيات.', 'success');
+      showNotification('👑 تم التحقق من المالك وتفعيل هذا الجهاز بنجاح وفتح كافة الصلاحيات.', 'success');
       setShowOwnerModal(true);
     } else {
       setOwnerPasscodeError('تعذر تفعيل الترخيص في الخزينة.');
@@ -3230,6 +3269,13 @@ export default function App() {
       setIsInTrial(true);
       setTrialDaysLeft(7);
       showNotification('🚀 تم بدء فترة تجريبية مجانية جديدة لمدة 7 أيام! مرحباً بك في البرنامج.', 'success');
+    } else {
+      showNotification(
+        res.reason === 'trial_expired'
+          ? 'انتهت الفترة التجريبية المجانية على هذا الجهاز — يرجى التفعيل أو تسجيل الدخول بحساب Google.'
+          : 'تم استنفاد الفترة التجريبية المجانية بالفعل على هذا الجهاز.',
+        'error'
+      );
     }
   };
 
@@ -3371,17 +3417,28 @@ export default function App() {
 
   const handleDisconnectWorkspace = async () => {
     setConfirmAction({
-      title: 'فصل الارتباط السحابي بمساحة العمل',
-      message: 'هل تريد فصل ارتباط هذا الجهاز الفرعي بمساحة العمل السحابية؟ سيتطلب ذلك إعادة الدخول أو تفعيل الجهاز.',
+      title: 'إيقاف وفصل التخزين السحابي وإعادة الضبط',
+      message: 'هل تريد إيقاف وفصل الارتباط السحابي بمساحة العمل وإعادة ضبط إعدادات المزامنة؟ سيعود التطبيق للوضع المحلي المستقل مع الاحتفاظ بكافة بياناتك المحلية بأمان.',
       onConfirm: async () => {
-        await clearWorkspaceEntitlement();
-        setWorkspaceEntitlement(null);
-        setSessionActiveUser(null);
-        const vault = await initializeLicensingVault();
-        setIsActivated(vault.isActivated);
-        setActivationDaysLeft(vault.activationDaysLeft);
+        try {
+          await clearWorkspaceEntitlement();
+          setWorkspaceEntitlement(null);
+          setWorkspaceMeta(null);
+          setSessionActiveUser(null);
+          if (typeof localStorage !== 'undefined') {
+            localStorage.removeItem('__SYS_PRIMARY_WORKSPACE_META__');
+            localStorage.removeItem('__WS_PENDING_SYNC_QUEUE__');
+            localStorage.removeItem('__WS_APPLIED_LEDGER_IDS__');
+          }
+          const vault = await initializeLicensingVault();
+          setIsActivated(vault.isActivated);
+          setActivationDaysLeft(vault.activationDaysLeft);
+          showNotification('تم إيقاف وفصل التخزين السحابي وإعادة ضبط النظام بنجاح ☁️', 'success');
+        } catch (err) {
+          console.error("Disconnect workspace error:", err);
+          showNotification('حدث خطأ أثناء فصل التخزين السحابي', 'error');
+        }
         setConfirmAction(null);
-        showNotification('تم فصل الارتباط السحابي بنجاح.', 'success');
       }
     });
   };
@@ -3389,10 +3446,13 @@ export default function App() {
   const handleDeactivateApp = async () => {
     setConfirmAction({
       title: 'إلغاء تفعيل الترخيص',
-      message: '⚠️ تنبيه هام: هل أنت متأكد من إلغاء تفعيل هذا الترخيص؟ سيتم إخراجك للنسخة التجريبية ولا يمكنك استخدام الميزات المدفوعة إلا بتفعيل جديد.',
+      message: '⚠️ تنبيه هام: هل أنت متأكد من إلغاء تفعيل هذا الترخيص ومساحة العمل المرتبطة؟ سيتم إخراجك للنسخة التجريبية.',
       onConfirm: async () => {
         try {
           deactivateLicenseInVault();
+          await clearWorkspaceEntitlement();
+          setWorkspaceEntitlement(null);
+          setWorkspaceMeta(null);
           const existing = await db.settings.where('key').equals('activationDetails').first();
           if (existing && existing.id) {
             await db.settings.delete(existing.id);
@@ -3400,10 +3460,47 @@ export default function App() {
           setActivationDetails(null);
           setIsActivated(false);
           setActivationDaysLeft(null);
-          showNotification('تم إلغاء تفعيل الترخيص الحالي بنجاح', 'success');
+          showNotification('تم إلغاء تفعيل الترخيص ومساحة العمل بنجاح', 'success');
         } catch (err) {
           console.error("Failed to deactivate license:", err);
           showNotification('حدث خطأ أثناء إلغاء التفعيل', 'error');
+        }
+        setConfirmAction(null);
+      }
+    });
+  };
+
+  const handleDeleteCloudWorkspace = async () => {
+    const wsId = workspaceMeta?.workspaceId || workspaceEntitlement?.workspaceId;
+    const wsCode = workspaceMeta?.workspaceCode || workspaceEntitlement?.workspaceCode;
+
+    setConfirmAction({
+      title: 'حذف وتصفية التخزين السحابي نهائياً',
+      message: '⚠️ تحذير خطير: هل أنت متأكد من حذف وتصفية التخزين السحابي المرتبط بهذا الحساب نهائياً من الخادم؟ سيؤدي ذلك لمسح مساحة العمل السحابية ومجلد الفروع والبدء من جديد.',
+      onConfirm: async () => {
+        try {
+          if (wsId) {
+            const { deleteCloudWorkspace } = await import('./services/workspaceCloud');
+            await deleteCloudWorkspace(wsId, wsCode);
+          }
+          await clearWorkspaceEntitlement();
+          setWorkspaceEntitlement(null);
+          setWorkspaceMeta(null);
+          setAuthenticatedUser(null);
+          setSessionActiveUser(null);
+          deactivateLicenseInVault();
+          if (typeof localStorage !== 'undefined') {
+            localStorage.removeItem('__SYS_PRIMARY_WORKSPACE_META__');
+            localStorage.removeItem('__WS_PENDING_SYNC_QUEUE__');
+            localStorage.removeItem('__WS_APPLIED_LEDGER_IDS__');
+          }
+          const vault = await initializeLicensingVault();
+          setIsActivated(vault.isActivated);
+          setActivationDaysLeft(vault.activationDaysLeft);
+          showNotification('تم حذف وتصفية التخزين السحابي وإعادة ضبط النظام بنجاح 🗑️✨', 'success');
+        } catch (err: any) {
+          console.error('Delete cloud workspace error:', err);
+          showNotification(err?.message || 'حدث خطأ أثناء حذف التخزين السحابي', 'error');
         }
         setConfirmAction(null);
       }
@@ -5507,6 +5604,17 @@ export default function App() {
             // Delete from local DB
             await db.products.delete(id);
           });
+
+          const wsId = workspaceMeta?.workspaceId || workspaceEntitlement?.workspaceId;
+          if (wsId) {
+            const { deleteWorkspaceEntityCloud } = await import('./services/workspaceCloud');
+            deleteWorkspaceEntityCloud({
+              workspaceId: wsId,
+              collectionName: 'products_snapshot',
+              docId: String(id),
+              recordLabel: productToDelete?.name
+            });
+          }
           
           showNotification('تم حذف المنتج وتسجيل الحركة');
         } catch (err) {
@@ -5533,6 +5641,16 @@ export default function App() {
           await db.customers.delete(id);
           if (showCustomerDetails && showCustomerDetails.id === id) {
             setShowCustomerDetails(null);
+          }
+          const wsId = workspaceMeta?.workspaceId || workspaceEntitlement?.workspaceId;
+          if (wsId && cust) {
+            const { deleteWorkspaceEntityCloud } = await import('./services/workspaceCloud');
+            deleteWorkspaceEntityCloud({
+              workspaceId: wsId,
+              collectionName: 'customers_snapshot',
+              docId: String(id),
+              recordLabel: cust.name
+            });
           }
           showNotification('تم حذف العميل بنجاح');
         } catch (err) {
@@ -5920,16 +6038,20 @@ export default function App() {
         setPinModal(p => {
           const newVal = p.inputVal + e.key;
           if (newVal.length > 32) return p;
-          
-          // Instant auto-unlock upon correct PIN match
+
+          // Instant auto-unlock upon correct PIN match (only if not locked out)
           if (p.actionType !== 'setup_first') {
-            verifyPinMatches(newVal, adminPin).then(isMatch => {
-              if (isMatch && !pinModalSucceededRef.current) {
-                setTimeout(() => {
-                  completePinSuccessOnce(p.onSuccess);
-                }, 30);
-              }
-            });
+            const lockState = getPinLockoutState('admin_pin');
+            if (!lockState.isLockedOut) {
+              verifyPinMatches(newVal, adminPin).then(isMatch => {
+                if (isMatch && !pinModalSucceededRef.current) {
+                  resetPinFailures('admin_pin');
+                  setTimeout(() => {
+                    completePinSuccessOnce(p.onSuccess);
+                  }, 30);
+                }
+              });
+            }
           }
           return { ...p, inputVal: newVal, error: '' };
         });
@@ -5945,14 +6067,28 @@ export default function App() {
           }
           updateAdminPin(pinModal.inputVal);
           updatePermissionsEnabled(true);
+          resetPinFailures('admin_pin');
           showNotification('🔑 تم تعيين رمز أمان المدير وتفعيل نظام الحماية بنجاح!');
           completePinSuccessOnce(pinModal.onSuccess);
         } else {
+          const lockState = getPinLockoutState('admin_pin');
+          if (lockState.isLockedOut) {
+            setPinModal(p => ({ ...p, error: `⏳ تم إيقاف التحقق مؤقتاً لكثرة المحاولات الخاطئة. انتظر ${lockState.remainingSeconds} ثانية.` }));
+            return;
+          }
           verifyPinMatches(pinModal.inputVal, adminPin).then(isMatch => {
             if (isMatch) {
+              resetPinFailures('admin_pin');
               completePinSuccessOnce(pinModal.onSuccess);
             } else {
-              setPinModal(p => ({ ...p, error: '❌ رمز المرور غير صحيح! الرجاء المحاولة مرة أخرى.' }));
+              const nextLock = recordPinFailure('admin_pin');
+              setPinModal(p => ({
+                ...p,
+                inputVal: '',
+                error: nextLock.isLockedOut
+                  ? `⛔ محاولات خاطئة متكررة! تم القفل لمدة ${nextLock.remainingSeconds} ثانية.`
+                  : '❌ رمز المرور غير صحيح! الرجاء المحاولة مرة أخرى.'
+              }));
             }
           });
         }
@@ -5969,7 +6105,13 @@ export default function App() {
   const exportData = async () => {
     try {
       const allSettings = await db.settings.toArray();
-      const safeSettings = allSettings.filter(s => !isSystemLicensingKey(s.key));
+      const safeSettings = allSettings.filter(s => !isSystemLicensingKey(s.key) && s.key !== 'adminPin');
+      const rawUsers = db.appUsers ? await db.appUsers.toArray() : [];
+      const sanitizedUsers = rawUsers.map(({ pin_hash: _p, password_hash: _pw, ...rest }) => ({
+        ...rest,
+        pin_hash: '',
+        password_hash: '',
+      }));
 
       const data = {
         products: await db.products.toArray(),
@@ -5988,7 +6130,7 @@ export default function App() {
         saleRefunds: db.saleRefunds ? await db.saleRefunds.toArray() : [],
         cashBoxes: db.cashBoxes ? await db.cashBoxes.toArray() : [],
         cashBoxTransfers: db.cashBoxTransfers ? await db.cashBoxTransfers.toArray() : [],
-        appUsers: db.appUsers ? await db.appUsers.toArray() : [],
+        appUsers: sanitizedUsers,
         vouchers: db.vouchers ? await db.vouchers.toArray() : [],
         stockTransfers: db.stockTransfers ? await db.stockTransfers.toArray() : [],
         stockAllocations: db.stockAllocations ? await db.stockAllocations.toArray() : [],
@@ -6000,7 +6142,7 @@ export default function App() {
         aiTrainingData: db.aiTrainingData ? await db.aiTrainingData.toArray() : []
       };
       const jsonString = JSON.stringify(data, null, 2);
-      const fileName = `${storeName || 'المتجر'}_بيانات_${new Date().toISOString().split('T')[0]}.json`;
+      const fileName = `${storeName || 'المتجر'}_بيانات_${getLocalDateString()}.json`;
 
       const blob = new Blob([jsonString], { type: 'application/json;charset=utf-8' });
       const res = await saveFileToDevice(blob, fileName, 'application/json');
@@ -6125,9 +6267,16 @@ export default function App() {
   };
 
   const forceLocalDiskBackup = async () => {
+    const headers = await getBackupAuthHeaders(true);
+    if (!headers) {
+      showNotification('يرجى تسجيل الدخول بحساب Google أولاً لتنفيذ النسخ الاحتياطي الآمن على الخادم.', 'error');
+      return;
+    }
     try {
       setIsBackupSyncing(true);
-      const safeSettings = appSettings.filter(s => !isSystemLicensingKey(s.key));
+      const safeSettings = appSettings.filter(s => !isSystemLicensingKey(s.key) && s.key !== 'adminPin');
+      const rawUsers = db.appUsers ? await db.appUsers.toArray() : [];
+      const safeUsers = rawUsers.map(({ pin_hash: _p, password_hash: _pw, ...rest }) => rest);
       const data = {
         products,
         customers,
@@ -6142,7 +6291,7 @@ export default function App() {
         saleRefunds: db.saleRefunds ? await db.saleRefunds.toArray() : [],
         cashBoxes: db.cashBoxes ? await db.cashBoxes.toArray() : [],
         cashBoxTransfers: db.cashBoxTransfers ? await db.cashBoxTransfers.toArray() : [],
-        appUsers: db.appUsers ? await db.appUsers.toArray() : [],
+        appUsers: safeUsers,
         inventoryLogs: db.inventoryLogs ? await db.inventoryLogs.toArray() : [],
         settings: safeSettings,
         notes,
@@ -6155,7 +6304,7 @@ export default function App() {
       };
       const response = await fetch('/api/backup', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify(data),
       });
       if (response.ok) {
@@ -6176,60 +6325,94 @@ export default function App() {
     verifyAdminPermission('reset_database', () => {
       setConfirmAction({
         title: 'إعادة ضبط البرنامج (تصفير البيانات)',
-        message: 'هل أنت متأكد من مسح كافة سجلات المبيعات والمنتجات والزبائن والمصروفات؟ (ملاحظة: ترخيص البرنامج ومفتاح الجهاز ورمز الحماية سيبقون محفوظين ومحميين بالكامل ولن يتأثروا 🔒).',
+        message: 'هل تريد مسح كافة سجلات المبيعات والمنتجات والزبائن محلياً؟ يمكنك اختيار (تصفير محلي فقط) أو (تصفير محلي مع حذف التخزين السحابي المرتبط نهائياً).',
+        confirmLabel: 'تصفير محلي فقط 💾',
+        secondaryLabel: 'تصفير محلي + حذف التخزين السحابي نهائياً 🗑️',
         onConfirm: async () => {
-        await db.transaction('rw', [
-          db.products, 
-          db.customers, 
-          db.suppliers, 
-          db.supplierPayments, 
-          db.sales, 
-          db.saleItems, 
-          db.debts, 
-          db.expenses,
-          db.salesSettlements,
-          db.cashWithdrawals,
-          db.saleRefunds,
-          db.cashBoxes,
-          db.cashBoxTransfers,
-          db.appUsers,
-          db.inventoryLogs, 
-          db.settings, 
-          db.notes
-        ], async () => {
-          await db.products.clear();
-          await db.customers.clear();
-          await db.suppliers.clear();
-          if (db.supplierPayments) await db.supplierPayments.clear();
-          await db.sales.clear();
-          if (db.saleItems) await db.saleItems.clear();
-          if (db.debts) await db.debts.clear();
-          if (db.expenses) await db.expenses.clear();
-          if (db.salesSettlements) await db.salesSettlements.clear();
-          if (db.cashWithdrawals) await db.cashWithdrawals.clear();
-          if (db.saleRefunds) await db.saleRefunds.clear();
-          if (db.cashBoxes) await db.cashBoxes.clear();
-          if (db.cashBoxTransfers) await db.cashBoxTransfers.clear();
-          if (db.appUsers) await db.appUsers.clear();
-          if (db.inventoryLogs) await db.inventoryLogs.clear();
-          if (db.notes) await db.notes.clear();
-          // Delete business settings only, strictly preserve licensing and core identity settings
-          await db.settings.filter(s => 
-            s.key !== 'isFirstRun' && 
-            s.key !== 'storeName' && 
-            s.key !== 'adminPin' && 
-            !isSystemLicensingKey(s.key)
-          ).delete();
-        });
-        await ensureDefaultMainCashBox();
-        setSessionActiveUser(null);
-        setSelectedCashBoxId(null);
-        showNotification('تم تصفير بيانات البرنامج بنجاح مع الحفاظ الكامل على الترخيص وهوية الجهاز 🔒', 'success');
-        setTimeout(() => window.location.reload(), 1000);
+          await executeLocalReset(false);
+        },
+        onSecondaryConfirm: async () => {
+          await executeLocalReset(true);
+        }
+      });
+    }, '⚠️ تصفية وإعادة ضبط البيانات');
+  };
+
+  const executeLocalReset = async (deleteCloud: boolean) => {
+    try {
+      if (deleteCloud) {
+        const wsId = workspaceMeta?.workspaceId || workspaceEntitlement?.workspaceId;
+        const wsCode = workspaceMeta?.workspaceCode || workspaceEntitlement?.workspaceCode;
+        if (wsId) {
+          const { deleteCloudWorkspace } = await import('./services/workspaceCloud');
+          await deleteCloudWorkspace(wsId, wsCode);
+        }
       }
-    });
-  }, '⚠️ تصفية وإعادة ضبط البيانات');
-};
+
+      await db.transaction('rw', [
+        db.products, 
+        db.customers, 
+        db.suppliers, 
+        db.supplierPayments, 
+        db.sales, 
+        db.saleItems, 
+        db.debts, 
+        db.expenses,
+        db.salesSettlements,
+        db.cashWithdrawals,
+        db.saleRefunds,
+        db.cashBoxes,
+        db.cashBoxTransfers,
+        db.appUsers,
+        db.inventoryLogs, 
+        db.settings, 
+        db.notes
+      ], async () => {
+        await db.products.clear();
+        await db.customers.clear();
+        await db.suppliers.clear();
+        if (db.supplierPayments) await db.supplierPayments.clear();
+        await db.sales.clear();
+        if (db.saleItems) await db.saleItems.clear();
+        if (db.debts) await db.debts.clear();
+        if (db.expenses) await db.expenses.clear();
+        if (db.salesSettlements) await db.salesSettlements.clear();
+        if (db.cashWithdrawals) await db.cashWithdrawals.clear();
+        if (db.saleRefunds) await db.saleRefunds.clear();
+        if (db.cashBoxes) await db.cashBoxes.clear();
+        if (db.cashBoxTransfers) await db.cashBoxTransfers.clear();
+        if (db.appUsers) await db.appUsers.clear();
+        if (db.inventoryLogs) await db.inventoryLogs.clear();
+        if (db.notes) await db.notes.clear();
+        await db.settings.filter(s => 
+          s.key !== 'isFirstRun' && 
+          s.key !== 'storeName' && 
+          s.key !== 'adminPin' && 
+          !isSystemLicensingKey(s.key)
+        ).delete();
+      });
+
+      await clearWorkspaceEntitlement();
+      setWorkspaceEntitlement(null);
+      setWorkspaceMeta(null);
+      if (typeof localStorage !== 'undefined') {
+        localStorage.removeItem('__SYS_PRIMARY_WORKSPACE_META__');
+        localStorage.removeItem('__WS_PENDING_SYNC_QUEUE__');
+        localStorage.removeItem('__WS_APPLIED_LEDGER_IDS__');
+      }
+
+      await ensureDefaultMainCashBox();
+      setSessionActiveUser(null);
+      setSelectedCashBoxId(null);
+      showNotification(deleteCloud ? 'تم تصفير البيانات المحلية وحذف التخزين السحابي وإعادة الضبط بنجاح 🗑️✨' : 'تم تصفير البيانات المحلية بنجاح مع الاحتفاظ بالترخيص والبيانات السحابية 🔒', 'success');
+      setConfirmAction(null);
+      setTimeout(() => window.location.reload(), 1000);
+    } catch (err: any) {
+      console.error('Reset database error:', err);
+      showNotification(err?.message || 'حدث خطأ أثناء إعادة الضبط', 'error');
+      setConfirmAction(null);
+    }
+  };
 
   const printReceipt = async (sale: any) => {
     try {
@@ -6293,13 +6476,13 @@ export default function App() {
     element.innerHTML = `
       <div dir="rtl" style="font-family: 'Cairo', Arial, sans-serif; padding: 30px; color: #1e293b;">
         <div style="text-align: center; border-bottom: 3px double #000; margin-bottom: 25px; padding-bottom: 12px;">
-          <h1 style="margin: 0; font-size: 24px; color: #047857;">${storeName} - كشف حساب</h1>
-          <p style="margin: 4px 0 0 0; font-size: 13px; color: #64748b;">${label}</p>
-          <p style="margin: 4px 0 0 0; font-size: 11px; color: #94a3b8;">تاريخ الإصدار: ${formatDateTimeWithDay(new Date())}</p>
+          <h1 style="margin: 0; font-size: 24px; color: #047857;">${escapeHtml(storeName)} - كشف حساب</h1>
+          <p style="margin: 4px 0 0 0; font-size: 13px; color: #64748b;">${escapeHtml(label)}</p>
+          <p style="margin: 4px 0 0 0; font-size: 11px; color: #94a3b8;">تاريخ الإصدار: ${escapeHtml(formatDateTimeWithDay(new Date()))}</p>
         </div>
         <div style="display: flex; justify-content: space-between; margin-bottom: 20px; font-size: 14px; background: #f8fafc; padding: 12px; border-radius: 8px;">
-          <div><strong>الزبون:</strong> ${customer.name}</div>
-          <div><strong>الهاتف:</strong> ${customer.phone || 'غير مسجل'}</div>
+          <div><strong>الزبون:</strong> ${escapeHtml(customer.name)}</div>
+          <div><strong>الهاتف:</strong> ${escapeHtml(customer.phone || 'غير مسجل')}</div>
         </div>
         <table style="width: 100%; border-collapse: collapse; font-size: 12px;">
           <thead>
@@ -6323,28 +6506,28 @@ export default function App() {
                     const items = typeof entry.items === 'string' ? JSON.parse(entry.items) : entry.items;
                     if (Array.isArray(items) && items.length > 0) {
                       itemsHtml = `<div style="font-size: 10px; color: #64748b; margin-top: 3px;">
-                        الأصناف: ${items.map((item: any) => `${item.name}${item.quantity > 1 ? ` (×${item.quantity})` : ''}`).join('، ')}
+                        الأصناف: ${items.map((item: any) => `${escapeHtml(item.name)}${item.quantity > 1 ? ` (×${escapeHtml(item.quantity)})` : ''}`).join('، ')}
                       </div>`;
                     }
                   } catch (e) {}
                 }
-                title = 'فاتورة مشتريات #' + entry.id + itemsHtml;
-                debit = `${entry.total_amount} ${currency}`;
+                title = `فاتورة مشتريات #${escapeHtml(entry.id)}${itemsHtml}`;
+                debit = `${escapeHtml(entry.total_amount)} ${escapeHtml(currency)}`;
               } else {
                 if (entry.amount === 0) {
-                  title = entry.notes || 'ملاحظة عامة';
+                  title = escapeHtml(entry.notes || 'ملاحظة عامة');
                 } else if (entry.type === 'purchase') {
-                  title = entry.notes ? `زيادة مديونية: ${entry.notes}` : 'زيادة مديونية';
-                  debit = `${entry.amount} ${currency}`;
+                  title = entry.notes ? `زيادة مديونية: ${escapeHtml(entry.notes)}` : 'زيادة مديونية';
+                  debit = `${escapeHtml(entry.amount)} ${escapeHtml(currency)}`;
                 } else {
-                  title = entry.notes ? `دفعة: ${entry.notes}` : 'سداد مبلغ';
-                  credit = `${entry.amount} ${currency}`;
+                  title = entry.notes ? `دفعة: ${escapeHtml(entry.notes)}` : 'سداد مبلغ';
+                  credit = `${escapeHtml(entry.amount)} ${escapeHtml(currency)}`;
                 }
               }
 
               return `
                 <tr>
-                  <td style="border: 1px solid #e2e8f0; padding: 8px; text-align: right; white-space: nowrap;">${formatDateWithDay(entry.created_at)}</td>
+                  <td style="border: 1px solid #e2e8f0; padding: 8px; text-align: right; white-space: nowrap;">${escapeHtml(formatDateWithDay(entry.created_at))}</td>
                   <td style="border: 1px solid #e2e8f0; padding: 8px; text-align: right;">${title}</td>
                   <td style="border: 1px solid #e2e8f0; padding: 8px; text-align: right; font-weight: bold; color: ${debit !== '-' ? '#dc2626' : '#94a3b8'};">${debit}</td>
                   <td style="border: 1px solid #e2e8f0; padding: 8px; text-align: right; font-weight: bold; color: ${credit !== '-' ? '#059669' : '#94a3b8'};">${credit}</td>
@@ -6354,17 +6537,17 @@ export default function App() {
           </tbody>
         </table>
         <div style="margin-top: 25px; float: left; width: 280px; background: #f8fafc; padding: 14px; border-radius: 8px; border: 1px solid #e2e8f0;">
-          <div style="display: flex; justify-content: space-between; padding: 4px 0; font-size: 12px;"><span>إجمالي المشتريات:</span> <span style="font-weight: bold;">${statsToRender.totalPurchased} ${currency}</span></div>
-          <div style="display: flex; justify-content: space-between; padding: 4px 0; font-size: 12px;"><span>إجمالي المدفوعات:</span> <span style="font-weight: bold; color: #059669;">${statsToRender.totalPaid} ${currency}</span></div>
+          <div style="display: flex; justify-content: space-between; padding: 4px 0; font-size: 12px;"><span>إجمالي المشتريات:</span> <span style="font-weight: bold;">${escapeHtml(statsToRender.totalPurchased)} ${escapeHtml(currency)}</span></div>
+          <div style="display: flex; justify-content: space-between; padding: 4px 0; font-size: 12px;"><span>إجمالي المدفوعات:</span> <span style="font-weight: bold; color: #059669;">${escapeHtml(statsToRender.totalPaid)} ${escapeHtml(currency)}</span></div>
           <div style="display: flex; justify-content: space-between; padding: 8px 0 0 0; font-weight: bold; font-size: 14px; border-top: 2px solid #cbd5e1; margin-top: 8px;">
             <span>الرصيد المتبقي:</span> 
-            <span style="color: ${customer.balance > 0 ? '#dc2626' : customer.balance < 0 ? '#059669' : '#475569'};">${customer.balance} ${currency}</span>
+            <span style="color: ${customer.balance > 0 ? '#dc2626' : customer.balance < 0 ? '#059669' : '#475569'};">${escapeHtml(customer.balance)} ${escapeHtml(currency)}</span>
           </div>
         </div>
       </div>
     `;
     
-    const fileName = `كشف_حساب_${customer.name}_${new Date().toISOString().split('T')[0]}.pdf`;
+    const fileName = `كشف_حساب_${customer.name}_${getLocalDateString()}.pdf`;
     exportHtmlToPdfFile(element, fileName, {
       margin: 0.4,
       format: 'a4',
@@ -6378,8 +6561,8 @@ export default function App() {
     element.innerHTML = `
       <div dir="rtl" style="font-family: Arial, sans-serif; padding: 30px;">
         <div style="text-align: center; border-bottom: 3px double #000; margin-bottom: 30px; padding-bottom: 10px;">
-          <h1>${storeName} - تقرير المخزون</h1>
-          <p>تاريخ الإصدار: ${formatDateTimeWithDay(new Date())}</p>
+          <h1>${escapeHtml(storeName)} - تقرير المخزون</h1>
+          <p>تاريخ الإصدار: ${escapeHtml(formatDateTimeWithDay(new Date()))}</p>
         </div>
         <table style="width: 100%; border-collapse: collapse;">
           <thead>
@@ -6394,11 +6577,11 @@ export default function App() {
           <tbody>
             ${allProducts.map(p => `
               <tr>
-                <td style="border: 1px solid #000; padding: 8px; text-align: right;">${p.name}</td>
-                <td style="border: 1px solid #000; padding: 8px; text-align: right;">${p.category}</td>
-                <td style="border: 1px solid #000; padding: 8px; text-align: right;">${p.cost_price} ${currency}</td>
-                <td style="border: 1px solid #000; padding: 8px; text-align: right;">${p.sale_price} ${currency}</td>
-                <td style="border: 1px solid #000; padding: 8px; text-align: right;">${p.stock_quantity}</td>
+                <td style="border: 1px solid #000; padding: 8px; text-align: right;">${escapeHtml(p.name)}</td>
+                <td style="border: 1px solid #000; padding: 8px; text-align: right;">${escapeHtml(p.category)}</td>
+                <td style="border: 1px solid #000; padding: 8px; text-align: right;">${escapeHtml(p.cost_price)} ${escapeHtml(currency)}</td>
+                <td style="border: 1px solid #000; padding: 8px; text-align: right;">${escapeHtml(p.sale_price)} ${escapeHtml(currency)}</td>
+                <td style="border: 1px solid #000; padding: 8px; text-align: right;">${escapeHtml(p.stock_quantity)}</td>
               </tr>
             `).join('')}
           </tbody>
@@ -6406,7 +6589,7 @@ export default function App() {
       </div>
     `;
     
-    const fileName = `تقرير_المخزون_${new Date().toISOString().split('T')[0]}.pdf`;
+    const fileName = `تقرير_المخزون_${getLocalDateString()}.pdf`;
     exportHtmlToPdfFile(element, fileName, {
       margin: 0.5,
       format: 'letter',
@@ -7076,15 +7259,15 @@ export default function App() {
     let customerStr = '';
     if (selectedCustomer) {
       const cust = customers.find(c => c.id === selectedCustomer);
-      if (cust) customerStr = `<div style="margin-bottom: 10px; font-size: 12px;"><strong>الزبون:</strong> ${cust.name}</div>`;
+      if (cust) customerStr = `<div style="margin-bottom: 10px; font-size: 12px;"><strong>الزبون:</strong> ${escapeHtml(cust.name)}</div>`;
     }
 
     return `
       <div dir="rtl" style="font-family: 'Cairo', Arial, sans-serif; padding: 20px; color: #000; width: 100%; max-width: 400px; margin: 0 auto; background: #fff;">
         <div style="text-align: center; border-bottom: 2px dashed #000; margin-bottom: 15px; padding-bottom: 10px;">
-          <h2 style="margin: 0 0 5px 0;">${storeName}</h2>
+          <h2 style="margin: 0 0 5px 0;">${escapeHtml(storeName)}</h2>
           <div style="font-size: 12px; margin-bottom: 5px; font-weight: bold;">فاتورة مبدئية / سلة مشتريات</div>
-          <div style="font-size: 11px;">تاريخ: ${dateStr}</div>
+          <div style="font-size: 11px;">تاريخ: ${escapeHtml(dateStr)}</div>
         </div>
         ${customerStr}
         <table style="width: 100%; border-collapse: collapse; margin-top: 15px; font-size: 12px;">
@@ -7098,16 +7281,16 @@ export default function App() {
           <tbody>
             ${cart.map(item => `
               <tr>
-                <td style="padding: 5px 0; text-align: right;">${item.name}</td>
-                <td style="padding: 5px 0; text-align: center; font-family: monospace;">${item.quantity}</td>
-                <td style="padding: 5px 0; text-align: left; font-family: monospace;">${formatPrice(item.price * item.quantity)}</td>
+                <td style="padding: 5px 0; text-align: right;">${escapeHtml(item.name)}</td>
+                <td style="padding: 5px 0; text-align: center; font-family: monospace;">${escapeHtml(item.quantity)}</td>
+                <td style="padding: 5px 0; text-align: left; font-family: monospace;">${escapeHtml(formatPrice(item.price * item.quantity))}</td>
               </tr>
             `).join('')}
           </tbody>
         </table>
         <div style="border-top: 2px dashed #000; margin-top: 15px; padding-top: 10px; display: flex; justify-content: space-between; font-weight: bold; font-size: 14px;">
           <span>الإجمالي:</span>
-          <span style="font-family: monospace;">${formatPrice(total)}</span>
+          <span style="font-family: monospace;">${escapeHtml(formatPrice(total))}</span>
         </div>
       </div>
     `;
@@ -7168,8 +7351,17 @@ export default function App() {
   };
 
   const handleCheckout = async () => {
-    const rawTotal = cart.reduce((sum, item) => sum + (item.price * item.quantity), 0);
-    const total = applyCurrencyRounding(rawTotal);
+    if (isCheckingOutRef.current || cart.length === 0) return;
+    isCheckingOutRef.current = true;
+    try {
+      for (const item of cart) {
+        if (!Number.isFinite(item.quantity) || item.quantity <= 0 || !Number.isFinite(item.price) || item.price < 0) {
+          showNotification(`بيانات الصنف "${item.name}" غير صالحة لإتمام الفاتورة.`, 'error');
+          return;
+        }
+      }
+      const rawTotal = cart.reduce((sum, item) => sum + (item.price * item.quantity), 0);
+      const total = applyCurrencyRounding(rawTotal);
 
     // Calculate actual paid amount
     let actualPaid: number;
@@ -7330,35 +7522,43 @@ export default function App() {
           });
 
           const product = await db.products.get(item.product_id);
-          if (product) {
-            if (activeUser?.offline_stock_only && activeUser.id != null) {
-              // Deduct from user's pre-allocated offline stock quota (main warehouse was already deducted on allocation)
-              const existingAlloc = await db.stockAllocations
-                .filter(a => a.user_id === activeUser.id && a.product_id === item.product_id)
-                .first();
-              if (existingAlloc?.id) {
-                await db.stockAllocations.update(existingAlloc.id, {
-                  allocated_quantity: Math.max(0, existingAlloc.allocated_quantity - item.quantity),
-                  updated_at: nowIso,
-                });
-              }
-              await db.inventoryLogs.add({
-                product_id: item.product_id,
-                change_amount: -item.quantity,
-                reason: `sale_quota:${activeUser.name}`,
-                created_at: nowIso
-              });
-            } else {
-              await db.products.update(item.product_id, {
-                stock_quantity: product.stock_quantity - item.quantity
-              });
-              await db.inventoryLogs.add({
-                product_id: item.product_id,
-                change_amount: -item.quantity,
-                reason: 'sale',
-                created_at: nowIso
-              });
+          if (!product) {
+            throw new Error(`الصنف "${item.name}" لم يعد متوفراً في قاعدة البيانات.`);
+          }
+          if (activeUser?.offline_stock_only && activeUser.id != null) {
+            // Deduct from user's pre-allocated offline stock quota (main warehouse was already deducted on allocation)
+            const existingAlloc = await db.stockAllocations
+              .filter(a => a.user_id === activeUser.id && a.product_id === item.product_id)
+              .first();
+            const currentAllocQty = Number(existingAlloc?.allocated_quantity ?? 0);
+            if (!existingAlloc?.id || currentAllocQty < item.quantity) {
+              throw new Error(`الحصة المتوفرة من "${product.name}" (${currentAllocQty}) غير كافية لإتمام البيع.`);
             }
+            await db.stockAllocations.update(existingAlloc.id, {
+              allocated_quantity: currentAllocQty - item.quantity,
+              updated_at: nowIso,
+            });
+            await db.inventoryLogs.add({
+              product_id: item.product_id,
+              change_amount: -item.quantity,
+              reason: `sale_quota:${activeUser.name}`,
+              created_at: nowIso
+            });
+          } else {
+            const currentStock = Number(product.stock_quantity ?? 0);
+            if (currentStock < item.quantity) {
+              throw new Error(`الكمية المتوفرة في المخزون من "${product.name}" (${currentStock}) غير كافية لإتمام البيع.`);
+            }
+            await db.products.update(item.product_id, {
+              stock_quantity: currentStock - item.quantity
+            });
+            await db.inventoryLogs.add({
+              product_id: item.product_id,
+              change_amount: -item.quantity,
+              reason: 'sale',
+              created_at: nowIso
+            });
+          }
 
             // Release supplier cost proportionally to collected cash (100% for cash sales, 0% for unpaid credit sales until repaid)
             if (product.supplier_id && supplierReleaseRatio > 0) {
@@ -7370,7 +7570,6 @@ export default function App() {
                 });
               }
             }
-          }
         }
 
         // Customer ledger and balance update
@@ -7442,9 +7641,10 @@ export default function App() {
       } else {
         showNotification('تمت العملية بنجاح', 'success');
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error("Failed to checkout:", err);
-      showNotification('خطأ في إتمام العملية', 'error');
+      showNotification(err?.message || 'خطأ في إتمام العملية', 'error');
+      return;
     }
 
     setCart([]);
@@ -7452,6 +7652,9 @@ export default function App() {
     setPaymentType('cash');
     setSaleNotes('');
     setPaidAmountInput('');
+    } finally {
+      isCheckingOutRef.current = false;
+    }
   };
 
   const requestGlobalCameraPermission = async () => {
@@ -9267,6 +9470,7 @@ export default function App() {
                 onGoogleSignOut={handleGoogleSignOut}
                 onSyncWorkspaceNow={handleSyncWorkspaceNow}
                 onDisconnectWorkspace={handleDisconnectWorkspace}
+                onDeleteCloudWorkspace={handleDeleteCloudWorkspace}
                 activationKeyInput={activationKeyInput}
                 setActivationKeyInput={setActivationKeyInput}
                 activationError={activationError}

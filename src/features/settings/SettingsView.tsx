@@ -88,6 +88,7 @@ export interface SettingsViewProps {
   onGoogleSignOut?: () => void;
   onSyncWorkspaceNow?: () => void;
   onDisconnectWorkspace?: () => void;
+  onDeleteCloudWorkspace?: () => void;
   activationKeyInput: string;
   setActivationKeyInput: (val: string) => void;
   activationError: string;
@@ -1078,23 +1079,43 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         </p>
                       </div>
                     </div>
-                    <div className="flex gap-2">
-                      {onSyncWorkspaceNow && (
-                        <Button
-                          onClick={onSyncWorkspaceNow}
-                          disabled={isSyncingWorkspace}
-                          className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white text-xs py-2"
-                        >
-                          {isSyncingWorkspace ? 'جاري المزامنة...' : 'مزامنة مساحة العمل للسحابة ☁️'}
-                        </Button>
-                      )}
-                      {onGoogleSignOut && (
+                    <div className="space-y-2">
+                      <div className="flex gap-2">
+                        {onSyncWorkspaceNow && (
+                          <Button
+                            onClick={onSyncWorkspaceNow}
+                            disabled={isSyncingWorkspace}
+                            className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white text-xs py-2"
+                          >
+                            {isSyncingWorkspace ? 'جاري المزامنة...' : 'مزامنة مساحة العمل للسحابة ☁️'}
+                          </Button>
+                        )}
+                        {onGoogleSignOut && (
+                          <Button
+                            variant="outline"
+                            onClick={onGoogleSignOut}
+                            className="text-xs py-2 text-rose-600 border-rose-200 hover:bg-rose-50"
+                          >
+                            خروج
+                          </Button>
+                        )}
+                      </div>
+                      {onDisconnectWorkspace && (
                         <Button
                           variant="outline"
-                          onClick={onGoogleSignOut}
-                          className="text-xs py-2 text-rose-600 border-rose-200 hover:bg-rose-50"
+                          onClick={onDisconnectWorkspace}
+                          className="w-full text-xs py-1.5 text-rose-600 border-rose-200 hover:bg-rose-50"
                         >
-                          خروج
+                          إيقاف وفصل التخزين السحابي وإعادة الضبط ✕
+                        </Button>
+                      )}
+                      {onDeleteCloudWorkspace && (
+                        <Button
+                          variant="outline"
+                          onClick={onDeleteCloudWorkspace}
+                          className="w-full text-xs py-1.5 text-rose-700 border-rose-300 hover:bg-rose-100 font-black"
+                        >
+                          حذف وتصفية التخزين السحابي المرتبط نهائياً 🗑️
                         </Button>
                       )}
                     </div>
@@ -1504,23 +1525,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </div>
                     <div className="flex items-center gap-1 bg-white p-1.5 rounded-lg border border-slate-100">
                       <span className="text-emerald-600 font-bold">✓</span>
-                      <span>الصور والملفات</span>
+                      <span>تصدير ومشاركة الملفات</span>
                     </div>
                     <div className="flex items-center gap-1 bg-white p-1.5 rounded-lg border border-slate-100">
                       <span className="text-emerald-600 font-bold">✓</span>
-                      <span>الإشعارات الفورية</span>
+                      <span>المزامنة السحابية الآمنة</span>
                     </div>
                     <div className="flex items-center gap-1 bg-white p-1.5 rounded-lg border border-slate-100">
                       <span className="text-emerald-600 font-bold">✓</span>
-                      <span>طابعات البلوتوث</span>
-                    </div>
-                    <div className="flex items-center gap-1 bg-white p-1.5 rounded-lg border border-slate-100">
-                      <span className="text-emerald-600 font-bold">✓</span>
-                      <span>الموقع والملحقات</span>
-                    </div>
-                    <div className="flex items-center gap-1 bg-white p-1.5 rounded-lg border border-slate-100">
-                      <span className="text-emerald-600 font-bold">✓</span>
-                      <span>الميكروفون والتسجيل</span>
+                      <span>التحديث التلقائي</span>
                     </div>
                   </div>
                 </div>
