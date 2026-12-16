@@ -30,7 +30,6 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption;
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential;
-import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException;
 
 import java.security.MessageDigest;
 
@@ -91,7 +90,7 @@ public class NativeGoogleAuthPlugin extends Plugin {
                                     }
                                     call.resolve(ret);
                                     return;
-                                } catch (GoogleIdTokenParsingException e) {
+                                } catch (Exception e) {
                                     Log.e(TAG, "Failed to parse Google ID token", e);
                                     call.reject("Invalid Google ID token response", "TOKEN_PARSE_ERROR", e);
                                     return;
