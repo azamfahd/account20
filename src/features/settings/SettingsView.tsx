@@ -168,6 +168,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onGoogleSignOut,
   onSyncWorkspaceNow,
   onDisconnectWorkspace,
+  onDeleteCloudWorkspace,
   activationKeyInput,
   setActivationKeyInput,
   activationError,
@@ -438,57 +439,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </Card>
 
-          <Card className="p-4 sm:p-5 border border-slate-200/80 rounded-2xl bg-white shadow-2xs space-y-4 flex flex-col justify-between">
-            <div className="space-y-3">
-              <div className="flex items-center gap-2 text-slate-800 border-b border-slate-100 pb-2.5">
-                <div className="p-1.5 bg-indigo-50 text-indigo-600 rounded-xl border border-indigo-100">
-                  <Sparkles className="w-4 h-4 text-indigo-600" />
-                </div>
-                <h3 className="font-extrabold text-xs sm:text-sm text-slate-800">اختصارات سريعة</h3>
-              </div>
 
-              <div className="space-y-2 text-xs">
-                <div className="flex justify-between items-center bg-slate-50 p-2.5 rounded-xl border border-slate-100">
-                  <span className="font-bold text-slate-600">الجلسة النشطة:</span>
-                  <span className="font-black text-emerald-700">
-                    {activeUser
-                      ? `${activeUser.name} (${getRoleTemplateById(activeUser.role_template).shortTitle})`
-                      : 'المدير العام'}
-                  </span>
-                </div>
-                <div className="flex justify-between items-center bg-slate-50 p-2.5 rounded-xl border border-slate-100">
-                  <span className="font-bold text-slate-600">النسخ الاحتياطي التلقائي المحلي:</span>
-                  <button
-                    type="button"
-                    onClick={() => setIsAutoBackupEnabled(!isAutoBackupEnabled)}
-                    className={`px-2.5 py-1 rounded-lg text-[10px] font-black cursor-pointer border transition-colors ${
-                      isAutoBackupEnabled
-                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                        : 'bg-slate-100 text-slate-500 border-slate-200'
-                    }`}
-                  >
-                    {isAutoBackupEnabled ? 'مفعّل ✓' : 'معطّل'}
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <Button
-                variant="outline"
-                onClick={() => setActiveSettingsTab('data')}
-                className="text-xs py-2.5 border-slate-200 text-slate-700"
-              >
-                النسخ والبيانات
-              </Button>
-              <Button
-                onClick={() => setActiveSettingsTab('cloud')}
-                className="text-xs py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white"
-              >
-                السحابة والترخيص
-              </Button>
-            </div>
-          </Card>
         </div>
       )}
 
@@ -686,10 +637,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div className="p-1.5 bg-rose-50 text-rose-600 rounded-xl border border-rose-100">
                   <RefreshCw className="w-4 h-4 text-rose-600" />
                 </div>
-                <h3 className="font-extrabold text-xs sm:text-sm text-slate-800">إعادة الضبط والمصنع</h3>
+                <h3 className="font-extrabold text-xs sm:text-sm text-slate-800">إعادة الضبط، المصنع وفصل السحابة</h3>
               </div>
               <p className="text-[11px] text-slate-500 font-medium leading-relaxed">
-                حذف كافة البيانات المسجلة محلياً (المنتجات، الزبائن، المبيعات) والعودة للحالة الأولية للمحل. يُنصح بأخذ نسخة احتياطية قبل المتابعة.
+                إدارة البيانات، إيقاف وفصل الارتباط السحابي، حذف التخزين السحابي نهائياً، أو إعادة ضبط المصنع المحلي.
               </p>
             </div>
 
@@ -698,8 +649,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <Download className="w-3.5 h-3.5 ml-1 inline" />
                 تنزيل نسخة احتياطية سريعة (JSON)
               </Button>
+              {onDisconnectWorkspace && (
+                <Button
+                  variant="outline"
+                  onClick={onDisconnectWorkspace}
+                  className="w-full text-xs py-2 text-rose-600 border-rose-200 hover:bg-rose-50"
+                >
+                  إيقاف وفصل التخزين السحابي وإعادة الضبط ✕
+                </Button>
+              )}
+              {onDeleteCloudWorkspace && (
+                <Button
+                  variant="outline"
+                  onClick={onDeleteCloudWorkspace}
+                  className="w-full text-xs py-2 text-rose-700 border-rose-300 hover:bg-rose-100 font-black"
+                >
+                  حذف وتصفية التخزين السحابي المرتبط نهائياً 🗑️
+                </Button>
+              )}
               <Button variant="danger" className="w-full text-xs py-2.5" onClick={resetDatabase}>
-                إعادة ضبط المصنع
+                إعادة ضبط المصنع المحلي
               </Button>
             </div>
           </Card>
@@ -825,6 +794,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </span>
                     <span className="text-[9px] text-indigo-500 font-medium bg-indigo-50 px-1.5 py-0.5 rounded border border-indigo-100">تلقائي</span>
                   </h4>
+
+                  {!authenticatedUser && (
+                    <div className="mb-2.5 p-2 bg-sky-50 border border-sky-200/80 rounded-xl text-[10px] text-sky-900 font-bold leading-relaxed flex items-center justify-between gap-2">
+                      <span>🔐 يتطلب إرسال ومتابعة الطلبات السحابية ربط حساب Google لحماية بيانات متجرك.</span>
+                      <button
+                        type="button"
+                        onClick={onGoogleSignIn}
+                        className="px-2 py-1 bg-sky-600 hover:bg-sky-700 text-white rounded-lg text-[10px] font-black shrink-0 cursor-pointer"
+                      >
+                        دخول
+                      </button>
+                    </div>
+                  )}
 
                   {cloudRequest ? (
                     <div className="space-y-2">
@@ -1100,24 +1082,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           </Button>
                         )}
                       </div>
-                      {onDisconnectWorkspace && (
-                        <Button
-                          variant="outline"
-                          onClick={onDisconnectWorkspace}
-                          className="w-full text-xs py-1.5 text-rose-600 border-rose-200 hover:bg-rose-50"
-                        >
-                          إيقاف وفصل التخزين السحابي وإعادة الضبط ✕
-                        </Button>
-                      )}
-                      {onDeleteCloudWorkspace && (
-                        <Button
-                          variant="outline"
-                          onClick={onDeleteCloudWorkspace}
-                          className="w-full text-xs py-1.5 text-rose-700 border-rose-300 hover:bg-rose-100 font-black"
-                        >
-                          حذف وتصفية التخزين السحابي المرتبط نهائياً 🗑️
-                        </Button>
-                      )}
                     </div>
                   </>
                 ) : (

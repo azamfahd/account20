@@ -251,6 +251,7 @@ export interface AppUser {
   id?: number;
   name: string;
   username?: string;
+  google_email?: string;
   role: 'admin' | 'cashier';
   role_template?: 'assistant_manager' | 'senior_accountant' | 'standard_cashier' | 'warehouse_keeper' | 'sales_rep' | 'custom';
   action_permissions?: Record<string, boolean>;

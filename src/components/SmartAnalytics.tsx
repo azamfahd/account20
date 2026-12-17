@@ -9,20 +9,13 @@ import {
 } from '../utils/cashBox';
 import { calculateSupplierAndCashBasisMetrics } from '../utils/accounting';
 import { motion, AnimatePresence } from 'motion/react';
+import { lazyWithRetry } from '../utils/lazyWithRetry';
 
-const VisualModelsExtension = lazy(() => import('./VisualModelsExtension'));
-const SmartAdvisorModal = lazy(() =>
-  import('./modals/SmartAdvisorModal').then((m) => ({ default: m.SmartAdvisorModal }))
-);
-const DailyLogModal = lazy(() =>
-  import('./modals/DailyLogModal').then((m) => ({ default: m.DailyLogModal }))
-);
-const CustomerReceivablesModal = lazy(() =>
-  import('./modals/CustomerReceivablesModal').then((m) => ({ default: m.CustomerReceivablesModal }))
-);
-const AnomalyReviewModal = lazy(() =>
-  import('./modals/AnomalyReviewModal').then((m) => ({ default: m.AnomalyReviewModal }))
-);
+const VisualModelsExtension = lazyWithRetry(() => import('./VisualModelsExtension'));
+const SmartAdvisorModal = lazyWithRetry(() => import('./modals/SmartAdvisorModal'), 'SmartAdvisorModal');
+const DailyLogModal = lazyWithRetry(() => import('./modals/DailyLogModal'), 'DailyLogModal');
+const CustomerReceivablesModal = lazyWithRetry(() => import('./modals/CustomerReceivablesModal'), 'CustomerReceivablesModal');
+const AnomalyReviewModal = lazyWithRetry(() => import('./modals/AnomalyReviewModal'), 'AnomalyReviewModal');
 import { 
   BarChart, 
   Bar, 

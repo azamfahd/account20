@@ -555,6 +555,26 @@ export async function syncBidirectionalExcel(): Promise<SyncResult> {
   await db.settings.put({ key: 'excel_last_sync', value: new Date().toISOString() });
   await db.settings.put({ key: 'excel_file_last_modified', value: updatedFile.lastModified });
 
+  // 5. Propagate Excel merge updates to cloud workspace if connected as primary owner
+  try {
+    const {
+      getSavedPrimaryWorkspaceMeta,
+      isCurrentDeviceWorkspaceOwner,
+      syncProductSnapshotToCloud,
+      syncCustomerSnapshotToCloud
+    } = await import('./workspaceCloud');
+    const primaryMeta = getSavedPrimaryWorkspaceMeta();
+    if (primaryMeta?.workspaceId && isCurrentDeviceWorkspaceOwner(primaryMeta.workspaceId)) {
+      const [allProducts, allCustomers] = await Promise.all([db.products.toArray(), db.customers.toArray()]);
+      for (const p of allProducts) {
+        await syncProductSnapshotToCloud(primaryMeta.workspaceId, p);
+      }
+      for (const c of allCustomers) {
+        await syncCustomerSnapshotToCloud(primaryMeta.workspaceId, c);
+      }
+    }
+  } catch {}
+
   return result;
 }
 

@@ -1,57 +1,58 @@
 import React, { useState, useEffect, useRef, useMemo, lazy, Suspense } from 'react';
 import { ConnectionStatus } from './components/ConnectionStatus';
-const BarcodeScanner = lazy(() => import('./components/BarcodeScanner'));
-const SmartAnalytics = lazy(() => import('./components/SmartAnalytics'));
-const SmartImport = lazy(() => import('./components/SmartImport'));
-const SettingsView = lazy(() => import('./features/settings/SettingsView'));
-const SecurityTeamView = lazy(() => import('./features/security/SecurityTeamView').then(m => ({ default: m.SecurityTeamView })));
+import { lazyWithRetry } from './utils/lazyWithRetry';
+const BarcodeScanner = lazyWithRetry(() => import('./components/BarcodeScanner'));
+const SmartAnalytics = lazyWithRetry(() => import('./components/SmartAnalytics'));
+const SmartImport = lazyWithRetry(() => import('./components/SmartImport'));
+const SettingsView = lazyWithRetry(() => import('./features/settings/SettingsView'));
+const SecurityTeamView = lazyWithRetry(() => import('./features/security/SecurityTeamView'), 'SecurityTeamView');
 import { isUserActionAllowed, type AccountingRoleTemplateId } from './utils/permissions';
 import { Card } from './components/ui/Card';
 import { Button } from './components/ui/Button';
-const DashboardView = lazy(() => import('./features/dashboard/DashboardView'));
-const PosView = lazy(() => import('./features/pos/PosView'));
-const ProductsView = lazy(() => import('./features/products/ProductsView'));
-const CustomersView = lazy(() => import('./features/customers/CustomersView'));
-const NotesView = lazy(() => import('./features/notes/NotesView'));
-const SuppliersView = lazy(() => import('./features/suppliers/SuppliersView'));
-const HistoryView = lazy(() => import('./features/history/HistoryView'));
-const AddProductModal = lazy(() => import('./components/modals/AddProductModal').then(m => ({ default: m.AddProductModal })));
-const EditProductModal = lazy(() => import('./components/modals/EditProductModal').then(m => ({ default: m.EditProductModal })));
-const AddSupplierModal = lazy(() => import('./components/modals/AddSupplierModal').then(m => ({ default: m.AddSupplierModal })));
-const SupplierDetailsModal = lazy(() => import('./components/modals/SupplierDetailsModal').then(m => ({ default: m.SupplierDetailsModal })));
-const SupplierSummaryModal = lazy(() => import('./components/modals/SupplierSummaryModal').then(m => ({ default: m.SupplierSummaryModal })));
-const InventoryDetailsModal = lazy(() => import('./components/modals/InventoryDetailsModal').then(m => ({ default: m.InventoryDetailsModal })));
-const SalesSummaryModal = lazy(() => import('./components/modals/SalesSummaryModal').then(m => ({ default: m.SalesSummaryModal })));
-const ProfitSummaryModal = lazy(() => import('./components/modals/ProfitSummaryModal').then(m => ({ default: m.ProfitSummaryModal })));
-const MonthlySalesDetailsModal = lazy(() => import('./components/modals/MonthlySalesDetailsModal').then(m => ({ default: m.MonthlySalesDetailsModal })));
-const SupplierPaymentModal = lazy(() => import('./components/modals/SupplierPaymentModal').then(m => ({ default: m.SupplierPaymentModal })));
-const SupplierPaymentDetailsModal = lazy(() => import('./components/modals/SupplierPaymentDetailsModal').then(m => ({ default: m.SupplierPaymentDetailsModal })));
-const AddNoteModal = lazy(() => import('./components/modals/AddNoteModal').then(m => ({ default: m.AddNoteModal })));
-const NoteDetailsModal = lazy(() => import('./components/modals/NoteDetailsModal').then(m => ({ default: m.NoteDetailsModal })));
-const AddCustomerModal = lazy(() => import('./components/modals/AddCustomerModal').then(m => ({ default: m.AddCustomerModal })));
-const EditCustomerModal = lazy(() => import('./components/modals/EditCustomerModal').then(m => ({ default: m.EditCustomerModal })));
-const CustomerPaymentModal = lazy(() => import('./components/modals/CustomerPaymentModal').then(m => ({ default: m.CustomerPaymentModal })));
-const CustomerAdjustmentModal = lazy(() => import('./components/modals/CustomerAdjustmentModal').then(m => ({ default: m.CustomerAdjustmentModal })));
-const SettleModal = lazy(() => import('./components/modals/SettleModal').then(m => ({ default: m.SettleModal })));
-const CustomerDetailsModal = lazy(() => import('./components/modals/CustomerDetailsModal').then(m => ({ default: m.CustomerDetailsModal })));
-const PinVerificationModal = lazy(() => import('./components/modals/PinVerificationModal').then(m => ({ default: m.PinVerificationModal })));
+const DashboardView = lazyWithRetry(() => import('./features/dashboard/DashboardView'));
+const PosView = lazyWithRetry(() => import('./features/pos/PosView'));
+const ProductsView = lazyWithRetry(() => import('./features/products/ProductsView'));
+const CustomersView = lazyWithRetry(() => import('./features/customers/CustomersView'));
+const NotesView = lazyWithRetry(() => import('./features/notes/NotesView'));
+const SuppliersView = lazyWithRetry(() => import('./features/suppliers/SuppliersView'));
+const HistoryView = lazyWithRetry(() => import('./features/history/HistoryView'));
+const AddProductModal = lazyWithRetry(() => import('./components/modals/AddProductModal'), 'AddProductModal');
+const EditProductModal = lazyWithRetry(() => import('./components/modals/EditProductModal'), 'EditProductModal');
+const AddSupplierModal = lazyWithRetry(() => import('./components/modals/AddSupplierModal'), 'AddSupplierModal');
+const SupplierDetailsModal = lazyWithRetry(() => import('./components/modals/SupplierDetailsModal'), 'SupplierDetailsModal');
+const SupplierSummaryModal = lazyWithRetry(() => import('./components/modals/SupplierSummaryModal'), 'SupplierSummaryModal');
+const InventoryDetailsModal = lazyWithRetry(() => import('./components/modals/InventoryDetailsModal'), 'InventoryDetailsModal');
+const SalesSummaryModal = lazyWithRetry(() => import('./components/modals/SalesSummaryModal'), 'SalesSummaryModal');
+const ProfitSummaryModal = lazyWithRetry(() => import('./components/modals/ProfitSummaryModal'), 'ProfitSummaryModal');
+const MonthlySalesDetailsModal = lazyWithRetry(() => import('./components/modals/MonthlySalesDetailsModal'), 'MonthlySalesDetailsModal');
+const SupplierPaymentModal = lazyWithRetry(() => import('./components/modals/SupplierPaymentModal'), 'SupplierPaymentModal');
+const SupplierPaymentDetailsModal = lazyWithRetry(() => import('./components/modals/SupplierPaymentDetailsModal'), 'SupplierPaymentDetailsModal');
+const AddNoteModal = lazyWithRetry(() => import('./components/modals/AddNoteModal'), 'AddNoteModal');
+const NoteDetailsModal = lazyWithRetry(() => import('./components/modals/NoteDetailsModal'), 'NoteDetailsModal');
+const AddCustomerModal = lazyWithRetry(() => import('./components/modals/AddCustomerModal'), 'AddCustomerModal');
+const EditCustomerModal = lazyWithRetry(() => import('./components/modals/EditCustomerModal'), 'EditCustomerModal');
+const CustomerPaymentModal = lazyWithRetry(() => import('./components/modals/CustomerPaymentModal'), 'CustomerPaymentModal');
+const CustomerAdjustmentModal = lazyWithRetry(() => import('./components/modals/CustomerAdjustmentModal'), 'CustomerAdjustmentModal');
+const SettleModal = lazyWithRetry(() => import('./components/modals/SettleModal'), 'SettleModal');
+const CustomerDetailsModal = lazyWithRetry(() => import('./components/modals/CustomerDetailsModal'), 'CustomerDetailsModal');
+const PinVerificationModal = lazyWithRetry(() => import('./components/modals/PinVerificationModal'), 'PinVerificationModal');
 import { AppLockScreen } from './components/modals/AppLockScreen';
-const WithdrawModal = lazy(() => import('./components/modals/WithdrawModal').then(m => ({ default: m.WithdrawModal })));
-const VoucherModal = lazy(() => import('./components/modals/VoucherModal').then(m => ({ default: m.VoucherModal })));
+const WithdrawModal = lazyWithRetry(() => import('./components/modals/WithdrawModal'), 'WithdrawModal');
+const VoucherModal = lazyWithRetry(() => import('./components/modals/VoucherModal'), 'VoucherModal');
 import type { VoucherData } from './components/modals/VoucherModal';
-const ReceiptModal = lazy(() => import('./components/modals/ReceiptModal').then(m => ({ default: m.ReceiptModal })));
+const ReceiptModal = lazyWithRetry(() => import('./components/modals/ReceiptModal'), 'ReceiptModal');
 import type { SaleReceiptData } from './components/modals/ReceiptModal';
-const CustomerStatementPrintModal = lazy(() => import('./components/modals/CustomerStatementPrintModal').then(m => ({ default: m.CustomerStatementPrintModal })));
-const ExpensesModal = lazy(() => import('./components/modals/ExpensesModal').then(m => ({ default: m.ExpensesModal })));
-const CashBoxManagerModal = lazy(() => import('./components/modals/CashBoxManagerModal').then(m => ({ default: m.CashBoxManagerModal })));
-const VoucherCenterModal = lazy(() => import('./components/modals/VoucherCenterModal').then(m => ({ default: m.VoucherCenterModal })));
-const ApprovalInboxModal = lazy(() => import('./components/modals/ApprovalInboxModal').then(m => ({ default: m.ApprovalInboxModal })));
-const StockTransferModal = lazy(() => import('./components/modals/StockTransferModal').then(m => ({ default: m.StockTransferModal })));
-const ExcelSyncCenterModal = lazy(() => import('./components/modals/ExcelSyncCenterModal').then(m => ({ default: m.ExcelSyncCenterModal })));
-const BackupOptionsModal = lazy(() => import('./components/modals/BackupOptionsModal').then(m => ({ default: m.BackupOptionsModal })));
-const SecureBackupModal = lazy(() => import('./components/modals/SecureBackupModal').then(m => ({ default: m.SecureBackupModal })));
-const DecryptBackupModal = lazy(() => import('./components/modals/DecryptBackupModal').then(m => ({ default: m.DecryptBackupModal })));
-const DataAuditReportModal = lazy(() => import('./components/modals/DataAuditReportModal').then(m => ({ default: m.DataAuditReportModal })));
+const CustomerStatementPrintModal = lazyWithRetry(() => import('./components/modals/CustomerStatementPrintModal'), 'CustomerStatementPrintModal');
+const ExpensesModal = lazyWithRetry(() => import('./components/modals/ExpensesModal'), 'ExpensesModal');
+const CashBoxManagerModal = lazyWithRetry(() => import('./components/modals/CashBoxManagerModal'), 'CashBoxManagerModal');
+const VoucherCenterModal = lazyWithRetry(() => import('./components/modals/VoucherCenterModal'), 'VoucherCenterModal');
+const ApprovalInboxModal = lazyWithRetry(() => import('./components/modals/ApprovalInboxModal'), 'ApprovalInboxModal');
+const StockTransferModal = lazyWithRetry(() => import('./components/modals/StockTransferModal'), 'StockTransferModal');
+const ExcelSyncCenterModal = lazyWithRetry(() => import('./components/modals/ExcelSyncCenterModal'), 'ExcelSyncCenterModal');
+const BackupOptionsModal = lazyWithRetry(() => import('./components/modals/BackupOptionsModal'), 'BackupOptionsModal');
+const SecureBackupModal = lazyWithRetry(() => import('./components/modals/SecureBackupModal'), 'SecureBackupModal');
+const DecryptBackupModal = lazyWithRetry(() => import('./components/modals/DecryptBackupModal'), 'DecryptBackupModal');
+const DataAuditReportModal = lazyWithRetry(() => import('./components/modals/DataAuditReportModal'), 'DataAuditReportModal');
 import type { AuditReport } from './services/dataSanitizer';
 import { saveFileToDevice, exportHtmlToPdfFile } from './utils/fileSaver';
 import { executeDirectPrint, printCustomerStatementDoc, printSaleReceiptDoc } from './utils/printUtils';
@@ -64,10 +65,11 @@ import {
   checkUserRemittanceCeilingStatus,
   getUserProductStockLimit
 } from './utils/cashBox';
-const InstallAppModal = lazy(() => import('./components/InstallAppModal').then(m => ({ default: m.InstallAppModal })));
-const GoogleAccountModal = lazy(() => import('./components/modals/GoogleAccountModal').then(m => ({ default: m.GoogleAccountModal })));
-const OwnerDashboardModal = lazy(() => import('./components/modals/OwnerDashboardModal').then(m => ({ default: m.OwnerDashboardModal })));
+const InstallAppModal = lazyWithRetry(() => import('./components/InstallAppModal'), 'InstallAppModal');
+const GoogleAccountModal = lazyWithRetry(() => import('./components/modals/GoogleAccountModal'), 'GoogleAccountModal');
+const OwnerDashboardModal = lazyWithRetry(() => import('./components/modals/OwnerDashboardModal'), 'OwnerDashboardModal');
 import {
+  getCloudAuth,
   signInWithGoogle,
   signOutGoogle,
   subscribeToAuth,
@@ -75,6 +77,9 @@ import {
   extractUserEmail,
   checkAndProcessRedirectResult,
 } from './services/firebase';
+import { AppSidebar } from './components/layout/AppSidebar';
+import { AppHeader } from './components/layout/AppHeader';
+import { useAppStats } from './hooks/useAppStats';
 import { UpdateNotificationBanner } from './components/UpdateNotificationBanner';
 import { BrowserInstallBanner } from './components/BrowserInstallBanner';
 import {
@@ -168,6 +173,7 @@ import {
   hashSecretSalted,
   verifySaltedSecret,
   resetTrialPeriod,
+  getEffectiveTrialStatus,
   activateOwnerLifetime,
   verifyOwnerMasterPasscodeServer,
   getPinLockoutState,
@@ -206,11 +212,20 @@ import {
   setLinkedDeviceBlocked,
   removeLinkedDevice,
   subscribeToWorkspaceLiveActivities,
+  subscribeToWorkspaceJoinRequests,
+  subscribeToOwnJoinRequest,
+  approveWorkspaceJoinRequest,
+  rejectWorkspaceJoinRequest,
+  PendingWorkspaceApprovalError,
+  syncProductSnapshotToCloud,
+  syncCustomerSnapshotToCloud,
   type CloudWorkspaceMetadata,
   type CloudLinkedDevice,
+  type CloudWorkspaceJoinRequest,
   type CloudBranchActivity,
   type ResolvedWorkspacePreview
 } from './services/workspaceCloud';
+import { clearSQLiteDatabase } from './services/sqliteSync';
 
 const EMPTY_LIST: never[] = [];
 
@@ -328,128 +343,29 @@ export default function App() {
   }, [isSummaryOrDetailsNeeded]);
   const allSaleItemsForDetails = allSaleItemsRaw ?? EMPTY_LIST;
 
-  // Memoized Summary Data derived from single live table subscriptions (zero duplicate IndexedDB reads)
-  const liveSummary = useMemo(() => {
-    if (!isDashboardSummaryNeeded) return null;
-    if (
-      productsRaw === undefined ||
-      customersRaw === undefined ||
-      suppliersRaw === undefined ||
-      supplierPaymentsRaw === undefined ||
-      allSalesRaw === undefined ||
-      allExpensesRaw === undefined ||
-      allSaleItemsRaw === undefined
-    ) {
-      return null;
-    }
-
-    const lowStockCount = products.reduce((count, p) => count + ((p.stock_quantity || 0) < 5 ? 1 : 0), 0);
-
-    const todayForExpiry = new Date();
-    todayForExpiry.setHours(0, 0, 0, 0);
-    const thirtyDaysFromNow = new Date(todayForExpiry.getTime() + 30 * 24 * 60 * 60 * 1000);
-
-    let expiringStockCount = 0;
-    products.forEach(p => {
-      if (p.expiration_date) {
-        const expDate = new Date(p.expiration_date);
-        if (expDate <= thirtyDaysFromNow) {
-          expiringStockCount++;
-        }
-      }
-    });
-
-    const totalSales = allSalesForCashBox.reduce((sum, s) => sum + s.total_amount, 0);
-    const totalDebts = customers.reduce((sum, c) => sum + Math.max(0, c.balance || 0), 0);
-
-    let totalInventoryCost = 0;
-    let totalStockQuantity = 0;
-    let totalSaleValueOfRemainingInventory = 0;
-    products.forEach(p => {
-      totalInventoryCost += (p.cost_price * p.stock_quantity);
-      totalStockQuantity += p.stock_quantity;
-      totalSaleValueOfRemainingInventory += (p.sale_price * p.stock_quantity);
-    });
-
-    const now = new Date();
-    const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const startOfWeek = new Date(startOfDay);
-    startOfWeek.setDate(startOfDay.getDate() - startOfDay.getDay()); // Start of week (Sunday)
-    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-
-    let todaySales = 0;
-    let weeklySales = 0;
-    let monthlySales = 0;
-
-    allSalesForCashBox.forEach(s => {
-      const d = new Date(s.created_at);
-      if (d >= startOfDay) todaySales += s.total_amount;
-      if (d >= startOfWeek) weeklySales += s.total_amount;
-      if (d >= startOfMonth) monthlySales += s.total_amount;
-    });
-
-    const cashBasisMetrics = calculateSupplierAndCashBasisMetrics(
-      suppliers,
-      products,
-      allSalesForCashBox,
-      allSaleItemsForDetails,
-      supplierPayments,
-      customers
-    );
-
-    const totalProfit = cashBasisMetrics.realizedProfit;
-    const pendingProfit = cashBasisMetrics.pendingProfit;
-    const grossProfitAllSales = totalProfit + pendingProfit;
-
-    const totalCostOfSoldItems = cashBasisMetrics.allSoldCost;
-    const totalItemsSold = allSaleItemsForDetails.reduce((sum, item) => sum + item.quantity, 0);
-
-    const totalOriginalInventoryCost = totalInventoryCost + totalCostOfSoldItems;
-    const totalOriginalInventorySaleValue = totalSaleValueOfRemainingInventory + totalSales;
-    const expectedRemainingProfit = totalSaleValueOfRemainingInventory - totalInventoryCost;
-
-    const totalSupplierBalances = cashBasisMetrics.global.currentBalance;
-    const totalSupplierPayments = cashBasisMetrics.global.totalPaid;
-    const totalOriginalSupplierCost = cashBasisMetrics.global.totalRequiredBeforeSettlement;
-    const pendingSupplierDues = cashBasisMetrics.global.pendingDebtDues;
-    const totalAllSupplierDues = cashBasisMetrics.global.totalAllDues;
-    const supplierSettledSoldCost = cashBasisMetrics.global.settledSoldCostValue;
-    const totalSupplierSoldCost = cashBasisMetrics.global.soldCostValue;
-
-    const totalExpenses = allExpensesForCashBox.reduce((sum, exp) => sum + (exp.amount || 0), 0);
-    const netProfit = totalProfit - totalExpenses;
-
-    return {
-      totalSales,
-      totalCostOfSales: totalSupplierBalances,
-      totalDebts,
-      lowStock: lowStockCount,
-      expiringStock: expiringStockCount,
-      totalProfit,
-      pendingProfit,
-      grossProfitAllSales,
-      totalInventoryCost,
-      monthlySales,
-      todaySales,
-      weeklySales,
-      totalCostOfSoldItems,
-      totalOriginalInventoryCost,
-      totalSaleValueOfRemainingInventory,
-      totalOriginalInventorySaleValue,
-      expectedRemainingProfit,
-      totalStockQuantity,
-      totalItemsSold,
-      totalSupplierPayments,
-      totalOriginalSupplierCost,
-      pendingSupplierDues,
-      totalAllSupplierDues,
-      supplierSettledSoldCost,
-      totalSupplierSoldCost,
-      totalExpenses,
-      netProfit
-    };
-  }, [
+  const {
+    liveSummary,
+    liveTrends,
+    salesDetailsStats,
+    enrichedSales,
+    enrichedSupplierPayments,
+  } = useAppStats({
+    products,
+    customers,
+    suppliers,
+    supplierPayments,
+    allSalesForCashBox,
+    allExpensesForCashBox,
+    allSaleItemsForDetails,
+    sales,
+    activeTab,
     isDashboardSummaryNeeded,
+    isSummaryOrDetailsNeeded,
+    showSalesSummaryModal,
+    showProfitSummaryModal,
+    showInventoryDetailsModal,
+    showMonthlySalesDetailsModal,
+    showSupplierSummaryModal,
     productsRaw,
     customersRaw,
     suppliersRaw,
@@ -457,337 +373,7 @@ export default function App() {
     allSalesRaw,
     allExpensesRaw,
     allSaleItemsRaw,
-    products,
-    customers,
-    suppliers,
-    supplierPayments,
-    allSalesForCashBox,
-    allExpensesForCashBox,
-    allSaleItemsForDetails
-  ]);
-
-  // Memoized charts and trends derived from live tables
-  const liveTrends = useMemo(() => {
-    const isTrendsNeeded =
-      activeTab === 'dashboard' ||
-      showSalesSummaryModal ||
-      showProfitSummaryModal ||
-      showInventoryDetailsModal ||
-      showMonthlySalesDetailsModal ||
-      showSupplierSummaryModal;
-    if (!isTrendsNeeded) return null;
-    if (productsRaw === undefined || allSalesRaw === undefined || allSaleItemsRaw === undefined) {
-      return null;
-    }
-
-    const productMap = new Map(products.map(p => [p.id, p]));
-
-    // Aggregate sales once in local calendar time for consistent day/month/year accuracy
-    const dailyMap = new Map<string, { total: number; count: number }>();
-    const monthlyMap = new Map<string, { total: number; count: number }>();
-    const yearlyMap = new Map<string, { total: number; count: number }>();
-    const yearsSet = new Set<string>();
-    const now = new Date();
-    const currentYearStr = String(now.getFullYear());
-    yearsSet.add(currentYearStr);
-
-    allSalesForCashBox.forEach(s => {
-      if (!s.created_at) return;
-      const d = new Date(s.created_at);
-      if (isNaN(d.getTime())) return;
-
-      const yyyy = String(d.getFullYear());
-      const mm = String(d.getMonth() + 1).padStart(2, '0');
-      const dd = String(d.getDate()).padStart(2, '0');
-      const dayKey = `${yyyy}-${mm}-${dd}`;
-      const monthKey = `${yyyy}-${mm}`;
-      const amount = Number(s.total_amount || 0);
-
-      yearsSet.add(yyyy);
-
-      const dEntry = dailyMap.get(dayKey) || { total: 0, count: 0 };
-      dEntry.total += amount;
-      dEntry.count += 1;
-      dailyMap.set(dayKey, dEntry);
-
-      const mEntry = monthlyMap.get(monthKey) || { total: 0, count: 0 };
-      mEntry.total += amount;
-      mEntry.count += 1;
-      monthlyMap.set(monthKey, mEntry);
-
-      const yEntry = yearlyMap.get(yyyy) || { total: 0, count: 0 };
-      yEntry.total += amount;
-      yEntry.count += 1;
-      yearlyMap.set(yyyy, yEntry);
-    });
-
-    // --- Daily Sales (Last 7 Local Days) ---
-    const last7Days = Array.from({ length: 7 }, (_, i) => {
-      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
-      const yyyy = String(d.getFullYear());
-      const mm = String(d.getMonth() + 1).padStart(2, '0');
-      const dd = String(d.getDate()).padStart(2, '0');
-      return `${yyyy}-${mm}-${dd}`;
-    }).reverse();
-
-    const dailySalesData = last7Days.map(date => {
-      const bucket = dailyMap.get(date);
-      return { date, total: bucket?.total ?? 0, count: bucket?.count ?? 0 };
-    });
-
-    // --- Monthly Sales (Last 12 Local Months) ---
-    const last12Months = Array.from({ length: 12 }, (_, i) => {
-      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-    }).reverse();
-
-    const monthlySalesData = last12Months.map(month => {
-      const bucket = monthlyMap.get(month);
-      return { date: month, total: bucket?.total ?? 0, count: bucket?.count ?? 0 };
-    });
-
-    // --- Yearly Sales Trend ---
-    const sortedYears = Array.from(yearsSet).sort();
-    const yearlySalesData = sortedYears.map(year => {
-      const bucket = yearlyMap.get(year);
-      return { date: year, total: bucket?.total ?? 0, count: bucket?.count ?? 0 };
-    });
-
-    // --- Top Products ---
-    const productSalesCount: Record<number, { count: number, revenue: number }> = {};
-    allSaleItemsForDetails.forEach(item => {
-      if (!productSalesCount[item.product_id]) {
-        productSalesCount[item.product_id] = { count: 0, revenue: 0 };
-      }
-      productSalesCount[item.product_id].count += item.quantity;
-      productSalesCount[item.product_id].revenue += (item.quantity * item.price_at_sale);
-    });
-
-    const topProductsData = Object.entries(productSalesCount)
-      .map(([id, data]) => ({
-        product: productMap.get(Number(id)),
-        count: data.count,
-        revenue: data.revenue
-      }))
-      .filter(item => item.product)
-      .sort((a, b) => b.revenue - a.revenue)
-      .slice(0, 5);
-
-    return {
-      dailySales: dailySalesData,
-      monthlySalesTrend: monthlySalesData,
-      yearlySalesTrend: yearlySalesData,
-      topProducts: topProductsData
-    };
-  }, [
-    activeTab,
-    showSalesSummaryModal,
-    showProfitSummaryModal,
-    showInventoryDetailsModal,
-    showMonthlySalesDetailsModal,
-    showSupplierSummaryModal,
-    productsRaw,
-    allSalesRaw,
-    allSaleItemsRaw,
-    products,
-    allSalesForCashBox,
-    allSaleItemsForDetails
-  ]);
-  
-  const salesDetailsStats = React.useMemo(() => {
-    if (!showMonthlySalesDetailsModal && !showSalesSummaryModal && !showProfitSummaryModal && !showInventoryDetailsModal && activeTab !== 'dashboard') {
-      return { days: [], weeks: [], months: [], productStats: [] };
-    }
-    const salesListToUse = allSalesForDetails.length > 0 ? allSalesForDetails : sales;
-    if (!salesListToUse.length) {
-      return { days: [], weeks: [], months: [], productStats: [] };
-    }
-
-    // Map sale items by sale_id
-    const itemsBySaleId = new Map<number, any[]>();
-    allSaleItemsForDetails.forEach(item => {
-      const list = itemsBySaleId.get(item.sale_id) || [];
-      list.push(item);
-      itemsBySaleId.set(item.sale_id, list);
-    });
-
-    // Map products for fast name/category lookups
-    const prodMap = new Map<number, any>();
-    products.forEach(p => {
-      if (p.id !== undefined) prodMap.set(p.id, p);
-    });
-
-    const dayGroups: { [key: string]: { total: number; count: number; itemsCount: number; cash: number; debt: number } } = {};
-    const weekGroups: { [key: string]: { total: number; count: number; itemsCount: number; cash: number; debt: number } } = {};
-    const monthGroups: { [key: string]: { total: number; count: number; itemsCount: number; cash: number; debt: number } } = {};
-
-    // For products breakdown
-    const productSalesMap = new Map<number, { id: number; name: string; category: string; soldQty: number; revenue: number; transactions: number }>();
-
-    salesListToUse.forEach(sale => {
-      if (!sale.created_at) return;
-      const date = new Date(sale.created_at);
-      if (isNaN(date.getTime())) return;
-
-      const yyyy = date.getFullYear();
-      const mm = String(date.getMonth() + 1).padStart(2, '0');
-      const dd = String(date.getDate()).padStart(2, '0');
-      const dayKey = `${yyyy}-${mm}-${dd}`;
-
-      // Calculate Sunday as day 0
-      const dayOffset = date.getDay();
-      const startOfWeekDate = new Date(date);
-      startOfWeekDate.setDate(date.getDate() - dayOffset);
-      const wY = startOfWeekDate.getFullYear();
-      const wM = String(startOfWeekDate.getMonth() + 1).padStart(2, '0');
-      const wD = String(startOfWeekDate.getDate()).padStart(2, '0');
-      const weekKey = `${wY}-${wM}-${wD}`;
-
-      const monthKey = `${yyyy}-${mm}`;
-
-      // Sum quantities of items
-      const saleId = sale.id;
-      const items = saleId !== undefined ? (itemsBySaleId.get(saleId) || []) : [];
-      const itemsCount = items.reduce((sum, it) => sum + (it.quantity || 0), 0);
-
-      const saleCashPaid = getSaleCheckoutCashPaid(sale);
-      const saleCreditLeft = getSaleCheckoutCreditRemaining(sale);
-
-      // Group Day
-      if (!dayGroups[dayKey]) dayGroups[dayKey] = { total: 0, count: 0, itemsCount: 0, cash: 0, debt: 0 };
-      dayGroups[dayKey].total += sale.total_amount || 0;
-      dayGroups[dayKey].count += 1;
-      dayGroups[dayKey].itemsCount += itemsCount;
-      dayGroups[dayKey].cash += saleCashPaid;
-      dayGroups[dayKey].debt += saleCreditLeft;
-
-      // Group Week
-      if (!weekGroups[weekKey]) weekGroups[weekKey] = { total: 0, count: 0, itemsCount: 0, cash: 0, debt: 0 };
-      weekGroups[weekKey].total += sale.total_amount || 0;
-      weekGroups[weekKey].count += 1;
-      weekGroups[weekKey].itemsCount += itemsCount;
-      weekGroups[weekKey].cash += saleCashPaid;
-      weekGroups[weekKey].debt += saleCreditLeft;
-
-      // Group Month
-      if (!monthGroups[monthKey]) monthGroups[monthKey] = { total: 0, count: 0, itemsCount: 0, cash: 0, debt: 0 };
-      monthGroups[monthKey].total += sale.total_amount || 0;
-      monthGroups[monthKey].count += 1;
-      monthGroups[monthKey].itemsCount += itemsCount;
-      monthGroups[monthKey].cash += saleCashPaid;
-      monthGroups[monthKey].debt += saleCreditLeft;
-
-      // Product sales breakdown
-      items.forEach(item => {
-        const prod = prodMap.get(item.product_id);
-        const prodName = prod ? prod.name : `منتج ${item.product_id}`;
-        const prodCat = prod ? (prod.category || 'عام') : 'عام';
-        
-        const existing = productSalesMap.get(item.product_id) || {
-          id: item.product_id,
-          name: prodName,
-          category: prodCat,
-          soldQty: 0,
-          revenue: 0,
-          transactions: 0
-        };
-
-        existing.soldQty += item.quantity || 0;
-        existing.revenue += (item.price_at_sale || 0) * (item.quantity || 0);
-        existing.transactions += 1;
-        productSalesMap.set(item.product_id, existing);
-      });
-    });
-
-    const todayStr = getLocalDateString();
-    const yesterdayDate = new Date();
-    yesterdayDate.setDate(yesterdayDate.getDate() - 1);
-    const yesterdayStr = getLocalDateString(yesterdayDate);
-
-    const daysList = Object.keys(dayGroups).sort((a,b) => b.localeCompare(a)).map(key => {
-      let niceLabel = key;
-      try {
-        const d = new Date(key + 'T00:00:00');
-        const formattedDate = d.toLocaleDateString('ar-EG', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
-        if (key === todayStr) {
-          niceLabel = `اليوم (${formattedDate})`;
-        } else if (key === yesterdayStr) {
-          niceLabel = `أمس (${formattedDate})`;
-        } else {
-          niceLabel = formattedDate;
-        }
-      } catch {
-        niceLabel = key;
-      }
-      return {
-        label: niceLabel,
-        rawDate: key,
-        ...dayGroups[key]
-      };
-    });
-
-    const weeksList = Object.keys(weekGroups).sort((a,b) => b.localeCompare(a)).map(key => {
-      let formattedRange = key;
-      try {
-        const start = new Date(key + 'T00:00:00');
-        const end = new Date(start);
-        end.setDate(start.getDate() + 6);
-        const formattedStart = start.toLocaleDateString('ar-EG', { month: 'numeric', day: 'numeric' });
-        const formattedEnd = end.toLocaleDateString('ar-EG', { month: 'numeric', day: 'numeric' });
-        formattedRange = `الأسبوع (${formattedStart} - ${formattedEnd})`;
-      } catch {
-        formattedRange = key;
-      }
-      return {
-        label: formattedRange,
-        rawDate: key,
-        ...weekGroups[key]
-      };
-    });
-
-    const monthsList = Object.keys(monthGroups).sort((a,b) => b.localeCompare(a)).map(key => {
-      let niceLabel = key;
-      try {
-        const [y, m] = key.split('-');
-        const d = new Date(parseInt(y), parseInt(m) - 1, 1);
-        niceLabel = d.toLocaleDateString('ar-EG', { year: 'numeric', month: 'long' });
-      } catch {
-        niceLabel = key;
-      }
-      return {
-        label: niceLabel,
-        rawKey: key,
-        ...monthGroups[key]
-      };
-    });
-
-    const productStatsList = Array.from(productSalesMap.values()).sort((a,b) => b.soldQty - a.soldQty);
-
-    return {
-      days: daysList,
-      weeks: weeksList,
-      months: monthsList,
-      productStats: productStatsList
-    };
-  }, [allSalesForDetails, allSaleItemsForDetails, products]);
-
-  const enrichedSales = React.useMemo(() => {
-    const customerMap = new Map(customers.map(c => [c.id, c.name]));
-    return sales.map(s => ({
-      ...s,
-      customer_name: s.customer_id ? customerMap.get(s.customer_id) : 'زبون نقدي'
-    }));
-  }, [sales, customers]);
-
-  const enrichedSupplierPayments = React.useMemo(() => {
-    const supplierMap = new Map(suppliers.map(s => [s.id, s.name]));
-    return [...supplierPayments]
-      .map(p => ({
-        ...p,
-        supplier_name: supplierMap.get(p.supplier_id) || 'مورد مجهول'
-      }))
-      .sort((a, b) => new Date(b.payment_date).getTime() - new Date(a.payment_date).getTime());
-  }, [supplierPayments, suppliers]);
+  });
 
   const [summary, setSummary] = useState<Summary>(() => {
     const cached = localStorage.getItem('cached_summary');
@@ -1039,9 +625,20 @@ export default function App() {
   const [isJoiningWorkspace, setIsJoiningWorkspace] = useState<boolean>(false);
   const [joinWorkspaceError, setJoinWorkspaceError] = useState<string>('');
   const [linkedDevices, setLinkedDevices] = useState<CloudLinkedDevice[]>([]);
+  const [joinRequests, setJoinRequests] = useState<CloudWorkspaceJoinRequest[]>([]);
+  const [pendingJoinState, setPendingJoinState] = useState<{
+    workspaceId: string;
+    workspaceCode: string;
+    requesterUid: string;
+    storeName: string;
+    username: string;
+    password: string;
+  } | null>(null);
   const [liveBranchActivities, setLiveBranchActivities] = useState<CloudBranchActivity[]>([]);
   const seenActivityIdsRef = useRef<Set<string>>(new Set());
   const initialActivityFeedLoadedRef = useRef<boolean>(false);
+  const seenJoinReqIdsRef = useRef<Set<string>>(new Set());
+  const initialJoinReqsLoadedRef = useRef<boolean>(false);
 
   // Lock Screen Direct Access States
   const [showLockKeyInput, setShowLockKeyInput] = useState<boolean>(false);
@@ -1875,10 +1472,13 @@ export default function App() {
     initLicensing();
   }, [appSettingsRaw]);
 
-  // 1. Subscribe to client's own activation status in the Cloud
+  // 1. Subscribe to client's own activation status in the Cloud (requires authenticated Google session)
   useEffect(() => {
-    if (!deviceID || !isOnline) return;
-    
+    if (!deviceID || !isOnline || !authenticatedUser) {
+      if (!authenticatedUser) setCloudRequest(null);
+      return;
+    }
+
     const unsubscribe = subscribeToDeviceActivation(deviceID, (request) => {
       if (!request) {
         // Missing request -> Keep local activation state untouched and reset request state
@@ -1887,12 +1487,12 @@ export default function App() {
       }
 
       setCloudRequest(request);
-      
+
       // Auto-deactivation ONLY if explicitly rejected by owner while connected and device currently activated
       if (request.status === 'rejected' && (isActivated || activationDetails)) {
         performSilentDeactivation();
       }
-      
+
       // Auto-activation on the fly when approved
       if (request.status === 'approved' && request.licenseKey) {
         const currentKey = activationDetails?.licenseKey;
@@ -1901,18 +1501,38 @@ export default function App() {
         }
       }
     });
-    
-    return () => unsubscribe();
-  }, [deviceID, activationDetails, isActivated, isOnline]);
 
-  // 1b. Manager Real-Time Branch & Linked Devices Tracking
+    return () => unsubscribe();
+  }, [deviceID, activationDetails, isActivated, isOnline, authenticatedUser]);
+
+  // 1b. Manager Real-Time Branch, Linked Devices & Join Requests Tracking
   useEffect(() => {
-    if (!workspaceMeta?.workspaceId || workspaceEntitlement || !isOnline) {
+    if (!workspaceMeta?.workspaceId || workspaceEntitlement || !isOnline || !authenticatedUser) {
       return;
     }
 
     const unsubDevices = subscribeToLinkedDevices(workspaceMeta.workspaceId, (devices) => {
       setLinkedDevices(devices);
+    });
+
+    initialJoinReqsLoadedRef.current = false;
+    seenJoinReqIdsRef.current = new Set();
+    const unsubJoinReqs = subscribeToWorkspaceJoinRequests(workspaceMeta.workspaceId, (requests) => {
+      setJoinRequests(requests);
+      const pendingOnly = requests.filter((r) => r.status === 'pending');
+      if (!initialJoinReqsLoadedRef.current) {
+        pendingOnly.forEach((r) => seenJoinReqIdsRef.current.add(r.requesterUid));
+        initialJoinReqsLoadedRef.current = true;
+        return;
+      }
+      const freshReqs = pendingOnly.filter((r) => !seenJoinReqIdsRef.current.has(r.requesterUid));
+      pendingOnly.forEach((r) => seenJoinReqIdsRef.current.add(r.requesterUid));
+      if (freshReqs.length > 0) {
+        showNotification(
+          `📲 طلب ربط جهاز موظف جديد (${freshReqs[0].requesterName || freshReqs[0].requestedUsername}) بانتظار موافقتك في مركز الأمان`,
+          'success'
+        );
+      }
     });
 
     initialActivityFeedLoadedRef.current = false;
@@ -1941,14 +1561,15 @@ export default function App() {
 
     return () => {
       unsubDevices();
+      unsubJoinReqs();
       unsubActivities();
     };
-  }, [workspaceMeta?.workspaceId, workspaceEntitlement, isOnline, deviceID]);
+  }, [workspaceMeta?.workspaceId, workspaceEntitlement, isOnline, deviceID, authenticatedUser]);
 
   // 1b-sync. Background Bidirectional Cloud Sync & Reconcile (Latest-Timestamp Wins + Audit Log)
   useEffect(() => {
     const activeWorkspaceId = workspaceEntitlement?.workspaceId || workspaceMeta?.workspaceId;
-    if (!activeWorkspaceId || !isOnline) return;
+    if (!activeWorkspaceId || !isOnline || !authenticatedUser) return;
 
     const isPrimaryOwner = Boolean(workspaceMeta?.workspaceId && !workspaceEntitlement);
     const runReconcile = async () => {
@@ -1979,7 +1600,7 @@ export default function App() {
       window.clearTimeout(bootTimer);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [workspaceMeta?.workspaceId, workspaceEntitlement?.workspaceId, isOnline]);
+  }, [workspaceMeta?.workspaceId, workspaceEntitlement?.workspaceId, isOnline, authenticatedUser]);
 
   // 1c. Secondary Linked Device Cloud Authorization Verification (Remote Freeze / Revoke Check)
   useEffect(() => {
@@ -2014,7 +1635,62 @@ export default function App() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [workspaceEntitlement?.workspaceId, workspaceEntitlement?.subUserId, isOnline, deviceID]);
+  }, [workspaceEntitlement?.workspaceId, workspaceEntitlement?.subUserId, isOnline, deviceID, authenticatedUser]);
+
+  // 1d. Live auto-join completion once Manager approves this employee device's join_request
+  useEffect(() => {
+    if (!pendingJoinState || !isOnline || !authenticatedUser) return;
+
+    const unsub = subscribeToOwnJoinRequest(
+      pendingJoinState.workspaceId,
+      pendingJoinState.requesterUid,
+      async (req) => {
+        if (!req) return;
+        if (req.status === 'approved') {
+          try {
+            const { entitlement, localUser } = await joinWorkspaceAsSubUser({
+              workspaceCode: pendingJoinState.workspaceCode,
+              username: pendingJoinState.username,
+              password: pendingJoinState.password,
+            });
+            setPendingJoinState(null);
+            setWorkspaceEntitlement(entitlement);
+            setIsActivated(true);
+            if (entitlement.storeName) {
+              await updateStoreName(entitlement.storeName);
+            }
+            setSessionActiveUser(localUser);
+            if (localUser.assigned_cash_box_id != null) {
+              setSelectedCashBoxId(localUser.assigned_cash_box_id);
+            }
+            setIsAppLocked(false);
+            if (typeof sessionStorage !== 'undefined') {
+              sessionStorage.setItem('session_app_unlocked', 'true');
+            }
+            setShowWorkspaceJoinPanel(false);
+            setShowEmployeeWorkspaceLoginModal(false);
+            setVerifiedWorkspacePreview(null);
+            setActivationKeyInput('');
+            setSubPasswordInput('');
+            setJoinWorkspaceError('');
+            showNotification(`✅ تم اعتماد جهازك! مرحباً بك في "${entitlement.storeName}" كـ ${localUser.name}`, 'success');
+          } catch (err: any) {
+            if (!(err instanceof PendingWorkspaceApprovalError)) {
+              setPendingJoinState(null);
+              setJoinWorkspaceError(err?.message || 'تمت الموافقة لكن تعذر إكمال تسجيل الدخول، تحقق من بيانات الموظف.');
+            }
+          }
+        } else if (req.status === 'rejected') {
+          const reason = req.rejectReason || 'تم رفض طلب ربط هذا الجهاز من قِبل مدير مساحة العمل.';
+          setPendingJoinState(null);
+          setJoinWorkspaceError(reason);
+          showNotification(reason, 'error');
+        }
+      }
+    );
+
+    return () => unsub();
+  }, [pendingJoinState, isOnline, authenticatedUser]);
 
   // Listen for Google Redirect Auth Result on mount
   useEffect(() => {
@@ -2048,16 +1724,20 @@ export default function App() {
             }
           }
           setIsActivated(true);
-          showNotification('👑 أهلاً بك مالك النظام! تم التحقق من حسابك وتفعيل النظام وفتح لوحة الإدارة.', 'success');
+          if (typeof localStorage !== 'undefined' && !localStorage.getItem('has_shown_activation_notice')) {
+            localStorage.setItem('has_shown_activation_notice', 'true');
+            showNotification('👑 أهلاً بك مالك النظام! تم التحقق من حسابك وتفعيل النظام وفتح لوحة الإدارة.', 'success');
+          }
           setShowOwnerModal(true);
         } else {
-          setIsInTrial(true);
-          setTrialDaysLeft(7);
+          const effTrial = getEffectiveTrialStatus();
+          setIsInTrial(effTrial.isInTrial);
+          setTrialDaysLeft(effTrial.trialDaysLeft);
           if (typeof localStorage !== 'undefined') {
-            localStorage.setItem('cache_isInTrial', 'true');
-            localStorage.setItem('cache_trialDaysLeft', '7');
+            localStorage.setItem('cache_isInTrial', effTrial.isInTrial ? 'true' : 'false');
+            localStorage.setItem('cache_trialDaysLeft', String(effTrial.trialDaysLeft));
           }
-          showNotification(`☁️ تم تسجيل الدخول بحساب Google بنجاح: ${effectiveEmail || res.user.displayName || 'مستخدم Google'} وفتح البرنامج`, 'success');
+          showNotification(`☁️ تم تسجيل الدخول بحساب Google بنجاح: ${effectiveEmail || res.user.displayName || 'مستخدم Google'}`, 'success');
         }
       } else if (res.error) {
         setGoogleAuthError(res.error);
@@ -2094,12 +1774,13 @@ export default function App() {
           } catch (_) {}
         }
       } else if (user && !isOwner) {
-        // Regular user logged in with Google: ensure trial is active for their account so they can operate normally
-        setIsInTrial(true);
-        setTrialDaysLeft(prev => Math.max(prev, 7));
+        // Evaluate genuine remaining trial from isolated licensing vault (no infinite reset)
+        const effTrial = getEffectiveTrialStatus();
+        setIsInTrial(effTrial.isInTrial);
+        setTrialDaysLeft(effTrial.trialDaysLeft);
         if (typeof localStorage !== 'undefined') {
-          localStorage.setItem('cache_isInTrial', 'true');
-          localStorage.setItem('cache_trialDaysLeft', '7');
+          localStorage.setItem('cache_isInTrial', effTrial.isInTrial ? 'true' : 'false');
+          localStorage.setItem('cache_trialDaysLeft', String(effTrial.trialDaysLeft));
         }
         if (typeof navigator !== 'undefined' && navigator.onLine) {
           try {
@@ -2960,6 +2641,25 @@ export default function App() {
     }
   };
 
+  const ensureGoogleSession = async (): Promise<boolean> => {
+    if (getCloudAuth()?.currentUser) return true;
+    try {
+      const { user, isOwner, resolvedEmail } = await signInWithGoogle();
+      const effectiveEmail = resolvedEmail || extractUserEmail(user);
+      const confirmedOwner = Boolean(isOwner || isSuperOwner(user) || isSuperOwner(effectiveEmail));
+      setAuthenticatedUser(user);
+      setAuthenticatedEmail(effectiveEmail);
+      setIsSuperOwnerLoggedIn(confirmedOwner);
+      setGoogleAuthError('');
+      return true;
+    } catch (err: any) {
+      const msg = err?.message || 'يرجى تسجيل الدخول بحساب Google أولاً للمتابعة.';
+      setGoogleAuthError(msg);
+      showNotification(msg, 'error');
+      return false;
+    }
+  };
+
   const handleActivateApp = async (keyToUse?: string, isCloud: boolean = false) => {
     const key = (keyToUse || activationKeyInput || '').trim();
     if (!key) {
@@ -2973,6 +2673,10 @@ export default function App() {
         setActivationError('يرجى الاتصال بالإنترنت للتحقق من كود مساحة العمل وربط حساب الموظف.');
         return;
       }
+      if (!getCloudAuth()?.currentUser) {
+        const signedIn = await ensureGoogleSession();
+        if (!signedIn) return;
+      }
       setIsResolvingWorkspaceCode(true);
       setActivationError('');
       try {
@@ -2980,6 +2684,7 @@ export default function App() {
         setWorkspaceCodeInput(preview.workspaceCode);
         setVerifiedWorkspacePreview(preview);
         setJoinWorkspaceError('');
+        setPendingJoinState(null);
         setShowEmployeeWorkspaceLoginModal(true);
         showNotification(`تم التعرف على مساحة عمل «${preview.storeName}» ✅ أدخل بيانات الموظف للمتابعة`, 'success');
       } catch (err: any) {
@@ -3014,6 +2719,9 @@ export default function App() {
     setIsActivated(true);
     setActivationError('');
     setActivationKeyInput('');
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem('has_shown_activation_notice', 'true');
+    }
     showNotification('تم تفعيل البرنامج بنجاح وتثبيت الترخيص على جهازك! شكراً لاشتراككم.', 'success');
   };
 
@@ -3053,6 +2761,11 @@ export default function App() {
       console.warn("Failed to persist store details locally:", e);
     }
 
+    if (!getCloudAuth()?.currentUser) {
+      const signedIn = await ensureGoogleSession();
+      if (!signedIn) return;
+    }
+
     const durationToUse = customDuration || requestedRenewalDuration || 365;
     const isRenewalReq = forcedRenewal || isActivated || Boolean(cloudRequest);
     const reqType = isRenewalReq ? 'renewal' : 'initial';
@@ -3072,7 +2785,7 @@ export default function App() {
       const code = e?.code || '';
       const msg = code === 'permission-denied'
         ? 'تم رفض إرسال الطلب من قاعدة البيانات (صلاحيات غير كافية). حاول مجدداً بعد لحظات.'
-        : 'حدث خطأ أثناء إرسال الطلب، يرجى التحقق من اتصالك بالإنترنت والمحاولة مجدداً';
+        : e?.message || 'حدث خطأ أثناء إرسال الطلب، يرجى التحقق من اتصالك بالإنترنت والمحاولة مجدداً';
       showNotification(msg, 'error');
     } finally {
       setIsSubmittingRequest(false);
@@ -3126,16 +2839,20 @@ export default function App() {
           }
         }
         setIsActivated(true);
-        showNotification('👑 أهلاً بك مالك النظام! تم التحقق من حسابك وتفعيل النظام وفتح لوحة الإدارة السحابية...', 'success');
+        if (typeof localStorage !== 'undefined' && !localStorage.getItem('has_shown_activation_notice')) {
+          localStorage.setItem('has_shown_activation_notice', 'true');
+          showNotification('👑 أهلاً بك مالك النظام! تم التحقق من حسابك وتفعيل النظام وفتح لوحة الإدارة السحابية...', 'success');
+        }
         setShowOwnerModal(true);
       } else {
-        setIsInTrial(true);
-        setTrialDaysLeft(7);
+        const effTrial = getEffectiveTrialStatus();
+        setIsInTrial(effTrial.isInTrial);
+        setTrialDaysLeft(effTrial.trialDaysLeft);
         if (typeof localStorage !== 'undefined') {
-          localStorage.setItem('cache_isInTrial', 'true');
-          localStorage.setItem('cache_trialDaysLeft', '7');
+          localStorage.setItem('cache_isInTrial', effTrial.isInTrial ? 'true' : 'false');
+          localStorage.setItem('cache_trialDaysLeft', String(effTrial.trialDaysLeft));
         }
-        showNotification(`☁️ تم ربط حساب Google بنجاح: ${effectiveEmail || user.displayName || 'مستخدم Google'} وتم فتح البرنامج`, 'success');
+        showNotification(`☁️ تم ربط حساب Google بنجاح: ${effectiveEmail || user.displayName || 'مستخدم Google'}`, 'success');
         if (activationDetails?.licenseKey) {
           const vAlloc = await db.stockAllocations?.toArray().catch(() => []);
           const meta = await publishPrimaryWorkspaceToCloud({
@@ -3190,12 +2907,17 @@ export default function App() {
         showNotification('يرجى الاتصال بالإنترنت للتحقق من كود مساحة العمل.', 'error');
         return;
       }
+      if (!getCloudAuth()?.currentUser) {
+        const signedIn = await ensureGoogleSession();
+        if (!signedIn) return;
+      }
       setIsResolvingWorkspaceCode(true);
       try {
         const preview = await resolveWorkspaceByCode(key);
         setWorkspaceCodeInput(preview.workspaceCode);
         setVerifiedWorkspacePreview(preview);
         setJoinWorkspaceError('');
+        setPendingJoinState(null);
         setLockActivationKey('');
         setShowLockKeyInput(false);
         setShowWorkspaceJoinPanel(true);
@@ -3226,6 +2948,9 @@ export default function App() {
     setIsActivated(true);
     setLockActivationKey('');
     setShowLockKeyInput(false);
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem('has_shown_activation_notice', 'true');
+    }
     showNotification('🎉 تم تفعيل البرنامج بنجاح وتثبيت الترخيص على جهازك! أهلاً بك.', 'success');
   };
 
@@ -3256,6 +2981,9 @@ export default function App() {
       setIsSuperOwnerLoggedIn(true);
       setShowOwnerPasscodeModal(false);
       setOwnerPasscodeInput('');
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('has_shown_activation_notice', 'true');
+      }
       showNotification('👑 تم التحقق من المالك وتفعيل هذا الجهاز بنجاح وفتح كافة الصلاحيات.', 'success');
       setShowOwnerModal(true);
     } else {
@@ -3283,10 +3011,15 @@ export default function App() {
     if (!workspaceMeta || !authenticatedUser || !activationDetails?.licenseKey) return;
     if (typeof navigator !== 'undefined' && !navigator.onLine) return;
     try {
-      const [boxes, users, allocs] = await Promise.all([
+      const [boxes, users, prods, custs, allocs, vouchersList, boxTransfers, stockTrList] = await Promise.all([
         db.cashBoxes.toArray(),
         db.appUsers.toArray(),
-        db.stockAllocations?.toArray() ?? Promise.resolve([])
+        db.products.toArray(),
+        db.customers.toArray(),
+        db.stockAllocations?.toArray() ?? Promise.resolve([]),
+        db.vouchers?.toArray() ?? Promise.resolve([]),
+        db.cashBoxTransfers?.toArray() ?? Promise.resolve([]),
+        db.stockTransfers?.toArray() ?? Promise.resolve([])
       ]);
       const meta = await publishPrimaryWorkspaceToCloud({
         deviceID,
@@ -3298,9 +3031,12 @@ export default function App() {
         ownerDisplayName: authenticatedUser.displayName || '',
         cashBoxes: boxes,
         appUsers: users,
-        products,
-        customers,
-        stockAllocations: allocs
+        products: prods,
+        customers: custs,
+        stockAllocations: allocs,
+        vouchers: vouchersList,
+        cashBoxTransfers: boxTransfers,
+        stockTransfers: stockTrList
       });
       setWorkspaceMeta(meta);
     } catch (err) {
@@ -3375,12 +3111,44 @@ export default function App() {
     }
   };
 
+  const handleApproveJoinRequest = async (req: CloudWorkspaceJoinRequest, assignedUser: AppUser) => {
+    if (!workspaceMeta?.workspaceId) return;
+    try {
+      await approveWorkspaceJoinRequest({
+        workspaceId: workspaceMeta.workspaceId,
+        request: req,
+        assignedUser,
+        cashBoxes: allCashBoxes
+      });
+      showNotification(`✅ تم اعتماد وربط جهاز «${req.requesterName || req.requestedUsername}» بحساب ${assignedUser.name}`, 'success');
+    } catch (err: any) {
+      showNotification(err?.message || 'تعذر اعتماد طلب ربط الجهاز', 'error');
+    }
+  };
+
+  const handleRejectJoinRequest = async (requesterUid: string, reason?: string) => {
+    if (!workspaceMeta?.workspaceId) return;
+    try {
+      await rejectWorkspaceJoinRequest(workspaceMeta.workspaceId, requesterUid, reason);
+      showNotification('تم رفض طلب ربط الجهاز.', 'success');
+    } catch (err: any) {
+      showNotification(err?.message || 'تعذر رفض طلب الربط', 'error');
+    }
+  };
+
   const handleJoinWorkspace = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     setJoinWorkspaceError('');
     if (!workspaceCodeInput.trim() || !subUsernameInput.trim() || !subPasswordInput.trim()) {
       setJoinWorkspaceError('يرجى إدخال رمز مساحة العمل واسم المستخدم وكلمة المرور');
       return;
+    }
+    if (!getCloudAuth()?.currentUser) {
+      const signedIn = await ensureGoogleSession();
+      if (!signedIn) {
+        setJoinWorkspaceError('يرجى تسجيل الدخول بحساب Google أولاً لربط جهاز الموظف بأمان.');
+        return;
+      }
     }
     setIsJoiningWorkspace(true);
     try {
@@ -3389,6 +3157,7 @@ export default function App() {
         username: subUsernameInput.trim(),
         password: subPasswordInput.trim()
       });
+      setPendingJoinState(null);
       setWorkspaceEntitlement(entitlement);
       setIsActivated(true);
       if (entitlement.storeName) {
@@ -3409,7 +3178,20 @@ export default function App() {
       setSubPasswordInput('');
       showNotification(`🚀 تم الربط بنجاح بمساحة عمل "${entitlement.storeName}" كـ ${localUser.name}!`, 'success');
     } catch (err: any) {
-      setJoinWorkspaceError(err?.message || 'تعذر الارتباط بمساحة العمل، تأكد من البيانات والإنترنت.');
+      if (err instanceof PendingWorkspaceApprovalError) {
+        setPendingJoinState({
+          workspaceId: err.workspaceId,
+          workspaceCode: err.workspaceCode,
+          requesterUid: err.requesterUid,
+          storeName: err.storeName,
+          username: subUsernameInput.trim(),
+          password: subPasswordInput.trim()
+        });
+        setJoinWorkspaceError('');
+        showNotification('⏳ تم إرسال طلب ربط الجهاز للمدير — بانتظار موافقته من لوحة الفريق.', 'success');
+      } else {
+        setJoinWorkspaceError(err?.message || 'تعذر الارتباط بمساحة العمل، تأكد من البيانات والإنترنت.');
+      }
     } finally {
       setIsJoiningWorkspace(false);
     }
@@ -3429,6 +3211,7 @@ export default function App() {
             localStorage.removeItem('__SYS_PRIMARY_WORKSPACE_META__');
             localStorage.removeItem('__WS_PENDING_SYNC_QUEUE__');
             localStorage.removeItem('__WS_APPLIED_LEDGER_IDS__');
+            localStorage.removeItem('__WS_DELETED_ENTITY_IDS__');
           }
           const vault = await initializeLicensingVault();
           setIsActivated(vault.isActivated);
@@ -3460,6 +3243,12 @@ export default function App() {
           setActivationDetails(null);
           setIsActivated(false);
           setActivationDaysLeft(null);
+          if (typeof localStorage !== 'undefined') {
+            localStorage.removeItem('__SYS_PRIMARY_WORKSPACE_META__');
+            localStorage.removeItem('__WS_PENDING_SYNC_QUEUE__');
+            localStorage.removeItem('__WS_APPLIED_LEDGER_IDS__');
+            localStorage.removeItem('__WS_DELETED_ENTITY_IDS__');
+          }
           showNotification('تم إلغاء تفعيل الترخيص ومساحة العمل بنجاح', 'success');
         } catch (err) {
           console.error("Failed to deactivate license:", err);
@@ -3471,14 +3260,31 @@ export default function App() {
   };
 
   const handleDeleteCloudWorkspace = async () => {
-    const wsId = workspaceMeta?.workspaceId || workspaceEntitlement?.workspaceId;
-    const wsCode = workspaceMeta?.workspaceCode || workspaceEntitlement?.workspaceCode;
-
     setConfirmAction({
       title: 'حذف وتصفية التخزين السحابي نهائياً',
       message: '⚠️ تحذير خطير: هل أنت متأكد من حذف وتصفية التخزين السحابي المرتبط بهذا الحساب نهائياً من الخادم؟ سيؤدي ذلك لمسح مساحة العمل السحابية ومجلد الفروع والبدء من جديد.',
       onConfirm: async () => {
         try {
+          if (typeof navigator !== 'undefined' && !navigator.onLine) {
+            showNotification('لا يمكن حذف التخزين السحابي بدون اتصال بالإنترنت.', 'error');
+            setConfirmAction(null);
+            return;
+          }
+          if (!getCloudAuth()?.currentUser) {
+            const signedIn = await ensureGoogleSession();
+            if (!signedIn || !getCloudAuth()?.currentUser) {
+              setConfirmAction(null);
+              return;
+            }
+          }
+          const currentCloudUser = getCloudAuth()?.currentUser;
+          let wsId = workspaceMeta?.workspaceId || workspaceEntitlement?.workspaceId;
+          let wsCode = workspaceMeta?.workspaceCode || workspaceEntitlement?.workspaceCode;
+          if (!wsId && currentCloudUser?.uid) {
+            const remoteMeta = await syncWorkspaceByGoogleUser(currentCloudUser.uid);
+            wsId = remoteMeta?.workspaceId || `ws_${deviceID.replace(/[^A-Z0-9]/gi, '_')}`;
+            wsCode = wsCode || remoteMeta?.workspaceCode;
+          }
           if (wsId) {
             const { deleteCloudWorkspace } = await import('./services/workspaceCloud');
             await deleteCloudWorkspace(wsId, wsCode);
@@ -3486,18 +3292,11 @@ export default function App() {
           await clearWorkspaceEntitlement();
           setWorkspaceEntitlement(null);
           setWorkspaceMeta(null);
-          setAuthenticatedUser(null);
           setSessionActiveUser(null);
-          deactivateLicenseInVault();
-          if (typeof localStorage !== 'undefined') {
-            localStorage.removeItem('__SYS_PRIMARY_WORKSPACE_META__');
-            localStorage.removeItem('__WS_PENDING_SYNC_QUEUE__');
-            localStorage.removeItem('__WS_APPLIED_LEDGER_IDS__');
-          }
           const vault = await initializeLicensingVault();
           setIsActivated(vault.isActivated);
           setActivationDaysLeft(vault.activationDaysLeft);
-          showNotification('تم حذف وتصفية التخزين السحابي وإعادة ضبط النظام بنجاح 🗑️✨', 'success');
+          showNotification('تم حذف وتصفية التخزين السحابي وإعادة ضبط المزامنة بنجاح 🗑️✨', 'success');
         } catch (err: any) {
           console.error('Delete cloud workspace error:', err);
           showNotification(err?.message || 'حدث خطأ أثناء حذف التخزين السحابي', 'error');
@@ -3983,6 +3782,28 @@ export default function App() {
             created_at: nowIso
           }
         });
+        if (!workspaceEntitlement && workspaceMeta?.workspaceId && showPaymentModal.id) {
+          const freshCust = await db.customers.get(showPaymentModal.id);
+          if (freshCust) {
+            void syncCustomerSnapshotToCloud(workspaceMeta.workspaceId, freshCust);
+          }
+        } else if (workspaceEntitlement?.workspaceId && showPaymentModal.id) {
+          enqueueWorkspaceSyncOperation({
+            workspaceId: workspaceEntitlement.workspaceId,
+            collectionName: 'sync_ledger',
+            docId: `cust_pay_${showPaymentModal.id}_${Date.now()}`,
+            payload: {
+              kind: 'customer_payment',
+              customer_id: showPaymentModal.id,
+              customer_cloud_id: updatedCustomer?.cloud_id || showPaymentModal.cloud_id,
+              customer_name: updatedCustomer?.name || showPaymentModal.name,
+              balance_delta: -amount,
+              user_id: activeUser?.id ?? null,
+              user_name: activeUser?.name || 'موظف',
+              created_at: nowIso
+            }
+          });
+        }
       }
 
       const oldBalance = showPaymentModal.balance;
@@ -4096,6 +3917,29 @@ export default function App() {
       showNotification('تم حفظ التعديل بنجاح', 'success');
       
       if (updatedCustomer) {
+        if (workspaceMeta?.workspaceId && !workspaceEntitlement && updatedCustomer.id) {
+          const freshCust = await db.customers.get(updatedCustomer.id);
+          if (freshCust) {
+            void syncCustomerSnapshotToCloud(workspaceMeta.workspaceId, freshCust);
+          }
+        } else if (workspaceEntitlement?.workspaceId && adjustmentType !== 'note' && amount !== 0) {
+          const balanceDelta = adjustmentType === 'add_debt' ? amount : -amount;
+          enqueueWorkspaceSyncOperation({
+            workspaceId: workspaceEntitlement.workspaceId,
+            collectionName: 'sync_ledger',
+            docId: `cust_adj_${updatedCustomer.id}_${Date.now()}`,
+            payload: {
+              kind: 'customer_payment',
+              customer_id: updatedCustomer.id,
+              customer_cloud_id: updatedCustomer.cloud_id,
+              customer_name: updatedCustomer.name,
+              balance_delta: balanceDelta,
+              user_id: activeUser?.id ?? null,
+              user_name: activeUser?.name || 'موظف',
+              created_at: new Date().toISOString()
+            }
+          });
+        }
         if (showCustomerDetails && showCustomerDetails.id === updatedCustomer.id) {
           await fetchCustomerHistory(updatedCustomer);
         }
@@ -4240,6 +4084,7 @@ export default function App() {
         created_at: new Date().toISOString(),
       });
       showNotification(`تم إنشاء الصندوق الفرعي "${trimmed}" بنجاح`, 'success');
+      void syncWorkspaceSilentlyIfConnected();
       return true;
     } catch (err) {
       console.error('Failed to create cash box:', err);
@@ -4261,6 +4106,7 @@ export default function App() {
       }
       await db.cashBoxes.update(id, updates);
       showNotification('تم تحديث بيانات الصندوق بنجاح', 'success');
+      void syncWorkspaceSilentlyIfConnected();
       return true;
     } catch (err) {
       console.error('Failed to update cash box:', err);
@@ -4296,6 +4142,7 @@ export default function App() {
       await db.cashBoxes.delete(id);
       if (selectedCashBoxId === id) setSelectedCashBoxId(null);
       showNotification('تم حذف الصندوق الفرعي بنجاح', 'success');
+      void syncWorkspaceSilentlyIfConnected();
       return true;
     } catch (err) {
       console.error('Failed to delete cash box:', err);
@@ -4438,6 +4285,7 @@ export default function App() {
   const handleAddUser = async (payload: {
     name: string;
     username?: string;
+    google_email?: string;
     role: 'admin' | 'cashier';
     role_template?: AccountingRoleTemplateId;
     action_permissions?: Record<string, boolean>;
@@ -4456,6 +4304,7 @@ export default function App() {
     const trimmedName = payload.name.trim();
     const trimmedPin = payload.pin.trim();
     const cleanUsername = payload.username?.trim().toLowerCase() || undefined;
+    const cleanGoogleEmail = payload.google_email?.trim().toLowerCase() || undefined;
     const rawPassword = (payload.password || trimmedPin).trim();
 
     if (!trimmedName || trimmedPin.length < 4) {
@@ -4480,6 +4329,7 @@ export default function App() {
       await db.appUsers.add({
         name: trimmedName,
         username: cleanUsername,
+        google_email: cleanGoogleEmail,
         role: payload.role,
         role_template: payload.role_template ?? (payload.role === 'admin' ? 'assistant_manager' : 'standard_cashier'),
         action_permissions: payload.action_permissions ? { ...payload.action_permissions } : undefined,
@@ -4525,6 +4375,11 @@ export default function App() {
           showNotification('اسم المستخدم السحابي مسجل مسبقاً لموظف آخر', 'error');
           return false;
         }
+      }
+
+      if (patch.google_email !== undefined) {
+        const cleanE = (patch.google_email || '').trim().toLowerCase();
+        patch.google_email = cleanE || undefined;
       }
 
       if (updates.newPin && updates.newPin.trim().length > 0) {
@@ -4786,6 +4641,18 @@ export default function App() {
             created_at: nowIso
           }
         });
+        if (
+          !workspaceEntitlement &&
+          workspaceMeta?.workspaceId &&
+          approvalStatus === 'approved' &&
+          payload.target_type === 'customer' &&
+          payload.party_id != null
+        ) {
+          const freshCust = await db.customers.get(payload.party_id);
+          if (freshCust) {
+            void syncCustomerSnapshotToCloud(workspaceMeta.workspaceId, freshCust);
+          }
+        }
       }
 
       if (approvalStatus === 'pending') {
@@ -4884,6 +4751,26 @@ export default function App() {
           });
         }
       );
+      const ownerWsId = !workspaceEntitlement ? workspaceMeta?.workspaceId : undefined;
+      if (ownerWsId) {
+        enqueueWorkspaceSyncOperation({
+          workspaceId: ownerWsId,
+          collectionName: 'vouchers',
+          docId: v.cloud_id || v.voucher_number,
+          payload: {
+            voucher_number: v.voucher_number,
+            approval_status: 'approved',
+            approved_by: approverName,
+            approved_at: nowIso
+          }
+        });
+        if (v.target_type === 'customer' && v.party_id != null) {
+          const freshCust = await db.customers.get(v.party_id);
+          if (freshCust) {
+            void syncCustomerSnapshotToCloud(ownerWsId, freshCust);
+          }
+        }
+      }
       showNotification(`تم اعتماد وترحيل السند #${v.voucher_number} بنجاح ✅`, 'success');
     } catch (err) {
       console.error('Failed to approve voucher:', err);
@@ -4898,13 +4785,30 @@ export default function App() {
       return;
     }
     const approverName = activeUser?.name || 'المدير العام';
+    const nowIso = new Date().toISOString();
+    const rejectionReason = reason.trim() || 'مرفوض من الإدارة';
     try {
       await db.vouchers.update(v.id, {
         approval_status: 'rejected',
         approved_by: approverName,
-        approved_at: new Date().toISOString(),
-        rejection_reason: reason.trim() || 'مرفوض من الإدارة',
+        approved_at: nowIso,
+        rejection_reason: rejectionReason,
       });
+      const ownerWsId = !workspaceEntitlement ? workspaceMeta?.workspaceId : undefined;
+      if (ownerWsId) {
+        enqueueWorkspaceSyncOperation({
+          workspaceId: ownerWsId,
+          collectionName: 'vouchers',
+          docId: v.cloud_id || v.voucher_number,
+          payload: {
+            voucher_number: v.voucher_number,
+            approval_status: 'rejected',
+            approved_by: approverName,
+            approved_at: nowIso,
+            rejection_reason: rejectionReason
+          }
+        });
+      }
       showNotification(`تم رفض السند #${v.voucher_number}`, 'success');
     } catch (err) {
       console.error('Failed to reject voucher:', err);
@@ -5042,6 +4946,12 @@ export default function App() {
         });
       }
     });
+    if (!workspaceEntitlement && workspaceMeta?.workspaceId) {
+      const freshProd = await db.products.get(transfer.product_id);
+      if (freshProd) {
+        void syncProductSnapshotToCloud(workspaceMeta.workspaceId, freshProd);
+      }
+    }
   };
 
   const handleCreateStockTransfer = async (payload: {
@@ -5348,6 +5258,32 @@ export default function App() {
           created_at: new Date().toISOString()
         });
       });
+
+      const updatedProd = await db.products.get(dbProduct.id!);
+      const targetWsId = workspaceEntitlement?.workspaceId || workspaceMeta?.workspaceId;
+      if (targetWsId && updatedProd) {
+        if (!workspaceEntitlement && workspaceMeta?.workspaceId) {
+          void syncProductSnapshotToCloud(workspaceMeta.workspaceId, updatedProd);
+        }
+        enqueueWorkspaceSyncOperation({
+          workspaceId: targetWsId,
+          collectionName: 'sync_ledger',
+          docId: `stock_inc_${dbProduct.id}_${Date.now()}`,
+          payload: {
+            kind: 'stock_adjustment',
+            adjustment_mode: 'delta',
+            product_id: dbProduct.id,
+            cloud_id: updatedProd.cloud_id,
+            product_name: updatedProd.name,
+            quantity_delta: changeAmount,
+            stock_quantity: newStock,
+            reason: updatingStockNotes || 'إضافة مخزون يدوية',
+            user_id: activeUser?.id ?? null,
+            user_name: activeUser?.name || 'المدير العام',
+            created_at: new Date().toISOString()
+          }
+        });
+      }
       
       showNotification('تم تحديث المخزون بنجاح', 'success');
       setUpdatingStockProduct(null);
@@ -5395,6 +5331,32 @@ export default function App() {
           created_at: new Date().toISOString()
         });
       });
+
+      const updatedProd = await db.products.get(dbProduct.id!);
+      const targetWsId = workspaceEntitlement?.workspaceId || workspaceMeta?.workspaceId;
+      if (targetWsId && updatedProd) {
+        if (!workspaceEntitlement && workspaceMeta?.workspaceId) {
+          void syncProductSnapshotToCloud(workspaceMeta.workspaceId, updatedProd);
+        }
+        enqueueWorkspaceSyncOperation({
+          workspaceId: targetWsId,
+          collectionName: 'sync_ledger',
+          docId: `stock_dec_${dbProduct.id}_${Date.now()}`,
+          payload: {
+            kind: 'stock_adjustment',
+            adjustment_mode: 'delta',
+            product_id: dbProduct.id,
+            cloud_id: updatedProd.cloud_id,
+            product_name: updatedProd.name,
+            quantity_delta: changeAmount,
+            stock_quantity: newStock,
+            reason: withdrawingStockNotes || 'سحب أو تسوية نقصان',
+            user_id: activeUser?.id ?? null,
+            user_name: activeUser?.name || 'المدير العام',
+            created_at: new Date().toISOString()
+          }
+        });
+      }
       
       showNotification('تم سحب المخزن وتسجيل النقصان بنجاح', 'success');
       setWithdrawingStockProduct(null);
@@ -5472,6 +5434,10 @@ export default function App() {
 
       const targetWsId = workspaceEntitlement?.workspaceId || workspaceMeta?.workspaceId;
       if (targetWsId && createdProduct) {
+        const freshProd = (await db.products.get(createdProduct.id)) || createdProduct;
+        if (!workspaceEntitlement && workspaceMeta?.workspaceId) {
+          await syncProductSnapshotToCloud(workspaceMeta.workspaceId, freshProd);
+        }
         enqueueWorkspaceSyncOperation({
           workspaceId: targetWsId,
           collectionName: 'sync_ledger',
@@ -5479,6 +5445,7 @@ export default function App() {
           payload: {
             kind: 'stock_adjustment',
             product_id: createdProduct.id,
+            cloud_id: freshProd.cloud_id,
             product_name: createdProduct.name,
             quantity_delta: createdProduct.stock_quantity,
             stock_quantity: createdProduct.stock_quantity,
@@ -5554,15 +5521,21 @@ export default function App() {
 
       const targetWsId = workspaceEntitlement?.workspaceId || workspaceMeta?.workspaceId;
       if (targetWsId && editingProduct?.id) {
+        const freshProd = (await db.products.get(editingProduct.id)) || editingProduct;
+        if (!workspaceEntitlement && workspaceMeta?.workspaceId) {
+          await syncProductSnapshotToCloud(workspaceMeta.workspaceId, freshProd);
+        }
         enqueueWorkspaceSyncOperation({
           workspaceId: targetWsId,
           collectionName: 'sync_ledger',
           docId: `stock_edit_${editingProduct.id}_${Date.now()}`,
           payload: {
             kind: 'stock_adjustment',
+            adjustment_mode: 'absolute',
             product_id: editingProduct.id,
-            product_name: editingProduct.name,
-            stock_quantity: editingProduct.stock_quantity,
+            cloud_id: freshProd.cloud_id,
+            product_name: freshProd.name,
+            stock_quantity: freshProd.stock_quantity,
             reason: 'تحديث بيانات/كمية صنف',
             user_id: activeUser?.id ?? null,
             user_name: activeUser?.name || 'المدير العام',
@@ -5611,7 +5584,8 @@ export default function App() {
             deleteWorkspaceEntityCloud({
               workspaceId: wsId,
               collectionName: 'products_snapshot',
-              docId: String(id),
+              docId: productToDelete?.cloud_id || String(id),
+              localId: id,
               recordLabel: productToDelete?.name
             });
           }
@@ -5648,7 +5622,8 @@ export default function App() {
             deleteWorkspaceEntityCloud({
               workspaceId: wsId,
               collectionName: 'customers_snapshot',
-              docId: String(id),
+              docId: cust.cloud_id || String(id),
+              localId: id,
               recordLabel: cust.name
             });
           }
@@ -5664,12 +5639,20 @@ export default function App() {
 
   const executeRefundSale = async (id: number, refundLaterCollectedCash: boolean) => {
     try {
+      const refundedProductIds: number[] = [];
+      let refundedCustomerId: number | null = null;
+      let refundedCustomerDelta = 0;
+      let refundedCustomerCloudId: string | undefined;
+      let refundedCustomerName = '';
+      let refundedItemsPayload: Array<{ product_id: number; cloud_id?: string; product_name: string; quantity: number }> = [];
+
       await db.transaction(
         'rw',
         [db.sales, db.saleItems, db.products, db.inventoryLogs, db.customers, db.debts, db.suppliers, db.saleRefunds],
         async () => {
           const sale = await db.sales.get(id);
           if (!sale) return;
+          refundedCustomerId = sale.customer_id ?? null;
 
           const checkoutCash = getSaleCheckoutCashPaid(sale);
           const saleDebts = await db.debts.where('sale_id').equals(id).toArray();
@@ -5694,8 +5677,16 @@ export default function App() {
           for (const item of items) {
             const product = await db.products.get(item.product_id);
             if (product) {
+              const restoredStock = product.stock_quantity + item.quantity;
               await db.products.update(item.product_id, {
-                stock_quantity: product.stock_quantity + item.quantity
+                stock_quantity: restoredStock
+              });
+              refundedProductIds.push(item.product_id);
+              refundedItemsPayload.push({
+                product_id: item.product_id,
+                cloud_id: product.cloud_id,
+                product_name: product.name,
+                quantity: item.quantity
               });
               await db.inventoryLogs.add({
                 product_id: item.product_id,
@@ -5733,6 +5724,9 @@ export default function App() {
               const effectiveBalanceReduction = roundMoney(rawDebtDelta - extraCashReversed);
 
               if (effectiveBalanceReduction !== 0) {
+                refundedCustomerDelta = -effectiveBalanceReduction;
+                refundedCustomerCloudId = customer.cloud_id;
+                refundedCustomerName = customer.name;
                 await db.customers.update(sale.customer_id, {
                   balance: roundMoney(customer.balance - effectiveBalanceReduction)
                 });
@@ -5783,6 +5777,62 @@ export default function App() {
           await db.sales.delete(id);
         }
       );
+
+      if (!workspaceEntitlement && workspaceMeta?.workspaceId) {
+        for (const pId of refundedProductIds) {
+          const freshProd = await db.products.get(pId);
+          if (freshProd) {
+            void syncProductSnapshotToCloud(workspaceMeta.workspaceId, freshProd);
+          }
+        }
+        if (refundedCustomerId) {
+          const freshCust = await db.customers.get(refundedCustomerId);
+          if (freshCust) {
+            void syncCustomerSnapshotToCloud(workspaceMeta.workspaceId, freshCust);
+          }
+        }
+      } else if (workspaceEntitlement?.workspaceId) {
+        for (const item of refundedItemsPayload) {
+          const freshProd = await db.products.get(item.product_id);
+          if (freshProd) {
+            enqueueWorkspaceSyncOperation({
+              workspaceId: workspaceEntitlement.workspaceId,
+              collectionName: 'sync_ledger',
+              docId: `stock_refund_${id}_${item.product_id}_${Date.now()}`,
+              payload: {
+                kind: 'stock_adjustment',
+                adjustment_mode: 'delta',
+                product_id: item.product_id,
+                cloud_id: item.cloud_id,
+                product_name: item.product_name,
+                quantity_delta: item.quantity,
+                stock_quantity: freshProd.stock_quantity,
+                reason: `مرتجع فاتورة #${id}`,
+                user_id: activeUser?.id ?? null,
+                user_name: activeUser?.name || 'موظف',
+                created_at: new Date().toISOString()
+              }
+            });
+          }
+        }
+        if (refundedCustomerId && refundedCustomerDelta !== 0) {
+          enqueueWorkspaceSyncOperation({
+            workspaceId: workspaceEntitlement.workspaceId,
+            collectionName: 'sync_ledger',
+            docId: `cust_refund_${id}_${refundedCustomerId}_${Date.now()}`,
+            payload: {
+              kind: 'customer_payment',
+              customer_id: refundedCustomerId,
+              customer_cloud_id: refundedCustomerCloudId,
+              customer_name: refundedCustomerName,
+              balance_delta: refundedCustomerDelta,
+              user_id: activeUser?.id ?? null,
+              user_name: activeUser?.name || 'موظف',
+              created_at: new Date().toISOString()
+            }
+          });
+        }
+      }
 
       showNotification('تم إلغاء العملية، استعادة المخزون، وتحديث الصندوق والديون بنجاح');
     } catch (err) {
@@ -6134,6 +6184,7 @@ export default function App() {
         vouchers: db.vouchers ? await db.vouchers.toArray() : [],
         stockTransfers: db.stockTransfers ? await db.stockTransfers.toArray() : [],
         stockAllocations: db.stockAllocations ? await db.stockAllocations.toArray() : [],
+        syncAuditLog: db.syncAuditLog ? await db.syncAuditLog.toArray() : [],
         aiConversations: db.aiConversations ? await db.aiConversations.toArray() : [],
         aiMessages: db.aiMessages ? await db.aiMessages.toArray() : [],
         knowledgeDocuments: db.knowledgeDocuments ? await db.knowledgeDocuments.toArray() : [],
@@ -6292,6 +6343,10 @@ export default function App() {
         cashBoxes: db.cashBoxes ? await db.cashBoxes.toArray() : [],
         cashBoxTransfers: db.cashBoxTransfers ? await db.cashBoxTransfers.toArray() : [],
         appUsers: safeUsers,
+        vouchers: db.vouchers ? await db.vouchers.toArray() : [],
+        stockTransfers: db.stockTransfers ? await db.stockTransfers.toArray() : [],
+        stockAllocations: db.stockAllocations ? await db.stockAllocations.toArray() : [],
+        syncAuditLog: db.syncAuditLog ? await db.syncAuditLog.toArray() : [],
         inventoryLogs: db.inventoryLogs ? await db.inventoryLogs.toArray() : [],
         settings: safeSettings,
         notes,
@@ -6341,8 +6396,26 @@ export default function App() {
   const executeLocalReset = async (deleteCloud: boolean) => {
     try {
       if (deleteCloud) {
-        const wsId = workspaceMeta?.workspaceId || workspaceEntitlement?.workspaceId;
-        const wsCode = workspaceMeta?.workspaceCode || workspaceEntitlement?.workspaceCode;
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          showNotification('لا يمكن حذف التخزين السحابي بدون اتصال بالإنترنت — لم يتم حذف البيانات المحلية.', 'error');
+          setConfirmAction(null);
+          return;
+        }
+        if (!getCloudAuth()?.currentUser) {
+          const signedIn = await ensureGoogleSession();
+          if (!signedIn || !getCloudAuth()?.currentUser) {
+            setConfirmAction(null);
+            return;
+          }
+        }
+        const activeCloudUser = getCloudAuth()?.currentUser;
+        let wsId = workspaceMeta?.workspaceId || workspaceEntitlement?.workspaceId;
+        let wsCode = workspaceMeta?.workspaceCode || workspaceEntitlement?.workspaceCode;
+        if (!wsId && activeCloudUser?.uid) {
+          const remoteMeta = await syncWorkspaceByGoogleUser(activeCloudUser.uid);
+          wsId = remoteMeta?.workspaceId || `ws_${deviceID.replace(/[^A-Z0-9]/gi, '_')}`;
+          wsCode = wsCode || remoteMeta?.workspaceCode;
+        }
         if (wsId) {
           const { deleteCloudWorkspace } = await import('./services/workspaceCloud');
           await deleteCloudWorkspace(wsId, wsCode);
@@ -6364,9 +6437,20 @@ export default function App() {
         db.cashBoxes,
         db.cashBoxTransfers,
         db.appUsers,
+        db.vouchers,
+        db.stockTransfers,
+        db.stockAllocations,
+        db.syncAuditLog,
+        db.sync_queue,
         db.inventoryLogs, 
         db.settings, 
-        db.notes
+        db.notes,
+        db.aiConversations,
+        db.aiMessages,
+        db.knowledgeDocuments,
+        db.documentChunks,
+        db.aiFeedback,
+        db.aiTrainingData
       ], async () => {
         await db.products.clear();
         await db.customers.clear();
@@ -6382,8 +6466,19 @@ export default function App() {
         if (db.cashBoxes) await db.cashBoxes.clear();
         if (db.cashBoxTransfers) await db.cashBoxTransfers.clear();
         if (db.appUsers) await db.appUsers.clear();
+        if (db.vouchers) await db.vouchers.clear();
+        if (db.stockTransfers) await db.stockTransfers.clear();
+        if (db.stockAllocations) await db.stockAllocations.clear();
+        if (db.syncAuditLog) await db.syncAuditLog.clear();
+        if (db.sync_queue) await db.sync_queue.clear();
         if (db.inventoryLogs) await db.inventoryLogs.clear();
         if (db.notes) await db.notes.clear();
+        if (db.aiConversations) await db.aiConversations.clear();
+        if (db.aiMessages) await db.aiMessages.clear();
+        if (db.knowledgeDocuments) await db.knowledgeDocuments.clear();
+        if (db.documentChunks) await db.documentChunks.clear();
+        if (db.aiFeedback) await db.aiFeedback.clear();
+        if (db.aiTrainingData) await db.aiTrainingData.clear();
         await db.settings.filter(s => 
           s.key !== 'isFirstRun' && 
           s.key !== 'storeName' && 
@@ -6392,6 +6487,8 @@ export default function App() {
         ).delete();
       });
 
+      await clearSQLiteDatabase();
+
       await clearWorkspaceEntitlement();
       setWorkspaceEntitlement(null);
       setWorkspaceMeta(null);
@@ -6399,6 +6496,7 @@ export default function App() {
         localStorage.removeItem('__SYS_PRIMARY_WORKSPACE_META__');
         localStorage.removeItem('__WS_PENDING_SYNC_QUEUE__');
         localStorage.removeItem('__WS_APPLIED_LEDGER_IDS__');
+        localStorage.removeItem('__WS_DELETED_ENTITY_IDS__');
       }
 
       await ensureDefaultMainCashBox();
@@ -6932,6 +7030,9 @@ export default function App() {
 
       const targetWsId = workspaceEntitlement?.workspaceId || workspaceMeta?.workspaceId;
       if (targetWsId) {
+        const requiresCloudApproval = Boolean(
+          workspaceEntitlement && workspaceEntitlement.requireApprovalForVouchers !== false
+        );
         enqueueWorkspaceSyncOperation({
           workspaceId: targetWsId,
           collectionName: 'vouchers',
@@ -6943,7 +7044,7 @@ export default function App() {
             party_name: supplierName,
             amount,
             cash_box_id: effectiveOperationBoxId,
-            approval_status: 'approved',
+            approval_status: requiresCloudApproval ? 'pending' : 'approved',
             user_name: activeUser?.name || 'المدير العام',
             created_at: nowIso
           }
@@ -7025,6 +7126,13 @@ export default function App() {
         });
       }
       
+      if (workspaceMeta?.workspaceId && !workspaceEntitlement) {
+        const freshCust = await db.customers.get(customerId as number);
+        if (freshCust) {
+          void syncCustomerSnapshotToCloud(workspaceMeta.workspaceId, freshCust);
+        }
+      }
+
       setShowAddCustomer(false);
       resetForm();
       setSelectedCustomer(customerId as number);
@@ -7055,6 +7163,12 @@ export default function App() {
         name: trimmedName,
         phone: updatedData.phone.trim()
       });
+      if (workspaceMeta?.workspaceId && !workspaceEntitlement) {
+        const freshCust = await db.customers.get(id);
+        if (freshCust) {
+          void syncCustomerSnapshotToCloud(workspaceMeta.workspaceId, freshCust);
+        }
+      }
       if (showCustomerDetails && showCustomerDetails.id === id) {
         setShowCustomerDetails(prev => prev ? { ...prev, name: trimmedName, phone: updatedData.phone.trim() } : null);
       }
@@ -7105,6 +7219,9 @@ export default function App() {
                 await db.products.update(product.id!, { stock_quantity: 5 });
                 const updated = await db.products.get(product.id!);
                 if (updated) {
+                  if (workspaceMeta?.workspaceId && !workspaceEntitlement) {
+                    void syncProductSnapshotToCloud(workspaceMeta.workspaceId, updated);
+                  }
                   setScannedProductInfo(updated);
                   addToCart(updated);
                   showNotification(`تم زيادة مخزون "${updated.name}" بـ 5 قطع وإضافته للسلة بنجاح!`, 'success');
@@ -7614,6 +7731,16 @@ export default function App() {
       if (targetWsId && createdSaleId != null) {
         const opBoxName = allCashBoxes.find(b => b.id === effectiveOperationBoxId)?.name || workspaceEntitlement?.assignedCashBoxName || '';
         const opCustomerName = selectedCustomer ? customers.find(c => c.id === selectedCustomer)?.name || '' : 'عميل نقدي';
+        const soldItemsPayload = cart.map((item) => {
+          const prodRef = products.find((p) => p.id === item.product_id);
+          return {
+            product_id: item.product_id,
+            cloud_id: prodRef?.cloud_id,
+            product_name: item.name,
+            quantity: item.quantity
+          };
+        });
+
         enqueueWorkspaceSyncOperation({
           workspaceId: targetWsId,
           collectionName: 'sync_ledger',
@@ -7626,12 +7753,32 @@ export default function App() {
             remaining_amount: remaining,
             cash_box_id: effectiveOperationBoxId,
             cash_box_name: opBoxName,
+            customer_cloud_id: customerObj?.cloud_id,
             customer_name: opCustomerName,
+            offline_stock_only: Boolean(activeUser?.offline_stock_only),
+            items: soldItemsPayload,
             user_id: activeUser?.id ?? null,
             user_name: activeUser?.name || 'المدير العام',
             created_at: nowIso
           }
         });
+
+        if (!workspaceEntitlement && workspaceMeta?.workspaceId) {
+          if (!activeUser?.offline_stock_only) {
+            for (const item of cart) {
+              const freshProd = await db.products.get(item.product_id);
+              if (freshProd) {
+                void syncProductSnapshotToCloud(workspaceMeta.workspaceId, freshProd);
+              }
+            }
+          }
+          if (selectedCustomer) {
+            const freshCust = await db.customers.get(selectedCustomer);
+            if (freshCust) {
+              void syncCustomerSnapshotToCloud(workspaceMeta.workspaceId, freshCust);
+            }
+          }
+        }
       }
 
       if (paymentStatus === 'partial') {
@@ -8021,6 +8168,7 @@ export default function App() {
                     onClick={() => {
                       setShowWorkspaceJoinPanel(false);
                       setVerifiedWorkspacePreview(null);
+                      setPendingJoinState(null);
                       setJoinWorkspaceError('');
                     }}
                     className="text-[10px] text-slate-400 hover:text-white cursor-pointer"
@@ -8033,6 +8181,14 @@ export default function App() {
                   <div className="p-2.5 bg-emerald-950/70 border border-emerald-500/40 rounded-xl flex items-center justify-between text-[11px]">
                     <span className="font-mono font-bold text-emerald-300">{verifiedWorkspacePreview.workspaceCode}</span>
                     <span className="font-black text-emerald-200">متجر: {verifiedWorkspacePreview.storeName} ✅</span>
+                  </div>
+                )}
+                {pendingJoinState && (
+                  <div className="p-3 bg-amber-950/70 border border-amber-500/40 rounded-xl space-y-1 text-right">
+                    <p className="text-[11px] font-black text-amber-300">⏳ طلب ربط جهازك بمساحة «{pendingJoinState.storeName}» قيد الانتظار</p>
+                    <p className="text-[10px] text-amber-200/80 font-bold leading-relaxed">
+                      بمجرد موافقة المدير من لوحة «مركز الأمان والفريق» سيتم تفعيل دخولك تلقائياً دون أي خطوات إضافية.
+                    </p>
                   </div>
                 )}
                 <input
@@ -8474,635 +8630,92 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-50">
-      {/* Sidebar Overlay and Drawer */}
-      <AnimatePresence>
-        {isSidebarOpen && (
-          <React.Fragment key="sidebar-nav-fragment">
-            <motion.div
-              key="sidebar-nav-backdrop"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setIsSidebarOpen(false)}
-              className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-40"
-            />
+      <AppSidebar
+        isSidebarOpen={isSidebarOpen}
+        setIsSidebarOpen={setIsSidebarOpen}
+        storeName={storeName}
+        activeTab={activeTab}
+        setActiveTab={setActiveTab}
+        verifyAdminPermission={verifyAdminPermission}
+        activeUser={activeUser}
+        protectedActions={protectedActions}
+        permissionsEnabled={permissionsEnabled}
+        cart={cart}
+        summary={summary}
+        customers={customers}
+        suppliers={suppliers}
+        notes={notes}
+        formatPrice={formatPrice}
+        showExpensesModal={showExpensesModal}
+        setShowExpensesModal={setShowExpensesModal}
+        showVoucherCenterModal={showVoucherCenterModal}
+        setShowVoucherCenterModal={setShowVoucherCenterModal}
+        allVouchers={allVouchers}
+        showApprovalInboxModal={showApprovalInboxModal}
+        setShowApprovalInboxModal={setShowApprovalInboxModal}
+        pendingApprovalsCount={pendingApprovalsCount}
+        showStockTransferModal={showStockTransferModal}
+        setShowStockTransferModal={setShowStockTransferModal}
+        allStockTransfers={allStockTransfers}
+        allAppUsers={allAppUsers}
+        showExcelSyncModal={showExcelSyncModal}
+        setShowExcelSyncModal={setShowExcelSyncModal}
+        excelSyncLinked={excelSyncLinked}
+        handleManualCheckUpdates={handleManualCheckUpdates}
+        isCheckingUpdates={isCheckingUpdates}
+        hasPendingUpdate={hasPendingUpdate}
+        remoteAppConfig={remoteAppConfig}
+        currentAppVersion={currentAppVersion}
+        setShowBackupOptionsModal={setShowBackupOptionsModal}
+        isBackupOverdue={isBackupOverdue}
+        isStandaloneMode={isStandaloneMode}
+        isNativeAndroid={isNativeAndroid}
+        setShowInstallModal={setShowInstallModal}
+        isCategorySidebarOpen={isCategorySidebarOpen}
+        setIsCategorySidebarOpen={setIsCategorySidebarOpen}
+        categories={categories}
+        categoryCounts={categoryCounts}
+        categoryIcons={categoryIcons}
+        selectedCategory={selectedCategory}
+        setSelectedCategory={setSelectedCategory}
+        inventoryCategory={inventoryCategory}
+        setInventoryCategory={setInventoryCategory}
+        products={products}
+        showNotification={showNotification}
+      />
 
-            <motion.aside
-              key="sidebar-nav-drawer"
-              initial={{ x: '100%' }}
-              animate={{ x: 0 }}
-              exit={{ x: '100%' }}
-              transition={{ type: 'spring', damping: 28, stiffness: 250 }}
-              className="fixed top-0 right-0 bottom-0 w-72 bg-white z-50 shadow-2xl border-l border-slate-100 flex flex-col"
-            >
-        <div className="p-6 border-b border-slate-50 flex justify-between items-center">
-          <div className="flex items-center gap-3">
-            <div className="bg-emerald-600 p-2 rounded-xl">
-              <TrendingUp className="text-white w-5 h-5" />
-            </div>
-            <h2 className="text-xl font-bold text-slate-800">{storeName}</h2>
-          </div>
-          <button onClick={() => setIsSidebarOpen(false)} className="p-2 hover:bg-slate-100 rounded-full transition-colors">
-            <X className="w-5 h-5 text-slate-400" />
-          </button>
-        </div>
-
-        <nav className="flex-1 p-4 space-y-4 overflow-y-auto no-scrollbar">
-          {/* المجموعة الأولى: التحليلات والمتابعة */}
-          <div className="space-y-1">
-            <p className="text-[10px] font-black text-slate-450 mr-2 mb-1.5">الرئيسية والتحليل</p>
-            <SidebarButton 
-              active={activeTab === 'dashboard'} 
-              onClick={() => { setActiveTab('dashboard'); setIsSidebarOpen(false); }} 
-              icon={<LayoutDashboard />} 
-              label="الرئيسية" 
-            />
-            <SidebarButton 
-              active={activeTab === 'analytics'} 
-              onClick={() => {
-                verifyAdminPermission('analytics', () => {
-                  setActiveTab('analytics');
-                  setIsSidebarOpen(false);
-                }, '📊 صلاحية التقارير والتحليلات');
-              }} 
-              icon={<BarChart3 />} 
-              label="التحليل البصري الذكي Power BI" 
-              badge="تقارير"
-              badgeColor="emerald"
-              isLocked={!isUserActionAllowed({ actionType: 'analytics', activeUser, legacyProtectedActions: protectedActions, legacyPermissionsEnabled: permissionsEnabled })}
-            />
-          </div>
-
-          {/* المجموعة الثانية: الكاونتر والمبيعات */}
-          <div className="space-y-1">
-            <p className="text-[10px] font-black text-slate-450 mr-2 mb-1.5">العمليات والبيع</p>
-            <SidebarButton 
-              active={activeTab === 'pos'} 
-              onClick={() => { setActiveTab('pos'); setIsSidebarOpen(false); }} 
-              icon={<ShoppingCart />} 
-              label="نقطة البيع (الكاشير)" 
-              badge={cart.length > 0 ? `${cart.reduce((sum, item) => sum + (item.cartQty || 1), 0)} قطع` : undefined}
-              badgeColor="amber"
-            />
-            <SidebarButton 
-              active={activeTab === 'history'} 
-              onClick={() => { setActiveTab('history'); setIsSidebarOpen(false); }} 
-              icon={<TrendingUp />} 
-              label="سجل المبيعات اليومية" 
-            />
-          </div>
-
-          {/* المجموعة الثالثة: قواعد البيانات والسلع */}
-          <div className="space-y-1">
-            <p className="text-[10px] font-black text-slate-455 mr-2 mb-1.5">إحصاءات السلع والحلفاء</p>
-            <SidebarButton 
-              active={activeTab === 'products'} 
-              onClick={() => { setActiveTab('products'); setIsSidebarOpen(false); }} 
-              icon={<Package />} 
-              label="إدارة المخزون" 
-              badge={summary.lowStock > 0 ? `${summary.lowStock} تنبيه` : undefined}
-              badgeColor="red"
-            />
-            <SidebarButton 
-              active={activeTab === 'customers'} 
-              onClick={() => { setActiveTab('customers'); setIsSidebarOpen(false); }} 
-              icon={<Users />} 
-              label="الزبائن والديون" 
-              badge={customers.filter(c => c.balance > 0).length > 0 ? `${customers.filter(c => c.balance > 0).length} مدين` : undefined}
-              badgeColor="red"
-            />
-            <SidebarButton 
-              active={activeTab === 'suppliers'} 
-              onClick={() => { setActiveTab('suppliers'); setIsSidebarOpen(false); }} 
-              icon={<Briefcase />} 
-              label="الموردين والتسويات" 
-              badge={suppliers.length > 0 ? `${suppliers.length} مورد` : undefined}
-              badgeColor="violet"
-            />
-          </div>
-
-          {/* المجموعة الرابعة: المحاسبة الذكية والمهام */}
-          <div className="space-y-1">
-            <p className="text-[10px] font-black text-slate-450 mr-2 mb-1.5">الإدارة المالية والذكاء</p>
-            <SidebarButton 
-              active={activeTab === 'notes'} 
-              onClick={() => { setActiveTab('notes'); setIsSidebarOpen(false); }} 
-              icon={<BookOpen />} 
-              label="تصفية الصندوق والملاحظات" 
-              badge={notes.filter(n => !n.is_completed).length > 0 ? `${notes.filter(n => !n.is_completed).length} مهام` : undefined}
-              badgeColor="amber"
-            />
-            <SidebarButton 
-              active={showExpensesModal} 
-              onClick={() => { setShowExpensesModal(true); setIsSidebarOpen(false); }} 
-              icon={<TrendingDown className="text-rose-500" />} 
-              label="المصروفات التشغيلية" 
-              badge={summary.totalExpenses && summary.totalExpenses > 0 ? formatPrice(summary.totalExpenses) : undefined}
-              badgeColor="red"
-            />
-            <SidebarButton 
-              active={showVoucherCenterModal} 
-              onClick={() => { setShowVoucherCenterModal(true); setIsSidebarOpen(false); }} 
-              icon={<FileText className="text-indigo-600" />} 
-              label="سندات القبض والصرف" 
-              badge={allVouchers.length > 0 ? `${allVouchers.length}` : undefined}
-              badgeColor="emerald"
-            />
-            <SidebarButton 
-              active={showApprovalInboxModal} 
-              onClick={() => { setShowApprovalInboxModal(true); setIsSidebarOpen(false); }} 
-              icon={<ShieldCheck className="text-amber-600" />} 
-              label="مركز الاعتمادات والموافقات" 
-              badge={pendingApprovalsCount > 0 ? `${pendingApprovalsCount} معلق` : undefined}
-              badgeColor="amber"
-            />
-            <SidebarButton 
-              active={showStockTransferModal} 
-              onClick={() => { setShowStockTransferModal(true); setIsSidebarOpen(false); }} 
-              icon={<Package className="text-cyan-600" />} 
-              label="التحويل المخزني والحصص" 
-              badge={allStockTransfers.filter(t => t.approval_status === 'pending').length > 0 ? `${allStockTransfers.filter(t => t.approval_status === 'pending').length}` : undefined}
-              badgeColor="violet"
-            />
-            <SidebarButton 
-              active={activeTab === 'security'} 
-              onClick={() => {
-                verifyAdminPermission('security_settings', () => {
-                  setActiveTab('security');
-                  setIsSidebarOpen(false);
-                }, '🛡️ مركز الأمان والفريق والصلاحيات');
-              }} 
-              icon={<Users className="text-indigo-500" />} 
-              label="الفريق والصلاحيات والأمان" 
-              badge={allAppUsers.filter(u => u.is_active).length > 0 ? `${allAppUsers.filter(u => u.is_active).length}` : undefined}
-              badgeColor="violet"
-            />
-            <SidebarButton 
-              active={showExcelSyncModal} 
-              onClick={() => { setShowExcelSyncModal(true); setIsSidebarOpen(false); }} 
-              icon={<FileSpreadsheet className="text-emerald-500" />} 
-              label="مركز المزامنة مع Excel 📊" 
-              badge={excelSyncLinked ? "متصل" : undefined}
-              badgeColor="emerald"
-            />
-            <SidebarButton 
-              active={activeTab === 'smart-import'} 
-              onClick={() => {
-                verifyAdminPermission('smart_import', () => {
-                  setActiveTab('smart-import');
-                  setIsSidebarOpen(false);
-                }, '✨ صلاحية الاستيراد الذكي (AI)');
-              }} 
-              icon={<Sparkles className="animate-pulse text-violet-500" />} 
-              label="الاستيراد الذكي (AI) ✨" 
-              badge="محاسب ذكي"
-              badgeColor="violet"
-              isLocked={!isUserActionAllowed({ actionType: 'smart_import', activeUser, legacyProtectedActions: protectedActions, legacyPermissionsEnabled: permissionsEnabled })}
-            />
-            <SidebarButton 
-              active={false} 
-              onClick={handleManualCheckUpdates} 
-              icon={
-                <RefreshCw
-                  className={`w-4 h-4 ${
-                    isCheckingUpdates
-                      ? 'animate-spin text-emerald-600'
-                      : hasPendingUpdate
-                        ? 'text-amber-500'
-                        : 'text-emerald-500'
-                  }`}
-                />
-              } 
-              label={isCheckingUpdates ? 'جاري الفحص...' : 'فحص التحديث'} 
-              badge={
-                hasPendingUpdate && remoteAppConfig?.latestVersion
-                  ? `جديد v${remoteAppConfig.latestVersion}`
-                  : `v${currentAppVersion}`
-              }
-              badgeColor={hasPendingUpdate ? 'amber' : 'emerald'}
-            />
-          </div>
-
-        </nav>
-
-        <div className="p-3 border-t border-slate-150/40 bg-slate-50/40 rounded-b-3xl">
-          <p className="text-[9px] text-slate-400 font-extrabold uppercase mb-2 pr-1">النظام وأمان البيانات</p>
-          
-          <div className="grid grid-cols-2 gap-1.5">
-            {/* زر الإعدادات العامة */}
-            <button 
-              onClick={() => {
-                verifyAdminPermission('settings', () => {
-                  setActiveTab('settings');
-                  setIsSidebarOpen(false);
-                }, '⚙️ صلاحية إعدادات النظام');
-              }}
-              className={`flex items-center gap-2 p-2 rounded-xl border transition-all text-right cursor-pointer group ${
-                activeTab === 'settings' 
-                  ? 'bg-indigo-600 border-indigo-700 text-white shadow-sm' 
-                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100/60 hover:border-slate-300'
-              }`}
-            >
-              <div className={`p-1.5 rounded-lg transition-all shrink-0 ${
-                activeTab === 'settings' 
-                  ? 'bg-indigo-500 text-white' 
-                  : 'bg-indigo-50 text-indigo-600 group-hover:bg-indigo-100'
-              }`}>
-                <Settings className={`w-3.5 h-3.5 ${activeTab === 'settings' ? 'rotate-45' : 'group-hover:rotate-45 transition-transform duration-350'}`} />
-              </div>
-              <div className="min-w-0 flex-1 flex items-center justify-between gap-1">
-                <span className="text-[10px] font-black block truncate leading-tight">الإعدادات</span>
-                {!isUserActionAllowed({ actionType: 'settings', activeUser, legacyProtectedActions: protectedActions, legacyPermissionsEnabled: permissionsEnabled }) && (
-                  <span className="text-[8px] font-black px-1 py-0.2 bg-amber-100 text-amber-800 rounded border border-amber-300 flex items-center gap-0.5 shrink-0">
-                    <Lock className="w-2.5 h-2.5" />
-                  </span>
-                )}
-              </div>
-            </button>
-
-            {/* زر نسخة احتياطية */}
-            <button 
-              onClick={() => {
-                setShowBackupOptionsModal(true);
-                setIsSidebarOpen(false);
-              }} 
-              className={`flex items-center gap-2 p-2 rounded-xl transition-all text-right cursor-pointer group ${
-                isBackupOverdue 
-                  ? 'bg-gradient-to-r from-red-600 to-rose-600 text-white border border-red-400 shadow-[0_0_15px_rgba(239,68,68,0.6)] animate-pulse hover:from-red-500 hover:to-rose-500' 
-                  : 'bg-white border border-slate-200 hover:border-slate-300 hover:bg-slate-100/60'
-              }`}
-            >
-              <div className={`p-1.5 rounded-lg transition-all shrink-0 ${
-                isBackupOverdue 
-                  ? 'bg-white/20 text-white' 
-                  : 'bg-emerald-50 text-emerald-600 group-hover:bg-emerald-100'
-              }`}>
-                <Download className={`w-3.5 h-3.5 ${isBackupOverdue ? 'animate-bounce text-white' : 'group-hover:translate-y-0.5 transition-transform'}`} />
-              </div>
-              <div className="min-w-0">
-                <span className={`text-[10px] font-black block truncate leading-tight ${isBackupOverdue ? 'text-white' : 'text-slate-700'}`}>
-                  {isBackupOverdue ? 'نسخة مطلوبة ⚠️' : 'النسخ الاحتياطي'}
-                </span>
-              </div>
-            </button>
-          </div>
-          
-          {/* زر تثبيت البرنامج وتحميل APK بجانب الإعدادات - يظهر فقط لمتصفح الويب والـ PWA ويختفي داخل تطبيق الـ APK */}
-          {!isStandaloneMode && !isNativeAndroid && (
-            <button 
-              onClick={() => setShowInstallModal(true)} 
-              className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl transition-all mt-2 cursor-pointer shadow-sm bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-700 hover:to-teal-800 text-white border border-emerald-500 font-bold"
-            >
-              <div className="flex items-center gap-2">
-                <div className="p-1 rounded-lg bg-white/20 text-white">
-                  <Smartphone className="w-3.5 h-3.5" />
-                </div>
-                <div className="text-right">
-                  <span className="text-[10px] font-black block leading-none">
-                    تثبيت البرنامج (APK / PWA)
-                  </span>
-                  <span className="text-[8px] block font-medium mt-0.5 text-emerald-100">
-                    تنزيل APK أو التثبيت السريع
-                  </span>
-                </div>
-              </div>
-              <span className="text-[8px] font-black px-1.5 py-0.5 rounded-full bg-white text-emerald-700">
-                تحميل
-              </span>
-            </button>
-          )}
-        </div>
-      </motion.aside>
-    </React.Fragment>
-  )}
-</AnimatePresence>
-
-      {/* لوحة الأقسام التفصيلية الجانبية المرنة */}
-      <AnimatePresence>
-        {isCategorySidebarOpen && (
-          <React.Fragment key="category-sidebar-fragment">
-            {/* الخلفية المظلمة */}
-            <motion.div
-              key="category-sidebar-backdrop"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setIsCategorySidebarOpen(false)}
-              className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[80]"
-            />
-
-            {/* ورقة الأقسام الجانبية */}
-            <motion.aside
-              key="category-sidebar-drawer"
-              initial={{ x: '100%' }}
-              animate={{ x: 0 }}
-              exit={{ x: '100%' }}
-              transition={{ type: 'spring', damping: 24, stiffness: 220 }}
-              className="fixed top-0 right-0 bottom-0 w-80 sm:w-85 bg-slate-50 z-[90] shadow-2xl border-l border-slate-100 flex flex-col text-right"
-            >
-              {/* هيدر اللوحة */}
-              <div className="p-5 bg-white border-b border-slate-100 flex justify-between items-center shadow-sm">
-                <div className="flex items-center gap-2.5">
-                  <div className="bg-emerald-500 p-2 rounded-xl text-white shadow-sm">
-                    <Package className="w-5 h-5 animate-pulse" />
-                  </div>
-                  <div>
-                    <h3 className="font-extrabold text-xs text-slate-800">أقسام وتصنيفات المتجر</h3>
-                    <p className="text-[10px] text-slate-400 font-bold">جميع أقسام السلع النشطة مع الإحصائيات</p>
-                  </div>
-                </div>
-                <button 
-                  onClick={() => setIsCategorySidebarOpen(false)} 
-                  className="p-1.5 hover:bg-slate-100 hover:text-rose-500 text-slate-400 rounded-lg transition-colors cursor-pointer"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              {/* محتوى الأقسام المرتب احترافياً */}
-              <div className="flex-1 overflow-y-auto p-4 space-y-4 no-scrollbar">
-                
-                {/* ملخص إحصاءات الأقسام */}
-                <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm space-y-3">
-                  <p className="text-[10px] font-black text-slate-400 uppercase tracking-wider">ملخص البيانات والرفوف</p>
-                  <div className="grid grid-cols-2 gap-2 text-right">
-                    <div className="bg-slate-50/60 p-3 rounded-xl border border-slate-100">
-                      <p className="text-[10px] text-slate-400 font-bold">إجمالي السلع</p>
-                      <p className="text-sm font-black text-slate-700">{products.length}</p>
-                    </div>
-                    <div className="bg-slate-50/60 p-3 rounded-xl border border-slate-100">
-                      <p className="text-[10px] text-slate-400 font-bold">عدد الأقسام</p>
-                      <p className="text-sm font-black text-slate-700">{categories.length - 1}</p>
-                    </div>
-                  </div>
-                </div>
-
-                {/* قائمة الأقسام مع البحث السريع والتصفية والفلترة الفورية */}
-                <div className="space-y-2">
-                  <p className="text-[10px] font-black text-slate-400 mr-1.5">اختر القسم لفلترة النتائج فوراً:</p>
-                  
-                  <div className="space-y-2.5">
-                    {categories.map((cat, idx) => {
-                      const itemsCount = categoryCounts[cat] || 0;
-                      const isSelected = (activeTab === 'pos' && selectedCategory === cat) || (activeTab === 'products' && inventoryCategory === cat);
-                      
-                      return (
-                        <motion.button
-                          whileHover={{ x: -2 }}
-                          key={`drawer-cat-${cat}-${idx}`}
-                          onClick={() => {
-                            if (activeTab === 'pos') {
-                              setSelectedCategory(cat);
-                            } else {
-                              setInventoryCategory(cat);
-                            }
-                            setIsCategorySidebarOpen(false);
-                            showNotification(`تصفية المنتجات حسب قسم "${cat}"`, 'success');
-                          }}
-                          className={`w-full flex items-center justify-between p-3 rounded-xl transition-all duration-205 cursor-pointer border ${
-                            isSelected 
-                              ? 'bg-emerald-600 text-white border-transparent shadow-md shadow-emerald-500/10 font-bold' 
-                              : 'bg-white text-slate-700 border-slate-100 hover:border-slate-200 hover:bg-slate-50/50'
-                          }`}
-                        >
-                          <div className="flex items-center gap-3">
-                            <span className={`w-5 h-5 rounded-lg flex items-center justify-center ${
-                              isSelected ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'
-                            }`}>
-                              {categoryIcons[cat] || <Package className="w-3.5 h-3.5" />}
-                            </span>
-                            <span className="text-xs font-bold">{cat}</span>
-                          </div>
-                          
-                          <div className="flex items-center gap-1.55">
-                            <span className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
-                              isSelected ? 'bg-white/25 text-white' : 'bg-slate-100 text-slate-600'
-                            }`}>
-                              {itemsCount} قطعة
-                            </span>
-                            <ChevronLeft className={`w-3.5 h-3.5 transition-transform ${
-                              isSelected ? 'text-white' : 'text-slate-300'
-                            }`} />
-                          </div>
-                        </motion.button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-              </div>
-
-              {/* ذيل ورقة الأقسام الجانبية */}
-              <div className="p-4 bg-white border-t border-slate-100 text-center">
-                <p className="text-[10px] text-slate-400 font-bold leading-relaxed">
-                  يمكنك إضافة أقسام جديدة ببساطة عن طريق كتابة اسم القسم المطلوب في مربع "تصنيف السلعة" عند إضافتها أو تعديلها.
-                </p>
-              </div>
-            </motion.aside>
-          </React.Fragment>
-        )}
-      </AnimatePresence>
-
-      {/* Header */}
-      <header className="p-4 bg-white border-b border-slate-200 sticky top-0 z-30">
-        <div className="flex justify-between items-center max-w-lg mx-auto">
-          <button 
-            onClick={() => setIsSidebarOpen(true)}
-            className="p-2 hover:bg-slate-100 rounded-xl transition-colors"
-          >
-            <Menu className="w-6 h-6 text-slate-600" />
-          </button>
-          <div className="flex items-center gap-2">
-            <h1 className="text-xl font-bold text-emerald-700">{storeName}</h1>
-            {isBackupSyncing && (
-              <span className="text-[10px] font-bold text-violet-600 bg-violet-50 px-2 py-0.5 rounded-full border border-violet-200 animate-pulse flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-violet-500 animate-ping" />
-                تحديث...
-              </span>
-            )}
-          </div>
-          <div className="flex items-center gap-1.5 sm:gap-2">
-            {isBackupOverdue && (
-              <motion.button
-                initial={{ scale: 0.9, opacity: 0 }}
-                animate={{ scale: [1, 1.05, 1], opacity: 1 }}
-                transition={{ repeat: Infinity, duration: 2 }}
-                onClick={() => setShowBackupOptionsModal(true)}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-red-600 to-rose-600 text-white text-[11px] font-black rounded-xl shadow-[0_0_15px_rgba(239,68,68,0.65)] border border-red-400/80 cursor-pointer hover:from-red-500 hover:to-rose-500 active:scale-95 transition-all"
-                title="مطلوب أخذ نسخة احتياطية للبيانات فوراً"
-              >
-                <Download className="w-3.5 h-3.5 animate-bounce" />
-                <span className="hidden sm:inline">نسخة احتياطية ⚠️</span>
-                <span className="sm:hidden">احتياطية ⚠️</span>
-              </motion.button>
-            )}
-            {(permissionsEnabled || appLockEnabled || allAppUsers.some(u => u.is_active)) && (
-              <button
-                type="button"
-                onClick={() => {
-                  sessionStorage.removeItem('session_app_unlocked');
-                  localStorage.removeItem('temp_reload_unlock');
-                  setIsAppLocked(true);
-                  showNotification('🔒 تم قفل الشاشة / جاهز لتبديل المستخدم', 'success');
-                }}
-                className="px-2.5 py-1.5 bg-slate-100 hover:bg-emerald-50 text-slate-700 hover:text-emerald-700 rounded-xl transition-all border border-slate-200/80 cursor-pointer flex items-center gap-1.5 text-[11px] font-black"
-                title="قفل الشاشة أو تبديل المستخدم والصندوق"
-              >
-                <Lock className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                <span className="truncate max-w-[90px]">
-                  {activeUser ? activeUser.name : 'المدير العام'}
-                </span>
-                {allCashBoxes.length > 1 && (
-                  <span className="hidden sm:inline px-1.5 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200 text-[9px] font-black">
-                    {allCashBoxes.find(b => b.id === effectiveOperationBoxId)?.name || 'الرئيسي'}
-                  </span>
-                )}
-              </button>
-            )}
-            {isSuperOwnerUser && (
-              <button
-                type="button"
-                onClick={handleOpenOwnerPortal}
-                className="px-2.5 py-1.5 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 rounded-xl shadow-sm transition-all cursor-pointer flex items-center gap-1 text-[11px] font-black"
-                title="نافذة إدارة البرنامج"
-              >
-                <Crown className="w-3.5 h-3.5 shrink-0" />
-                <span>نافذة المالك</span>
-                {allCloudRequests.filter(r => r.status === 'pending').length > 0 && (
-                  <span className="px-1.5 py-0.2 bg-rose-600 text-white rounded-full text-[9px] font-mono">
-                    {allCloudRequests.filter(r => r.status === 'pending').length}
-                  </span>
-                )}
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setShowGoogleAccountModal(true)}
-              className={`px-2.5 py-1.5 rounded-xl border transition-all cursor-pointer flex items-center gap-1.5 text-[11px] font-black ${
-                authenticatedUser
-                  ? 'bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border-indigo-200 shadow-xs'
-                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200/80'
-              }`}
-              title={authenticatedUser ? `متصل كـ ${extractUserEmail(authenticatedUser, authenticatedEmail) || authenticatedUser.displayName || 'Google'} (اضغط لإدارة الحساب ومساحة العمل)` : 'تسجيل الدخول بحساب Google ومساحة العمل'}
-            >
-              {authenticatedUser?.photoURL ? (
-                <img src={authenticatedUser.photoURL} alt="Google" className="w-4 h-4 rounded-full border border-indigo-300 object-cover" />
-              ) : (
-                <User className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-              )}
-              <span className="hidden sm:inline">
-                {authenticatedUser ? (authenticatedUser.displayName ? authenticatedUser.displayName.split(' ')[0] : 'حسابي') : 'Google'}
-              </span>
-            </button>
-            <div className="w-10 h-10 bg-emerald-100 rounded-xl flex items-center justify-center">
-              <TrendingUp className="text-emerald-600 w-5 h-5" />
-            </div>
-          </div>
-        </div>
-      </header>
+      <AppHeader
+        setIsSidebarOpen={setIsSidebarOpen}
+        storeName={storeName}
+        isBackupSyncing={isBackupSyncing}
+        isBackupOverdue={isBackupOverdue}
+        setShowBackupOptionsModal={setShowBackupOptionsModal}
+        permissionsEnabled={permissionsEnabled}
+        appLockEnabled={appLockEnabled}
+        allAppUsers={allAppUsers}
+        activeUser={activeUser}
+        allCashBoxes={allCashBoxes}
+        effectiveOperationBoxId={effectiveOperationBoxId}
+        setIsAppLocked={setIsAppLocked}
+        showNotification={showNotification}
+        isSuperOwnerUser={isSuperOwnerUser}
+        handleOpenOwnerPortal={handleOpenOwnerPortal}
+        allCloudRequests={allCloudRequests}
+        setShowGoogleAccountModal={setShowGoogleAccountModal}
+        authenticatedUser={authenticatedUser}
+        authenticatedEmail={authenticatedEmail}
+        extractUserEmail={extractUserEmail}
+        visibleOwnerNotices={visibleOwnerNotices}
+        handleDismissOwnerNotice={handleDismissOwnerNotice}
+        isActivated={isActivated}
+        isInTrial={isInTrial}
+        trialDaysLeft={trialDaysLeft}
+        activationDaysLeft={activationDaysLeft}
+        setActiveTab={setActiveTab}
+        isOnline={isOnline}
+      />
 
       <main className="p-4 max-w-lg mx-auto pb-10">
-        {visibleOwnerNotices.map((notice) => (
-          <div
-            key={`main-notice-${notice.id}`}
-            className={`mb-4 rounded-2xl p-3.5 border shadow-xs text-right space-y-1.5 ${
-              notice.priority === 'important'
-                ? 'bg-rose-50 border-rose-200 text-rose-950'
-                : notice.priority === 'warning'
-                  ? 'bg-amber-50 border-amber-200 text-amber-950'
-                  : 'bg-sky-50 border-sky-200 text-sky-950'
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => handleDismissOwnerNotice(notice.id)}
-                className="px-2 py-0.5 rounded-lg text-[10px] font-black bg-white/80 hover:bg-white border border-black/10 cursor-pointer shrink-0"
-              >
-                تمت القراءة ✕
-              </button>
-              <div className="flex items-center gap-1.5 font-black text-xs">
-                <span>{notice.title}</span>
-                <Megaphone className={`w-4 h-4 shrink-0 ${
-                  notice.priority === 'important'
-                    ? 'text-rose-600'
-                    : notice.priority === 'warning'
-                      ? 'text-amber-600'
-                      : 'text-sky-600'
-                }`} />
-              </div>
-            </div>
-            <p className="text-xs leading-relaxed font-medium whitespace-pre-line">{notice.message}</p>
-          </div>
-        ))}
-        {false ? null : (
-          <>
-            {/* 1. Free Trial Banner */}
-            {!isActivated && isInTrial && (
-              <div className="mb-6 bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200/80 rounded-3xl p-4 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-sm text-right">
-                <div className="flex items-center gap-3">
-                  <div className="bg-amber-100 p-2.5 rounded-xl text-amber-600 shrink-0">
-                    <Clock className="w-5 h-5" />
-                  </div>
-                  <div className="space-y-0.5">
-                    <p className="text-xs font-black text-amber-800">أنت تستخدم النسخة التجريبية المجانية ⏳</p>
-                    <p className="text-[10px] text-amber-700 font-bold">متبقي لديك {trialDaysLeft} أيام تجريبية مجانية للبرنامج على هذا الجهاز.</p>
-                  </div>
-                </div>
-                <button 
-                  onClick={() => {
-                    setActiveTab('settings');
-                    showNotification('يرجى إدخال مفتاح التفعيل في كرت الاشتراك بالأسفل');
-                  }}
-                  className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-black transition-all cursor-pointer active:scale-95 shadow-md shadow-amber-600/10"
-                >
-                  تفعيل البرنامج الآن
-                </button>
-              </div>
-            )}
-
-            {/* 2. Expiring Subscription Banner */}
-            {isActivated && activationDaysLeft !== null && activationDaysLeft <= 7 && (
-              <div className="mb-6 bg-gradient-to-r from-rose-50 to-amber-50 border border-rose-200/80 rounded-3xl p-4 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-sm text-right animate-pulse">
-                <div className="flex items-center gap-3">
-                  <div className="bg-rose-100 p-2.5 rounded-xl text-rose-600 shrink-0">
-                    <AlertTriangle className="w-5 h-5 text-rose-500" />
-                  </div>
-                  <div className="space-y-0.5">
-                    <p className="text-xs font-black text-rose-800">تنبيه: اقترب انتهاء صلاحية تفعيل النظام ⚠️</p>
-                    <p className="text-[10px] text-rose-700 font-bold">متبقي لديك {activationDaysLeft} أيام فقط على انتهاء التفعيل الحالي.</p>
-                  </div>
-                </div>
-                <button 
-                  onClick={() => {
-                    setActiveTab('settings');
-                    showNotification('يرجى إدخال مفتاح التفعيل الجديد لتجديد اشتراككم');
-                  }}
-                  className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-black transition-all cursor-pointer active:scale-95 shadow-md shadow-rose-600/10"
-                >
-                  تجديد التفعيل الآن
-                </button>
-              </div>
-            )}
-          </>
-        )}
-
-        {!isOnline && (
-          <motion.div 
-            initial={{ opacity: 0, y: -10 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="mb-4 bg-slate-900/95 border border-amber-500/40 p-3 sm:px-4 rounded-2xl text-slate-200 flex flex-wrap items-center justify-between gap-2 shadow-lg text-xs"
-          >
-            <div className="flex items-center gap-2">
-              <span className="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse shrink-0" />
-              <span className="font-extrabold text-amber-300">وضع العمل بدون إنترنت (أوفلاين 📴):</span>
-              <span className="text-slate-300 text-[11px] font-medium">النظام يعمل محلياً بالكامل، وكافة الفواتير والديون والحركات تُحفظ تلقائياً في جهازك.</span>
-            </div>
-            <span className="text-[10px] bg-amber-500/15 text-amber-300 font-bold px-2 py-0.5 rounded-lg border border-amber-500/30">
-              مخزن محلياً 100%
-            </span>
-          </motion.div>
-        )}
 
         {deferredPrompt && (
           <motion.div 
@@ -9152,6 +8765,9 @@ export default function App() {
                 linkedDevices={linkedDevices}
                 onToggleDeviceBlock={handleToggleLinkedDeviceBlock}
                 onRemoveLinkedDevice={handleRemoveLinkedDeviceEntry}
+                joinRequests={joinRequests}
+                onApproveJoinRequest={handleApproveJoinRequest}
+                onRejectJoinRequest={handleRejectJoinRequest}
                 legacyProtectedActions={protectedActions}
                 legacyPermissionsEnabled={permissionsEnabled}
               />
@@ -10652,6 +10268,17 @@ export default function App() {
                     </div>
                   )}
 
+                  {pendingJoinState && (
+                    <div className="p-3 bg-amber-50 border border-amber-200 rounded-2xl space-y-1 text-right">
+                      <p className="text-xs font-black text-amber-800">
+                        ⏳ طلب ربط جهازك بمساحة «{pendingJoinState.storeName}» قيد انتظار موافقة المدير
+                      </p>
+                      <p className="text-[11px] text-amber-700 font-bold leading-relaxed">
+                        تصل رسالة إشعار فورية لمدير المتجر لاعتماد جهازك. سيكتمل تسجيل دخولك تلقائياً فور الموافقة!
+                      </p>
+                    </div>
+                  )}
+
                   <div className="space-y-1">
                     <label className="text-xs font-black text-slate-700 block">اسم المستخدم (الممنوح من المدير)</label>
                     <input
@@ -10693,6 +10320,7 @@ export default function App() {
                       type="button"
                       onClick={() => {
                         setShowEmployeeWorkspaceLoginModal(false);
+                        setPendingJoinState(null);
                         setJoinWorkspaceError('');
                       }}
                       className="px-4 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-2xl text-xs font-black cursor-pointer"
@@ -10801,44 +10429,3 @@ export default function App() {
   );
 }
 
-const SidebarButton = ({ active, onClick, icon, label, badge, badgeColor = 'emerald', isLocked }: any) => (
-  <button 
-    onClick={onClick}
-    className={`w-full flex items-center justify-between p-2 rounded-xl transition-all duration-200 cursor-pointer text-right group ${
-      active 
-        ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/10 font-bold translate-x-[-1px]' 
-        : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900 border border-transparent hover:border-slate-100/50'
-    }`}
-  >
-    <div className="flex items-center gap-3">
-      <span className={`w-4 h-4 flex items-center justify-center transition-transform duration-200 group-hover:scale-105 ${active ? 'text-white' : 'text-slate-400 group-hover:text-emerald-600'}`}>
-        {icon}
-      </span>
-      <span className="text-[11px] sm:text-xs font-bold leading-none">{label}</span>
-    </div>
-    {isLocked ? (
-      <span className={`text-[9px] font-black px-1.5 py-0.5 rounded-md flex items-center gap-0.5 shrink-0 ${
-        active 
-          ? 'bg-white/20 text-white' 
-          : 'bg-amber-50 text-amber-700 border border-amber-200/80 shadow-2xs'
-      }`}>
-        <Lock className="w-2.5 h-2.5" />
-        <span>محمي</span>
-      </span>
-    ) : badge ? (
-      <span className={`text-[9px] font-black px-1.5 py-0.5 rounded-md ${
-        active 
-          ? 'bg-white/20 text-white' 
-          : badgeColor === 'red' 
-            ? 'bg-red-50 text-red-650 border border-red-100' 
-            : badgeColor === 'amber'
-              ? 'bg-amber-50 text-amber-650 border border-amber-100'
-              : badgeColor === 'violet'
-                ? 'bg-violet-50 text-violet-650 border border-violet-100'
-                : 'bg-emerald-50 text-emerald-700 border border-emerald-100'
-      }`}>
-        {badge}
-      </span>
-    ) : null}
-  </button>
-);

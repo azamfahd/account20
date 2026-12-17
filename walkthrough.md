@@ -28,6 +28,12 @@ Following a full codebase audit of the Smart Accounting POS System (React 19 + V
    - Escaped all dynamic values via `escapeHtml()` before print/PDF HTML interpolation and removed raw DOM `innerHTML` print fallback injection in `printUtils.ts`.
    - Redacted `pin_hash` / `password_hash` in unencrypted Excel/JSON exports while preserving full restore inside AES-GCM encrypted `.smartpos.json` containers.
    - Replaced UTC `toISOString().split('T')[0]` business date checks with local-timezone `getLocalDateString()`.
+8. **Zero-Trust Firestore Authentication, Member-Scoped Reads & Device Approval Gate (`firestore.rules`, `firebase-blueprint.json`, `src/services/firebase.ts`, `src/services/workspaceCloud.ts`, `src/App.tsx`, `src/features/security/SecurityTeamView.tsx`, `src/components/modals/PermissionsConfigModal.tsx`, `src/features/settings/SettingsView.tsx`)**:
+   - Eliminated unauthenticated `get` exposure across `activation_requests/{deviceId}` (now gated strictly by `isOwner() || (isSignedIn() && requesterUid == request.auth.uid)`), `workspace_directory/{workspaceCode}` (`isSignedIn()`), and `workspaces/{workspaceId}` (`isWorkspaceOwner || isWorkspaceMember`).
+   - Added global default-deny catch-all (`match /{document=**} { allow read, write: if false; }`) and isolated `sub_user_logins/{username}` credential hashes (`passwordHash`/`pinHash`) exclusively to `isWorkspaceOwner(workspaceId)`.
+   - Replaced unauthenticated self-registration in `linked_devices/{deviceId}` with an authenticated membership and approval workflow (`member_uids/{uid}`, owner-managed `authorized_emails/{email}` pre-invites, and `join_requests/{uid}` with live auto-join completion once approved by the workspace manager).
+   - Bound `isActiveLinkedDevice(workspaceId, devId)` strictly to `authorizedUid == request.auth.uid && isApproved == true && isBlocked != true`, and enforced branch voucher/transfer `approval_status` rules at the database boundary.
+   - Deployed updated security rules directly to Firebase project `smart-account20`.
 
 ## Dependency Audit Notes (`npm audit --omit=dev --json`)
 - Executed read-only audit (`45` advisories in transitive/sheet dependencies, notably `xlsx` `<0.20.2` Prototype Pollution/ReDoS with `fixAvailable: false` on npm). Excel parsing and generation remain isolated behind lazy imports (`xlsx`) for explicit user-triggered local spreadsheets only.
@@ -41,5 +47,6 @@ Following a full codebase audit of the Smart Accounting POS System (React 19 + V
    - Confirmed `escapeHtml('<img src=x onerror="alert(1)"><script>steal()</script>')` neutralizes active HTML/attribute characters.
    - Confirmed `AndroidManifest.xml` omits prohibited/unused permissions and enables `allowBackup="false"` + `networkSecurityConfig`.
    - Confirmed `firestore.rules` restricts `list` on `sub_users` and validates `isActiveLinkedDevice` on ledger writes.
-2. **TypeScript, Build & Capacitor Sync Verification**:
-   - Verified clean compilation via `npm run lint` (`tsc --noEmit`), production bundle build (`npm run build`), and Android web-asset synchronization (`npx cap sync android`).
+   - Confirmed `firestore.rules` eliminates public `allow get: if true;` exposure, isolates `sub_user_logins` to owners, enforces `isWorkspaceMember(workspaceId)` and `authorizedUid == request.auth.uid`, and rejects unauthenticated `resolveWorkspaceByCode` / `submitActivationRequest` calls (`39/39` unit tests passing).
+2. **TypeScript, Build & Live Rules Deployment Verification**:
+   - Verified clean compilation via `npm run lint` (`tsc --noEmit`), production bundle build (`npm run build`), and live Firestore rules deployment to project `smart-account20`.

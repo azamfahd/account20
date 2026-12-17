@@ -198,21 +198,38 @@ async function startServer() {
     res.json({ status: 'ok', timestamp: new Date().toISOString() });
   });
 
-  app.get('/api/backup/status', requireBackupAuth, (_req, res) => {
+  function getBackupFilePath(req: Request): string {
+    const authHeader = req.header('authorization') || '';
+    let identifier = 'default_user';
+    if (authHeader.toLowerCase().startsWith('bearer ')) {
+      // We can use a secure hash of the token or client identifier
+      const token = authHeader.slice(7).trim();
+      identifier = crypto.createHash('sha256').update(token).digest('hex').slice(0, 24);
+    } else {
+      const ownerToken = req.header('x-owner-session')?.trim();
+      if (ownerToken) {
+        identifier = 'owner_' + crypto.createHash('sha256').update(ownerToken).digest('hex').slice(0, 24);
+      }
+    }
+    const safeName = `قاعدة بيانات النظام_${identifier}.json`;
+    return path.join(process.cwd(), safeName);
+  }
+
+  app.get('/api/backup/status', requireBackupAuth, (req, res) => {
     try {
-      const backupPath = path.join(process.cwd(), 'قاعدة بيانات النظام.json');
+      const backupPath = getBackupFilePath(req);
       if (fs.existsSync(backupPath)) {
         const stats = fs.statSync(backupPath);
         res.json({
           exists: true,
           lastModified: stats.mtime.toISOString(),
           size: stats.size,
-          path: 'قاعدة بيانات النظام.json'
+          path: path.basename(backupPath)
         });
       } else {
         res.json({
           exists: false,
-          path: 'قاعدة بيانات النظام.json'
+          path: path.basename(backupPath)
         });
       }
     } catch (err: any) {
@@ -220,9 +237,9 @@ async function startServer() {
     }
   });
 
-  app.get('/api/backup', requireBackupAuth, (_req, res) => {
+  app.get('/api/backup', requireBackupAuth, (req, res) => {
     try {
-      const backupPath = path.join(process.cwd(), 'قاعدة بيانات النظام.json');
+      const backupPath = getBackupFilePath(req);
       if (fs.existsSync(backupPath)) {
         const content = fs.readFileSync(backupPath, 'utf8');
         res.setHeader('Content-Type', 'application/json');
@@ -241,13 +258,13 @@ async function startServer() {
       if (!data || typeof data !== 'object' || Array.isArray(data)) {
         return res.status(400).json({ success: false, error: 'بيانات النسخة الاحتياطية غير صالحة' });
       }
-      const backupPath = path.join(process.cwd(), 'قاعدة بيانات النظام.json');
+      const backupPath = getBackupFilePath(req);
       fs.writeFileSync(backupPath, JSON.stringify(data, null, 2), 'utf8');
 
       return res.json({
         success: true,
         message: 'تم حفظ قاعدة بيانات النظام بنجاح على القرص',
-        path: 'قاعدة بيانات النظام.json',
+        path: path.basename(backupPath),
         timestamp: new Date().toISOString()
       });
     } catch (err: any) {

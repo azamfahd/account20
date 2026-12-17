@@ -28,7 +28,7 @@ import {
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import type { AppUser, CashBox } from '../../db';
-import type { CloudLinkedDevice } from '../../services/workspaceCloud';
+import type { CloudLinkedDevice, CloudWorkspaceJoinRequest } from '../../services/workspaceCloud';
 import {
   ACCOUNTING_ROLE_TEMPLATES,
   ALL_PERMISSION_KEYS,
@@ -61,6 +61,7 @@ export interface SecurityTeamViewProps {
   onAddUser: (userData: {
     name: string;
     username?: string;
+    google_email?: string;
     role: 'admin' | 'cashier';
     role_template?: AccountingRoleTemplateId;
     action_permissions?: Record<string, boolean>;
@@ -85,6 +86,9 @@ export interface SecurityTeamViewProps {
   linkedDevices?: CloudLinkedDevice[];
   onToggleDeviceBlock?: (deviceId: string, block: boolean) => Promise<void>;
   onRemoveLinkedDevice?: (deviceId: string) => Promise<void>;
+  joinRequests?: CloudWorkspaceJoinRequest[];
+  onApproveJoinRequest?: (req: CloudWorkspaceJoinRequest, assignedUser: AppUser) => Promise<void>;
+  onRejectJoinRequest?: (requesterUid: string) => Promise<void>;
   legacyProtectedActions?: Record<string, boolean>;
   legacyPermissionsEnabled?: boolean;
 }
@@ -112,6 +116,9 @@ export const SecurityTeamView: React.FC<SecurityTeamViewProps> = ({
   linkedDevices = [],
   onToggleDeviceBlock,
   onRemoveLinkedDevice,
+  joinRequests = [],
+  onApproveJoinRequest,
+  onRejectJoinRequest,
   legacyProtectedActions,
   legacyPermissionsEnabled,
 }) => {
@@ -128,6 +135,7 @@ export const SecurityTeamView: React.FC<SecurityTeamViewProps> = ({
   const [editingUserId, setEditingUserId] = useState<number | null>(null);
   const [userName, setUserName] = useState('');
   const [userUsername, setUserUsername] = useState('');
+  const [userGoogleEmail, setUserGoogleEmail] = useState('');
   const [roleTemplate, setRoleTemplate] = useState<AccountingRoleTemplateId>('standard_cashier');
   const [userRole, setUserRole] = useState<'admin' | 'cashier'>(defaultTemplate.baseRole);
   const [actionPermissions, setActionPermissions] = useState<Record<ActionPermissionKey, boolean>>({
@@ -144,6 +152,8 @@ export const SecurityTeamView: React.FC<SecurityTeamViewProps> = ({
   const [userFormError, setUserFormError] = useState('');
   const [isSavingUser, setIsSavingUser] = useState(false);
   const [isSyncingCloud, setIsSyncingCloud] = useState(false);
+  const [selectedJoinUserMap, setSelectedJoinUserMap] = useState<Record<string, number>>({});
+  const [processingJoinUid, setProcessingJoinUid] = useState<string | null>(null);
 
   useEffect(() => {
     if (!assignedBoxId && cashBoxes.length > 0) {
@@ -156,6 +166,7 @@ export const SecurityTeamView: React.FC<SecurityTeamViewProps> = ({
     setEditingUserId(null);
     setUserName('');
     setUserUsername('');
+    setUserGoogleEmail('');
     setRoleTemplate(targetTemplate);
     setUserRole(tpl.baseRole);
     setActionPermissions({ ...tpl.permissions });
@@ -179,6 +190,7 @@ export const SecurityTeamView: React.FC<SecurityTeamViewProps> = ({
     setEditingUserId(u.id ?? null);
     setUserName(u.name);
     setUserUsername(u.username || '');
+    setUserGoogleEmail(u.google_email || '');
     setRoleTemplate(tplId);
     setUserRole(u.role);
     setActionPermissions({ ...resolvedMap });
@@ -280,6 +292,7 @@ export const SecurityTeamView: React.FC<SecurityTeamViewProps> = ({
         const ok = await onUpdateUser(editingUserId, {
           name: userName.trim(),
           username: userUsername.trim() ? userUsername.trim().toLowerCase() : undefined,
+          google_email: userGoogleEmail.trim() ? userGoogleEmail.trim().toLowerCase() : undefined,
           role: derivedRole,
           role_template: roleTemplate,
           action_permissions: { ...actionPermissions },
@@ -309,6 +322,7 @@ export const SecurityTeamView: React.FC<SecurityTeamViewProps> = ({
         const ok = await onAddUser({
           name: userName.trim(),
           username: userUsername.trim() ? userUsername.trim().toLowerCase() : undefined,
+          google_email: userGoogleEmail.trim() ? userGoogleEmail.trim().toLowerCase() : undefined,
           role: derivedRole,
           role_template: roleTemplate,
           action_permissions: { ...actionPermissions },
@@ -474,6 +488,11 @@ export const SecurityTeamView: React.FC<SecurityTeamViewProps> = ({
         >
           <Cloud className="w-4 h-4 shrink-0" />
           <span className="truncate">الربط السحابي ({linkedDevices.length})</span>
+          {joinRequests.filter((r) => r.status === 'pending').length > 0 && (
+            <span className="px-1.5 py-0.5 bg-amber-500 text-white rounded-full text-[9px] font-black animate-pulse">
+              {joinRequests.filter((r) => r.status === 'pending').length}
+            </span>
+          )}
         </button>
       </div>
 
@@ -606,6 +625,11 @@ export const SecurityTeamView: React.FC<SecurityTeamViewProps> = ({
                           {u.username && (
                             <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200">
                               @{u.username}
+                            </span>
+                          )}
+                          {u.google_email && (
+                            <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                              {u.google_email}
                             </span>
                           )}
                           <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-100">
@@ -781,6 +805,19 @@ export const SecurityTeamView: React.FC<SecurityTeamViewProps> = ({
                   value={userUsername}
                   onChange={(e) => setUserUsername(e.target.value)}
                   placeholder="مثال: ahmad_1"
+                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-bold text-left dir-ltr focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[11px] font-black text-slate-700 block">
+                  بريد Google للربط الفوري (اختياري)
+                </label>
+                <input
+                  type="email"
+                  value={userGoogleEmail}
+                  onChange={(e) => setUserGoogleEmail(e.target.value)}
+                  placeholder="employee@gmail.com"
                   className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-bold text-left dir-ltr focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
               </div>
@@ -1299,6 +1336,124 @@ export const SecurityTeamView: React.FC<SecurityTeamViewProps> = ({
               )}
             </div>
           </Card>
+
+          {workspaceCode && joinRequests.filter((r) => r.status === 'pending').length > 0 && (
+            <Card className="p-4 sm:p-5 rounded-3xl border border-amber-300 bg-amber-50/70 space-y-3">
+              <div className="flex items-center justify-between border-b border-amber-200/80 pb-2.5">
+                <div className="flex items-center gap-2">
+                  <Smartphone className="w-4 h-4 text-amber-700" />
+                  <h3 className="text-sm font-black text-amber-950">
+                    طلبات ربط أجهزة الموظفين بانتظار موافقتك ({joinRequests.filter((r) => r.status === 'pending').length})
+                  </h3>
+                </div>
+                <span className="text-[10px] font-black px-2 py-0.5 bg-amber-200/80 text-amber-900 rounded-full">
+                  تحقق أمني إلزامي
+                </span>
+              </div>
+
+              <div className="space-y-2.5">
+                {joinRequests
+                  .filter((r) => r.status === 'pending')
+                  .map((req) => {
+                    const autoMatched = appUsers.find(
+                      (u) =>
+                        u.id &&
+                        ((req.requestedUsername && (u.username || '').toLowerCase() === req.requestedUsername.toLowerCase()) ||
+                          (req.requesterEmail && (u.google_email || '').toLowerCase() === req.requesterEmail.toLowerCase()))
+                    );
+                    const selectedUserId = selectedJoinUserMap[req.requesterUid] ?? autoMatched?.id ?? appUsers[0]?.id;
+                    const assignedUser = appUsers.find((u) => u.id === selectedUserId);
+                    const isBusy = processingJoinUid === req.requesterUid;
+
+                    return (
+                      <div
+                        key={`join-req-${req.requesterUid}`}
+                        className="p-3 bg-white rounded-2xl border border-amber-200 flex flex-col gap-2.5 shadow-2xs"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="space-y-0.5 text-right">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-xs font-black text-slate-900">{req.requesterName || req.requestedUsername}</span>
+                              {req.requestedUsername && (
+                                <span className="text-[10px] font-mono font-bold bg-sky-50 text-sky-700 border border-sky-200 px-2 py-0.5 rounded-full">
+                                  @{req.requestedUsername}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-slate-500 font-bold">
+                              Google: <span className="font-mono text-slate-700">{req.requesterEmail || req.requesterUid.slice(0, 10)}</span> • جهاز:{' '}
+                              <span className="font-mono">{req.deviceId.slice(-8)}</span>
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                          <select
+                            value={selectedUserId ?? ''}
+                            onChange={(e) =>
+                              setSelectedJoinUserMap((prev) => ({
+                                ...prev,
+                                [req.requesterUid]: Number(e.target.value),
+                              }))
+                            }
+                            className="flex-1 p-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800"
+                          >
+                            {appUsers.length === 0 ? (
+                              <option value="">أضف حساب موظف أولاً من تبويب الفريق</option>
+                            ) : (
+                              appUsers
+                                .filter((u) => u.is_active !== false)
+                                .map((u) => (
+                                  <option key={`assign-u-${u.id}`} value={u.id}>
+                                    ربط بحساب: {u.name} ({u.username ? `@${u.username}` : u.role})
+                                  </option>
+                                ))
+                            )}
+                          </select>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {onApproveJoinRequest && assignedUser && (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={async () => {
+                                  setProcessingJoinUid(req.requesterUid);
+                                  try {
+                                    await onApproveJoinRequest(req, assignedUser);
+                                  } finally {
+                                    setProcessingJoinUid(null);
+                                  }
+                                }}
+                                className="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white rounded-xl text-[11px] font-black cursor-pointer"
+                              >
+                                {isBusy ? 'جاري الربط...' : 'اعتماد وربط ✅'}
+                              </button>
+                            )}
+                            {onRejectJoinRequest && (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={async () => {
+                                  setProcessingJoinUid(req.requesterUid);
+                                  try {
+                                    await onRejectJoinRequest(req.requesterUid);
+                                  } finally {
+                                    setProcessingJoinUid(null);
+                                  }
+                                }}
+                                className="px-3 py-2 bg-rose-50 hover:bg-rose-100 disabled:opacity-60 text-rose-700 border border-rose-200 rounded-xl text-[11px] font-black cursor-pointer"
+                              >
+                                رفض ✕
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+              </div>
+            </Card>
+          )}
 
           <Card className="p-4 sm:p-5 rounded-3xl border border-slate-200 bg-white space-y-3">
             <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">

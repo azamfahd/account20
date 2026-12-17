@@ -168,12 +168,13 @@ export async function verifyUserRoleFromDatabase(
     let profile: UserProfile;
     if (docSnap.exists()) {
       const data = docSnap.data() as UserProfile;
-      const isOwner = isOwnerByEmail || data.isOwner === true || data.role === 'owner' || isSuperOwner(data.email);
-      const effectiveEmail = resolvedEmail || data.email || '';
+      // SECURITY: Owner privilege MUST come strictly from verified Firebase Auth email claim, never mutable Firestore doc fields
+      const isOwner = isOwnerByEmail;
+      const effectiveEmail = resolvedEmail || '';
       profile = {
         ...data,
         uid: user.uid,
-        email: effectiveEmail,
+        email: effectiveEmail || (isSuperOwner(data.email) ? '' : (data.email || '')),
         displayName: user.displayName || data.displayName || 'مستخدم النظام',
         photoURL: user.photoURL || data.photoURL || '',
         isOwner,
@@ -197,12 +198,12 @@ export async function verifyUserRoleFromDatabase(
       await setDoc(docRef, profile, { merge: true }).catch(() => {});
     }
 
-    const isConfirmedOwner = Boolean(profile.isOwner === true || profile.role === 'owner' || isOwnerByEmail);
+    const isConfirmedOwner = isOwnerByEmail;
     return {
       isOwner: isConfirmedOwner,
       role: isConfirmedOwner ? 'owner' : 'user',
       profile,
-      resolvedEmail: profile.email || resolvedEmail
+      resolvedEmail: resolvedEmail || profile.email
     };
   } catch (err) {
     console.warn("verifyUserRoleFromDatabase error:", err);
@@ -451,22 +452,61 @@ export function subscribeToAuth(
       callback(null, false, 'user', '');
       return () => {};
     }
+
+    // Emit instant cached offline user state if available to prevent any startup delay or sign-out flash
+    let emittedCached = false;
+    try {
+      const cachedEmail = localStorage.getItem('__cached_auth_email__');
+      if (cachedEmail) {
+        const ownerFlag = isSuperOwner(cachedEmail);
+        callback(
+          { email: cachedEmail, uid: localStorage.getItem('__cached_auth_uid__') || 'cached_uid', displayName: localStorage.getItem('__cached_auth_name__') || 'مستخدم Google' } as any,
+          ownerFlag,
+          ownerFlag ? 'owner' : 'user',
+          cachedEmail
+        );
+        emittedCached = true;
+      }
+    } catch {}
+
     return onAuthStateChanged(auth, async (user) => {
       if (!user) {
+        try {
+          localStorage.removeItem('__cached_auth_email__');
+          localStorage.removeItem('__cached_auth_uid__');
+          localStorage.removeItem('__cached_auth_name__');
+        } catch {}
         callback(null, false, 'user', '');
         return;
       }
+
+      const resolvedEmail = extractUserEmail(user);
+      if (resolvedEmail) {
+        try {
+          localStorage.setItem('__cached_auth_email__', resolvedEmail);
+          localStorage.setItem('__cached_auth_uid__', user.uid);
+          if (user.displayName) {
+            localStorage.setItem('__cached_auth_name__', user.displayName);
+          }
+        } catch {}
+      }
+
+      // 1. Instant optimistic callback (zero network wait)
+      const instantOwner = isSuperOwner(user) || isSuperOwner(resolvedEmail);
+      callback(user, instantOwner, instantOwner ? 'owner' : 'user', resolvedEmail);
+
+      // 2. Background verification from database
       try {
         const dbCheck = await verifyUserRoleFromDatabase(user);
         callback(user, dbCheck.isOwner, dbCheck.role, dbCheck.resolvedEmail);
       } catch {
-        const resolvedEmail = await resolveUserEmailAsync(user);
-        const ownerFlag = isSuperOwner(resolvedEmail);
-        callback(user, ownerFlag, ownerFlag ? 'owner' : 'user', resolvedEmail);
+        // Fallback already emitted instantly
       }
     }, (err) => {
       console.warn("Auth state change error:", err);
-      callback(null, false, 'user', '');
+      if (!emittedCached) {
+        callback(null, false, 'user', '');
+      }
     });
   } catch {
     callback(null, false, 'user', '');
@@ -517,6 +557,8 @@ export function subscribeToAllUserProfiles(
 export interface ActivationRequest {
   id: string; // same as deviceId
   deviceId: string;
+  requesterUid?: string;
+  requesterEmail?: string;
   storeName: string;
   phone: string;
   requestedAt: string;
@@ -538,7 +580,8 @@ function sortActivationRequestsDesc(requests: ActivationRequest[]): ActivationRe
 }
 
 /**
- * Creates or replaces an activation request in Firestore cleanly without stale approval fields
+ * Creates or replaces an activation request in Firestore cleanly without stale approval fields.
+ * Requires an active Google Firebase Auth user so requests are strictly bound to requesterUid.
  */
 export async function submitActivationRequest(
   deviceId: string, 
@@ -547,11 +590,19 @@ export async function submitActivationRequest(
   requestType: 'initial' | 'renewal' = 'initial',
   requestedDuration: number = 365
 ): Promise<ActivationRequest> {
+  const auth = getCloudAuth();
+  const user = auth?.currentUser;
+  if (!user) {
+    throw new Error('يجب تسجيل الدخول بحساب Google أولاً لإرسال طلب التفعيل وحماية بيانات جهازك.');
+  }
+
   try {
     const docRef = doc(cloudDb, 'activation_requests', deviceId);
     const requestData: ActivationRequest = {
       id: deviceId,
       deviceId,
+      requesterUid: user.uid,
+      requesterEmail: extractUserEmail(user) || '',
       storeName: storeName.trim() || 'محل تجاري جديد',
       phone: phone.trim() || '',
       requestedAt: new Date().toISOString(),
@@ -569,9 +620,13 @@ export async function submitActivationRequest(
 }
 
 /**
- * Gets a specific activation request by deviceId
+ * Gets a specific activation request by deviceId (requires authenticated user)
  */
 export async function getActivationRequest(deviceId: string): Promise<ActivationRequest | null> {
+  const auth = getCloudAuth();
+  if (!auth?.currentUser) {
+    return null;
+  }
   try {
     const docRef = doc(cloudDb, 'activation_requests', deviceId);
     const docSnap = await getDoc(docRef);
@@ -587,7 +642,7 @@ export async function getActivationRequest(deviceId: string): Promise<Activation
 }
 
 /**
- * Subscribes to changes on a specific device's activation request.
+ * Subscribes to changes on a specific device's activation request (requires authenticated user).
  * Useful for real-time auto-activation when owner approves or resets UI when deleted.
  */
 export function subscribeToDeviceActivation(
@@ -595,6 +650,10 @@ export function subscribeToDeviceActivation(
   callback: (request: ActivationRequest | null) => void,
   onError?: (err: any) => void
 ) {
+  const auth = getCloudAuth();
+  if (!auth?.currentUser) {
+    return () => {};
+  }
   try {
     const docRef = doc(cloudDb, 'activation_requests', deviceId);
     return onSnapshot(docRef, (docSnap) => {
@@ -875,6 +934,8 @@ export async function ensureDefaultAppVersionConfig(): Promise<void> {
       await setDoc(ownerDocRef, {
         id: "GR-8BJB-3SQQ-ZVMU",
         deviceId: "GR-8BJB-3SQQ-ZVMU",
+        requesterUid: auth.currentUser.uid,
+        requesterEmail: extractUserEmail(auth.currentUser) || OWNER_EMAIL,
         storeName: "انا المالك ",
         phone: "",
         requestType: "renewal",

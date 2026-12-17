@@ -82,9 +82,14 @@ async function createSQLiteTables(): Promise<void> {
       category TEXT,
       barcode TEXT,
       unit TEXT,
+      min_stock REAL,
+      min_stock_alert REAL,
       supplier_id INTEGER,
       production_date TEXT,
-      expiration_date TEXT
+      expiration_date TEXT,
+      cloud_id TEXT,
+      source_device_id TEXT,
+      updated_at TEXT
     );`,
 
     // 2. Customers table
@@ -92,7 +97,12 @@ async function createSQLiteTables(): Promise<void> {
       id INTEGER PRIMARY KEY,
       name TEXT NOT NULL,
       phone TEXT,
-      balance REAL DEFAULT 0
+      balance REAL DEFAULT 0,
+      address TEXT,
+      notes TEXT,
+      cloud_id TEXT,
+      source_device_id TEXT,
+      updated_at TEXT
     );`,
 
     // 3. Suppliers table
@@ -100,7 +110,9 @@ async function createSQLiteTables(): Promise<void> {
       id INTEGER PRIMARY KEY,
       name TEXT NOT NULL,
       phone TEXT,
-      balance REAL DEFAULT 0
+      balance REAL DEFAULT 0,
+      company TEXT,
+      notes TEXT
     );`,
 
     // 4. Sales table
@@ -185,7 +197,19 @@ async function createSQLiteTables(): Promise<void> {
       created_at TEXT,
       reminder_date TEXT,
       is_completed INTEGER DEFAULT 0,
-      priority TEXT
+      priority TEXT,
+      category TEXT,
+      color_tag TEXT,
+      calculated_total REAL,
+      checklist TEXT,
+      is_pinned INTEGER DEFAULT 0,
+      paper_style TEXT,
+      font_size TEXT,
+      text_align TEXT,
+      font_family TEXT,
+      line_height TEXT,
+      border_style TEXT,
+      auto_sum INTEGER DEFAULT 0
     );`,
 
     // 10. Settings table
@@ -255,6 +279,12 @@ async function createSQLiteTables(): Promise<void> {
       is_default INTEGER DEFAULT 0,
       is_active INTEGER DEFAULT 1,
       notes TEXT,
+      assigned_user_id INTEGER,
+      sales_ceiling REAL,
+      remittance_ceiling REAL,
+      require_approval_above REAL,
+      cloud_id TEXT,
+      updated_at TEXT,
       created_at TEXT
     );`,
 
@@ -267,6 +297,12 @@ async function createSQLiteTables(): Promise<void> {
       notes TEXT,
       created_by TEXT,
       user_id INTEGER,
+      voucher_number TEXT,
+      approval_status TEXT,
+      approved_by TEXT,
+      approved_at TEXT,
+      rejection_reason TEXT,
+      cloud_id TEXT,
       created_at TEXT
     );`,
 
@@ -274,14 +310,119 @@ async function createSQLiteTables(): Promise<void> {
     `CREATE TABLE IF NOT EXISTS app_users (
       id INTEGER PRIMARY KEY,
       name TEXT NOT NULL,
+      username TEXT,
+      google_email TEXT,
       role TEXT,
+      role_template TEXT,
+      action_permissions TEXT,
       pin_hash TEXT,
+      password_hash TEXT,
       assigned_cash_box_id INTEGER,
       can_switch_cash_box INTEGER DEFAULT 0,
       can_transfer_between_boxes INTEGER DEFAULT 1,
       can_settle_cash_box INTEGER DEFAULT 1,
+      assigned_sales_ceiling REAL,
+      assigned_remittance_ceiling REAL,
+      offline_stock_only INTEGER DEFAULT 0,
+      require_approval_for_vouchers INTEGER DEFAULT 1,
+      require_approval_for_transfers INTEGER DEFAULT 1,
+      workspace_id TEXT,
+      cloud_id TEXT,
       is_active INTEGER DEFAULT 1,
       created_at TEXT
+    );`,
+
+    // 17. Vouchers table
+    `CREATE TABLE IF NOT EXISTS vouchers (
+      id INTEGER PRIMARY KEY,
+      voucher_number TEXT,
+      voucher_type TEXT,
+      target_type TEXT,
+      party_name TEXT,
+      party_id INTEGER,
+      party_phone TEXT,
+      amount REAL,
+      cash_box_id INTEGER,
+      target_cash_box_id INTEGER,
+      payment_method TEXT,
+      notes TEXT,
+      user_id INTEGER,
+      user_name TEXT,
+      approval_status TEXT,
+      approved_by TEXT,
+      approved_at TEXT,
+      rejection_reason TEXT,
+      affects_cash_box_directly INTEGER DEFAULT 0,
+      source_table TEXT,
+      source_id INTEGER,
+      cloud_id TEXT,
+      created_at TEXT
+    );`,
+
+    // 18. Stock Transfers table
+    `CREATE TABLE IF NOT EXISTS stock_transfers (
+      id INTEGER PRIMARY KEY,
+      transfer_number TEXT,
+      product_id INTEGER,
+      product_name TEXT,
+      quantity REAL,
+      from_location TEXT,
+      to_location TEXT,
+      from_user_id INTEGER,
+      to_user_id INTEGER,
+      to_user_name TEXT,
+      notes TEXT,
+      requested_by TEXT,
+      user_id INTEGER,
+      approval_status TEXT,
+      approved_by TEXT,
+      approved_at TEXT,
+      rejection_reason TEXT,
+      cloud_id TEXT,
+      created_at TEXT
+    );`,
+
+    // 19. Stock Allocations table
+    `CREATE TABLE IF NOT EXISTS stock_allocations (
+      id INTEGER PRIMARY KEY,
+      user_id INTEGER,
+      user_name TEXT,
+      product_id INTEGER,
+      product_name TEXT,
+      allocated_quantity REAL,
+      updated_at TEXT
+    );`,
+
+    // 20. Inventory Logs table
+    `CREATE TABLE IF NOT EXISTS inventory_logs (
+      id INTEGER PRIMARY KEY,
+      product_id INTEGER,
+      product_name TEXT,
+      old_quantity REAL,
+      new_quantity REAL,
+      change_amount REAL,
+      reason TEXT,
+      type TEXT,
+      notes TEXT,
+      created_at TEXT
+    );`,
+
+    // 21. Sync Audit Log table
+    `CREATE TABLE IF NOT EXISTS sync_audit_log (
+      id INTEGER PRIMARY KEY,
+      entityType TEXT,
+      entityId TEXT,
+      recordLabel TEXT,
+      action TEXT,
+      winnerSource TEXT,
+      localUpdatedAt TEXT,
+      cloudUpdatedAt TEXT,
+      summary TEXT,
+      previousSnapshot TEXT,
+      winningSnapshot TEXT,
+      sourceDeviceId TEXT,
+      userName TEXT,
+      createdAt TEXT
     );`
   ];
 
@@ -293,7 +434,7 @@ async function createSQLiteTables(): Promise<void> {
     }
   }
 
-  // Safe schema migrations for existing SQLite databases created before v19
+  // Safe schema migrations for existing SQLite databases created before v21
   const migrations = [
     `ALTER TABLE sales ADD COLUMN customer_name TEXT;`,
     `ALTER TABLE sales ADD COLUMN discount REAL;`,
@@ -321,7 +462,55 @@ async function createSQLiteTables(): Promise<void> {
     `ALTER TABLE expenses ADD COLUMN user_name TEXT;`,
     `ALTER TABLE sale_refunds ADD COLUMN cash_box_id INTEGER;`,
     `ALTER TABLE sale_refunds ADD COLUMN user_id INTEGER;`,
-    `ALTER TABLE sale_refunds ADD COLUMN user_name TEXT;`
+    `ALTER TABLE sale_refunds ADD COLUMN user_name TEXT;`,
+    `ALTER TABLE products ADD COLUMN min_stock REAL;`,
+    `ALTER TABLE products ADD COLUMN min_stock_alert REAL;`,
+    `ALTER TABLE products ADD COLUMN cloud_id TEXT;`,
+    `ALTER TABLE products ADD COLUMN source_device_id TEXT;`,
+    `ALTER TABLE products ADD COLUMN updated_at TEXT;`,
+    `ALTER TABLE customers ADD COLUMN address TEXT;`,
+    `ALTER TABLE customers ADD COLUMN notes TEXT;`,
+    `ALTER TABLE customers ADD COLUMN cloud_id TEXT;`,
+    `ALTER TABLE customers ADD COLUMN source_device_id TEXT;`,
+    `ALTER TABLE customers ADD COLUMN updated_at TEXT;`,
+    `ALTER TABLE cash_boxes ADD COLUMN assigned_user_id INTEGER;`,
+    `ALTER TABLE cash_boxes ADD COLUMN sales_ceiling REAL;`,
+    `ALTER TABLE cash_boxes ADD COLUMN remittance_ceiling REAL;`,
+    `ALTER TABLE cash_boxes ADD COLUMN require_approval_above REAL;`,
+    `ALTER TABLE cash_boxes ADD COLUMN cloud_id TEXT;`,
+    `ALTER TABLE cash_boxes ADD COLUMN updated_at TEXT;`,
+    `ALTER TABLE cash_box_transfers ADD COLUMN voucher_number TEXT;`,
+    `ALTER TABLE cash_box_transfers ADD COLUMN approval_status TEXT;`,
+    `ALTER TABLE cash_box_transfers ADD COLUMN approved_by TEXT;`,
+    `ALTER TABLE cash_box_transfers ADD COLUMN approved_at TEXT;`,
+    `ALTER TABLE cash_box_transfers ADD COLUMN rejection_reason TEXT;`,
+    `ALTER TABLE cash_box_transfers ADD COLUMN cloud_id TEXT;`,
+    `ALTER TABLE app_users ADD COLUMN username TEXT;`,
+    `ALTER TABLE app_users ADD COLUMN google_email TEXT;`,
+    `ALTER TABLE app_users ADD COLUMN role_template TEXT;`,
+    `ALTER TABLE app_users ADD COLUMN action_permissions TEXT;`,
+    `ALTER TABLE app_users ADD COLUMN password_hash TEXT;`,
+    `ALTER TABLE app_users ADD COLUMN assigned_sales_ceiling REAL;`,
+    `ALTER TABLE app_users ADD COLUMN assigned_remittance_ceiling REAL;`,
+    `ALTER TABLE app_users ADD COLUMN offline_stock_only INTEGER DEFAULT 0;`,
+    `ALTER TABLE app_users ADD COLUMN require_approval_for_vouchers INTEGER DEFAULT 1;`,
+    `ALTER TABLE app_users ADD COLUMN require_approval_for_transfers INTEGER DEFAULT 1;`,
+    `ALTER TABLE app_users ADD COLUMN workspace_id TEXT;`,
+    `ALTER TABLE app_users ADD COLUMN cloud_id TEXT;`,
+    `ALTER TABLE suppliers ADD COLUMN company TEXT;`,
+    `ALTER TABLE suppliers ADD COLUMN notes TEXT;`,
+    `ALTER TABLE notes ADD COLUMN category TEXT;`,
+    `ALTER TABLE notes ADD COLUMN color_tag TEXT;`,
+    `ALTER TABLE notes ADD COLUMN calculated_total REAL;`,
+    `ALTER TABLE notes ADD COLUMN checklist TEXT;`,
+    `ALTER TABLE notes ADD COLUMN is_pinned INTEGER DEFAULT 0;`,
+    `ALTER TABLE notes ADD COLUMN paper_style TEXT;`,
+    `ALTER TABLE notes ADD COLUMN font_size TEXT;`,
+    `ALTER TABLE notes ADD COLUMN text_align TEXT;`,
+    `ALTER TABLE notes ADD COLUMN font_family TEXT;`,
+    `ALTER TABLE notes ADD COLUMN line_height TEXT;`,
+    `ALTER TABLE notes ADD COLUMN border_style TEXT;`,
+    `ALTER TABLE notes ADD COLUMN auto_sum INTEGER DEFAULT 0;`
   ];
 
   for (const mig of migrations) {
@@ -335,6 +524,18 @@ async function createSQLiteTables(): Promise<void> {
   console.log('✅ Mirrored SQLite tables successfully verified/created.');
 }
 
+async function countSQLiteCoreRows(): Promise<number> {
+  if (!sqliteDb) return 0;
+  let total = 0;
+  for (const t of ['products', 'customers', 'sales', 'vouchers']) {
+    try {
+      const res = await sqliteDb.query(`SELECT COUNT(*) as count FROM ${t};`);
+      total += Number(res?.values?.[0]?.count || 0);
+    } catch {}
+  }
+  return total;
+}
+
 /**
  * Handles two-way synchronization on startup to ensure data consistency
  */
@@ -345,17 +546,17 @@ async function performInitialDataSync(): Promise<void> {
   try {
     console.log('🔄 Checking SQLite vs Dexie database synchronization...');
 
-    // We use Products as our indicator table to check if SQLite or Dexie are empty
-    const sqliteProductsResult = await sqliteDb.query('SELECT COUNT(*) as count FROM products;');
-    const sqliteCount = sqliteProductsResult?.values?.[0]?.count || 0;
-    
-    const dexieCount = await db.products.count();
+    const sqliteCount = await countSQLiteCoreRows();
+    const dexieCount =
+      (await db.products.count()) +
+      (await db.customers.count()) +
+      (await db.sales.count()) +
+      (db.vouchers ? await db.vouchers.count() : 0);
 
-    console.log(`📊 Products Count - SQLite: ${sqliteCount}, Dexie (IndexedDB): ${dexieCount}`);
+    console.log(`📊 Core Records Count - SQLite: ${sqliteCount}, Dexie (IndexedDB): ${dexieCount}`);
 
     if (sqliteCount > 0 && dexieCount === 0) {
       // SCENARIO A: The user cleared the WebView app cache, so Dexie is empty, but native SQLite still has the data!
-      // This is the CRITICAL safety feature. Restore Dexie from native SQLite.
       console.log('🚨 SCENARIO A: App cache was cleared! Restoring IndexedDB from native SQLite database...');
       await restoreDexieFromSQLite();
       console.log('🎉 Successfully restored entire system state from SQLite!');
@@ -365,8 +566,9 @@ async function performInitialDataSync(): Promise<void> {
       await backupDexieToSQLite();
       console.log('🎉 Successfully backed up entire IndexedDB to SQLite!');
     } else {
-      // SCENARIO C: Both contain data. Merge changes (for simplicity, we keep them aligned via real-time write hooks).
-      console.log('⚖️ Both databases contain data. Real-time hooks will keep them updated.');
+      // SCENARIO C: Both contain data. Refresh SQLite mirror cleanly so Dexie stays the unified local source of truth.
+      console.log('⚖️ Both databases contain data. Refreshing SQLite mirror and linking real-time hooks.');
+      await backupDexieToSQLite();
     }
   } catch (error) {
     console.error('❌ Data synchronization failed on startup:', error);
@@ -394,11 +596,17 @@ async function restoreDexieFromSQLite(): Promise<void> {
     { name: 'sale_refunds', dexieTable: db.saleRefunds },
     { name: 'cash_boxes', dexieTable: db.cashBoxes },
     { name: 'cash_box_transfers', dexieTable: db.cashBoxTransfers },
-    { name: 'app_users', dexieTable: db.appUsers }
+    { name: 'app_users', dexieTable: db.appUsers },
+    { name: 'vouchers', dexieTable: db.vouchers },
+    { name: 'stock_transfers', dexieTable: db.stockTransfers },
+    { name: 'stock_allocations', dexieTable: db.stockAllocations },
+    { name: 'inventory_logs', dexieTable: db.inventoryLogs },
+    { name: 'sync_audit_log', dexieTable: db.syncAuditLog }
   ];
 
   for (const table of tablesToRestore) {
     try {
+      if (!table.dexieTable) continue;
       const result = await sqliteDb.query(`SELECT * FROM ${table.name};`);
       const rows = result?.values || [];
       
@@ -406,7 +614,7 @@ async function restoreDexieFromSQLite(): Promise<void> {
         // Clear existing local cache to prevent duplicate keys
         await (table.dexieTable as any).clear();
         
-        // Transform boolean types stored as 0/1 back to true/false for JS compatibility
+        // Transform boolean types and JSON columns stored in SQLite back to JS types
         const parsedRows = rows.map((row: any) => {
           const item = { ...row };
           if ('is_completed' in item) item.is_completed = item.is_completed === 1;
@@ -418,6 +626,18 @@ async function restoreDexieFromSQLite(): Promise<void> {
           if ('can_switch_cash_box' in item) item.can_switch_cash_box = item.can_switch_cash_box === 1;
           if ('can_transfer_between_boxes' in item) item.can_transfer_between_boxes = item.can_transfer_between_boxes === 1;
           if ('can_settle_cash_box' in item) item.can_settle_cash_box = item.can_settle_cash_box === 1;
+          if ('offline_stock_only' in item) item.offline_stock_only = item.offline_stock_only === 1;
+          if ('require_approval_for_vouchers' in item) item.require_approval_for_vouchers = item.require_approval_for_vouchers === 1;
+          if ('require_approval_for_transfers' in item) item.require_approval_for_transfers = item.require_approval_for_transfers === 1;
+          if ('affects_cash_box_directly' in item) item.affects_cash_box_directly = item.affects_cash_box_directly === 1;
+          if ('is_pinned' in item) item.is_pinned = item.is_pinned === 1;
+          if ('auto_sum' in item) item.auto_sum = item.auto_sum === 1;
+          if (typeof item.checklist === 'string' && item.checklist) {
+            try { item.checklist = JSON.parse(item.checklist); } catch { item.checklist = undefined; }
+          }
+          if (typeof item.action_permissions === 'string' && item.action_permissions) {
+            try { item.action_permissions = JSON.parse(item.action_permissions); } catch { item.action_permissions = undefined; }
+          }
           return item;
         });
         
@@ -463,9 +683,9 @@ async function backupDexieToSQLite(): Promise<void> {
   const products = await db.products.toArray();
   for (const item of products) {
     await runSQLiteQuery(
-      `INSERT OR REPLACE INTO products (id, name, cost_price, sale_price, stock_quantity, category, barcode, unit, supplier_id, production_date, expiration_date) 
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
-      [item.id, item.name, item.cost_price, item.sale_price, item.stock_quantity, item.category, item.barcode, item.unit, item.supplier_id, item.production_date, item.expiration_date]
+      `INSERT OR REPLACE INTO products (id, name, cost_price, sale_price, stock_quantity, category, barcode, unit, min_stock, min_stock_alert, supplier_id, production_date, expiration_date, cloud_id, source_device_id, updated_at) 
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+      [item.id, item.name, item.cost_price, item.sale_price, item.stock_quantity, item.category, item.barcode, item.unit, item.min_stock ?? null, item.min_stock_alert ?? null, item.supplier_id, item.production_date, item.expiration_date, item.cloud_id, item.source_device_id ?? null, item.updated_at]
     );
   }
 
@@ -473,8 +693,8 @@ async function backupDexieToSQLite(): Promise<void> {
   const customers = await db.customers.toArray();
   for (const item of customers) {
     await runSQLiteQuery(
-      `INSERT OR REPLACE INTO customers (id, name, phone, balance) VALUES (?, ?, ?, ?);`,
-      [item.id, item.name, item.phone, item.balance]
+      `INSERT OR REPLACE INTO customers (id, name, phone, balance, address, notes, cloud_id, source_device_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+      [item.id, item.name, item.phone, item.balance, item.address ?? null, item.notes ?? null, item.cloud_id, item.source_device_id ?? null, item.updated_at]
     );
   }
 
@@ -482,8 +702,8 @@ async function backupDexieToSQLite(): Promise<void> {
   const suppliers = await db.suppliers.toArray();
   for (const item of suppliers) {
     await runSQLiteQuery(
-      `INSERT OR REPLACE INTO suppliers (id, name, phone, balance) VALUES (?, ?, ?, ?);`,
-      [item.id, item.name, item.phone, item.balance]
+      `INSERT OR REPLACE INTO suppliers (id, name, phone, balance, company, notes) VALUES (?, ?, ?, ?, ?, ?);`,
+      [item.id, item.name, item.phone, item.balance, item.company ?? null, item.notes ?? null]
     );
   }
 
@@ -538,8 +758,8 @@ async function backupDexieToSQLite(): Promise<void> {
   const notes = await db.notes.toArray();
   for (const item of notes) {
     await runSQLiteQuery(
-      `INSERT OR REPLACE INTO notes (id, title, content, created_at, reminder_date, is_completed, priority) VALUES (?, ?, ?, ?, ?, ?, ?);`,
-      [item.id, item.title, item.content, item.created_at, item.reminder_date, item.is_completed ? 1 : 0, item.priority]
+      `INSERT OR REPLACE INTO notes (id, title, content, created_at, reminder_date, is_completed, priority, category, color_tag, calculated_total, checklist, is_pinned, paper_style, font_size, text_align, font_family, line_height, border_style, auto_sum) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+      [item.id, item.title, item.content, item.created_at, item.reminder_date, item.is_completed ? 1 : 0, item.priority, item.category ?? null, item.color_tag ?? null, item.calculated_total ?? null, item.checklist ? JSON.stringify(item.checklist) : null, item.is_pinned ? 1 : 0, item.paper_style ?? null, item.font_size ?? null, item.text_align ?? null, item.font_family ?? null, item.line_height ?? null, item.border_style ?? null, item.auto_sum ? 1 : 0]
     );
   }
 
@@ -578,8 +798,8 @@ async function backupDexieToSQLite(): Promise<void> {
     const cashBoxes = await db.cashBoxes.toArray();
     for (const item of cashBoxes) {
       await runSQLiteQuery(
-        `INSERT OR REPLACE INTO cash_boxes (id, name, code, box_type, opening_balance, is_default, is_active, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);`,
-        [item.id, item.name, item.code, item.box_type, item.opening_balance ?? 0, item.is_default ? 1 : 0, item.is_active ? 1 : 0, item.notes, item.created_at]
+        `INSERT OR REPLACE INTO cash_boxes (id, name, code, box_type, opening_balance, is_default, is_active, notes, assigned_user_id, sales_ceiling, remittance_ceiling, require_approval_above, cloud_id, updated_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+        [item.id, item.name, item.code, item.box_type, item.opening_balance ?? 0, item.is_default ? 1 : 0, item.is_active ? 1 : 0, item.notes, item.assigned_user_id ?? null, item.sales_ceiling ?? null, item.remittance_ceiling ?? null, item.require_approval_above ?? null, item.cloud_id ?? null, item.updated_at ?? null, item.created_at]
       );
     }
   }
@@ -589,8 +809,8 @@ async function backupDexieToSQLite(): Promise<void> {
     const transfers = await db.cashBoxTransfers.toArray();
     for (const item of transfers) {
       await runSQLiteQuery(
-        `INSERT OR REPLACE INTO cash_box_transfers (id, from_cash_box_id, to_cash_box_id, amount, notes, created_by, user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?);`,
-        [item.id, item.from_cash_box_id, item.to_cash_box_id, item.amount, item.notes, item.created_by, item.user_id, item.created_at]
+        `INSERT OR REPLACE INTO cash_box_transfers (id, from_cash_box_id, to_cash_box_id, amount, notes, created_by, user_id, voucher_number, approval_status, approved_by, approved_at, rejection_reason, cloud_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+        [item.id, item.from_cash_box_id, item.to_cash_box_id, item.amount, item.notes, item.created_by, item.user_id, item.voucher_number ?? null, item.approval_status ?? null, item.approved_by ?? null, item.approved_at ?? null, item.rejection_reason ?? null, item.cloud_id ?? null, item.created_at]
       );
     }
   }
@@ -600,8 +820,63 @@ async function backupDexieToSQLite(): Promise<void> {
     const users = await db.appUsers.toArray();
     for (const item of users) {
       await runSQLiteQuery(
-        `INSERT OR REPLACE INTO app_users (id, name, role, pin_hash, assigned_cash_box_id, can_switch_cash_box, can_transfer_between_boxes, can_settle_cash_box, is_active, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
-        [item.id, item.name, item.role, item.pin_hash, item.assigned_cash_box_id, item.can_switch_cash_box ? 1 : 0, item.can_transfer_between_boxes ? 1 : 0, item.can_settle_cash_box ? 1 : 0, item.is_active ? 1 : 0, item.created_at]
+        `INSERT OR REPLACE INTO app_users (id, name, username, google_email, role, role_template, action_permissions, pin_hash, password_hash, assigned_cash_box_id, can_switch_cash_box, can_transfer_between_boxes, can_settle_cash_box, assigned_sales_ceiling, assigned_remittance_ceiling, offline_stock_only, require_approval_for_vouchers, require_approval_for_transfers, workspace_id, cloud_id, is_active, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+        [item.id, item.name, item.username ?? null, item.google_email ?? null, item.role, item.role_template ?? null, item.action_permissions ? JSON.stringify(item.action_permissions) : null, item.pin_hash, item.password_hash ?? null, item.assigned_cash_box_id, item.can_switch_cash_box ? 1 : 0, item.can_transfer_between_boxes ? 1 : 0, item.can_settle_cash_box ? 1 : 0, item.assigned_sales_ceiling ?? null, item.assigned_remittance_ceiling ?? null, item.offline_stock_only ? 1 : 0, item.require_approval_for_vouchers !== false ? 1 : 0, item.require_approval_for_transfers !== false ? 1 : 0, item.workspace_id ?? null, item.cloud_id ?? null, item.is_active ? 1 : 0, item.created_at]
+      );
+    }
+  }
+
+  // Vouchers
+  if (db.vouchers) {
+    const vouchers = await db.vouchers.toArray();
+    for (const item of vouchers) {
+      await runSQLiteQuery(
+        `INSERT OR REPLACE INTO vouchers (id, voucher_number, voucher_type, target_type, party_name, party_id, party_phone, amount, cash_box_id, target_cash_box_id, payment_method, notes, user_id, user_name, approval_status, approved_by, approved_at, rejection_reason, affects_cash_box_directly, source_table, source_id, cloud_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+        [item.id, item.voucher_number, item.voucher_type, item.target_type, item.party_name, item.party_id ?? null, item.party_phone ?? null, item.amount, item.cash_box_id, item.target_cash_box_id ?? null, item.payment_method ?? null, item.notes ?? null, item.user_id ?? null, item.user_name ?? null, item.approval_status, item.approved_by ?? null, item.approved_at ?? null, item.rejection_reason ?? null, item.affects_cash_box_directly ? 1 : 0, item.source_table ?? null, item.source_id ?? null, item.cloud_id ?? null, item.created_at]
+      );
+    }
+  }
+
+  // Stock Transfers
+  if (db.stockTransfers) {
+    const stockTransfers = await db.stockTransfers.toArray();
+    for (const item of stockTransfers) {
+      await runSQLiteQuery(
+        `INSERT OR REPLACE INTO stock_transfers (id, transfer_number, product_id, product_name, quantity, from_location, to_location, from_user_id, to_user_id, to_user_name, notes, requested_by, user_id, approval_status, approved_by, approved_at, rejection_reason, cloud_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+        [item.id, item.transfer_number, item.product_id, item.product_name, item.quantity, item.from_location, item.to_location, item.from_user_id ?? null, item.to_user_id ?? null, item.to_user_name ?? null, item.notes ?? null, item.requested_by ?? null, item.user_id ?? null, item.approval_status, item.approved_by ?? null, item.approved_at ?? null, item.rejection_reason ?? null, item.cloud_id ?? null, item.created_at]
+      );
+    }
+  }
+
+  // Stock Allocations
+  if (db.stockAllocations) {
+    const allocs = await db.stockAllocations.toArray();
+    for (const item of allocs) {
+      await runSQLiteQuery(
+        `INSERT OR REPLACE INTO stock_allocations (id, user_id, user_name, product_id, product_name, allocated_quantity, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?);`,
+        [item.id, item.user_id, item.user_name ?? null, item.product_id, item.product_name ?? null, item.allocated_quantity, item.updated_at]
+      );
+    }
+  }
+
+  // Inventory Logs
+  if (db.inventoryLogs) {
+    const logs = await db.inventoryLogs.toArray();
+    for (const item of logs) {
+      await runSQLiteQuery(
+        `INSERT OR REPLACE INTO inventory_logs (id, product_id, product_name, old_quantity, new_quantity, change_amount, reason, type, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+        [item.id, item.product_id, item.product_name ?? null, item.old_quantity ?? null, item.new_quantity ?? null, item.change_amount, item.reason, item.type ?? null, item.notes ?? null, item.created_at]
+      );
+    }
+  }
+
+  // Sync Audit Log
+  if (db.syncAuditLog) {
+    const auditLogs = await db.syncAuditLog.toArray();
+    for (const item of auditLogs) {
+      await runSQLiteQuery(
+        `INSERT OR REPLACE INTO sync_audit_log (id, entityType, entityId, recordLabel, action, winnerSource, localUpdatedAt, cloudUpdatedAt, summary, previousSnapshot, winningSnapshot, sourceDeviceId, userName, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+        [item.id, item.entityType, item.entityId, item.recordLabel, item.action, item.winnerSource, item.localUpdatedAt ?? null, item.cloudUpdatedAt ?? null, item.summary, item.previousSnapshot ?? null, item.winningSnapshot ?? null, item.sourceDeviceId ?? null, item.userName ?? null, item.createdAt]
       );
     }
   }
@@ -627,17 +902,17 @@ function registerDexieSyncHooks(): void {
   // Products Sync
   db.products.hook('creating', (primaryKey, obj) => {
     runSQLiteQueryAsync(
-      `INSERT OR REPLACE INTO products (id, name, cost_price, sale_price, stock_quantity, category, barcode, unit, supplier_id, production_date, expiration_date) 
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
-      [primaryKey || obj.id, obj.name, obj.cost_price, obj.sale_price, obj.stock_quantity, obj.category, obj.barcode, obj.unit, obj.supplier_id, obj.production_date, obj.expiration_date]
+      `INSERT OR REPLACE INTO products (id, name, cost_price, sale_price, stock_quantity, category, barcode, unit, min_stock, min_stock_alert, supplier_id, production_date, expiration_date, cloud_id, source_device_id, updated_at) 
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+      [primaryKey || obj.id, obj.name, obj.cost_price, obj.sale_price, obj.stock_quantity, obj.category, obj.barcode, obj.unit, obj.min_stock ?? null, obj.min_stock_alert ?? null, obj.supplier_id, obj.production_date, obj.expiration_date, obj.cloud_id, obj.source_device_id ?? null, obj.updated_at]
     );
   });
   db.products.hook('updating', (modifications, primKey, obj) => {
     const merged = { ...obj, ...modifications };
     runSQLiteQueryAsync(
-      `UPDATE products SET name = ?, cost_price = ?, sale_price = ?, stock_quantity = ?, category = ?, barcode = ?, unit = ?, supplier_id = ?, production_date = ?, expiration_date = ? 
+      `UPDATE products SET name = ?, cost_price = ?, sale_price = ?, stock_quantity = ?, category = ?, barcode = ?, unit = ?, min_stock = ?, min_stock_alert = ?, supplier_id = ?, production_date = ?, expiration_date = ?, cloud_id = ?, source_device_id = ?, updated_at = ? 
        WHERE id = ?;`,
-      [merged.name, merged.cost_price, merged.sale_price, merged.stock_quantity, merged.category, merged.barcode, merged.unit, merged.supplier_id, merged.production_date, merged.expiration_date, primKey]
+      [merged.name, merged.cost_price, merged.sale_price, merged.stock_quantity, merged.category, merged.barcode, merged.unit, merged.min_stock ?? null, merged.min_stock_alert ?? null, merged.supplier_id, merged.production_date, merged.expiration_date, merged.cloud_id, merged.source_device_id ?? null, merged.updated_at, primKey]
     );
   });
   db.products.hook('deleting', (primKey) => {
@@ -646,11 +921,11 @@ function registerDexieSyncHooks(): void {
 
   // Customers Sync
   db.customers.hook('creating', (primKey, obj) => {
-    runSQLiteQueryAsync(`INSERT OR REPLACE INTO customers (id, name, phone, balance) VALUES (?, ?, ?, ?);`, [primKey || obj.id, obj.name, obj.phone, obj.balance]);
+    runSQLiteQueryAsync(`INSERT OR REPLACE INTO customers (id, name, phone, balance, address, notes, cloud_id, source_device_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);`, [primKey || obj.id, obj.name, obj.phone, obj.balance, obj.address ?? null, obj.notes ?? null, obj.cloud_id, obj.source_device_id ?? null, obj.updated_at]);
   });
   db.customers.hook('updating', (modifications, primKey, obj) => {
     const merged = { ...obj, ...modifications };
-    runSQLiteQueryAsync(`UPDATE customers SET name = ?, phone = ?, balance = ? WHERE id = ?;`, [merged.name, merged.phone, merged.balance, primKey]);
+    runSQLiteQueryAsync(`UPDATE customers SET name = ?, phone = ?, balance = ?, address = ?, notes = ?, cloud_id = ?, source_device_id = ?, updated_at = ? WHERE id = ?;`, [merged.name, merged.phone, merged.balance, merged.address ?? null, merged.notes ?? null, merged.cloud_id, merged.source_device_id ?? null, merged.updated_at, primKey]);
   });
   db.customers.hook('deleting', (primKey) => {
     runSQLiteQueryAsync(`DELETE FROM customers WHERE id = ?;`, [primKey]);
@@ -658,11 +933,11 @@ function registerDexieSyncHooks(): void {
 
   // Suppliers Sync
   db.suppliers.hook('creating', (primKey, obj) => {
-    runSQLiteQueryAsync(`INSERT OR REPLACE INTO suppliers (id, name, phone, balance) VALUES (?, ?, ?, ?);`, [primKey || obj.id, obj.name, obj.phone, obj.balance]);
+    runSQLiteQueryAsync(`INSERT OR REPLACE INTO suppliers (id, name, phone, balance, company, notes) VALUES (?, ?, ?, ?, ?, ?);`, [primKey || obj.id, obj.name, obj.phone, obj.balance, obj.company ?? null, obj.notes ?? null]);
   });
   db.suppliers.hook('updating', (modifications, primKey, obj) => {
     const merged = { ...obj, ...modifications };
-    runSQLiteQueryAsync(`UPDATE suppliers SET name = ?, phone = ?, balance = ? WHERE id = ?;`, [merged.name, merged.phone, merged.balance, primKey]);
+    runSQLiteQueryAsync(`UPDATE suppliers SET name = ?, phone = ?, balance = ?, company = ?, notes = ? WHERE id = ?;`, [merged.name, merged.phone, merged.balance, merged.company ?? null, merged.notes ?? null, primKey]);
   });
   db.suppliers.hook('deleting', (primKey) => {
     runSQLiteQueryAsync(`DELETE FROM suppliers WHERE id = ?;`, [primKey]);
@@ -800,15 +1075,15 @@ function registerDexieSyncHooks(): void {
   if (db.cashBoxes) {
     db.cashBoxes.hook('creating', (primKey, obj) => {
       runSQLiteQueryAsync(
-        `INSERT OR REPLACE INTO cash_boxes (id, name, code, box_type, opening_balance, is_default, is_active, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);`,
-        [primKey || obj.id, obj.name, obj.code, obj.box_type, obj.opening_balance ?? 0, obj.is_default ? 1 : 0, obj.is_active ? 1 : 0, obj.notes, obj.created_at]
+        `INSERT OR REPLACE INTO cash_boxes (id, name, code, box_type, opening_balance, is_default, is_active, notes, assigned_user_id, sales_ceiling, remittance_ceiling, require_approval_above, cloud_id, updated_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+        [primKey || obj.id, obj.name, obj.code, obj.box_type, obj.opening_balance ?? 0, obj.is_default ? 1 : 0, obj.is_active ? 1 : 0, obj.notes, obj.assigned_user_id ?? null, obj.sales_ceiling ?? null, obj.remittance_ceiling ?? null, obj.require_approval_above ?? null, obj.cloud_id ?? null, obj.updated_at ?? null, obj.created_at]
       );
     });
     db.cashBoxes.hook('updating', (modifications, primKey, obj) => {
       const merged = { ...obj, ...modifications };
       runSQLiteQueryAsync(
-        `UPDATE cash_boxes SET name = ?, code = ?, box_type = ?, opening_balance = ?, is_default = ?, is_active = ?, notes = ?, created_at = ? WHERE id = ?;`,
-        [merged.name, merged.code, merged.box_type, merged.opening_balance ?? 0, merged.is_default ? 1 : 0, merged.is_active ? 1 : 0, merged.notes, merged.created_at, primKey]
+        `UPDATE cash_boxes SET name = ?, code = ?, box_type = ?, opening_balance = ?, is_default = ?, is_active = ?, notes = ?, assigned_user_id = ?, sales_ceiling = ?, remittance_ceiling = ?, require_approval_above = ?, cloud_id = ?, updated_at = ?, created_at = ? WHERE id = ?;`,
+        [merged.name, merged.code, merged.box_type, merged.opening_balance ?? 0, merged.is_default ? 1 : 0, merged.is_active ? 1 : 0, merged.notes, merged.assigned_user_id ?? null, merged.sales_ceiling ?? null, merged.remittance_ceiling ?? null, merged.require_approval_above ?? null, merged.cloud_id ?? null, merged.updated_at ?? null, merged.created_at, primKey]
       );
     });
     db.cashBoxes.hook('deleting', (primKey) => {
@@ -820,15 +1095,15 @@ function registerDexieSyncHooks(): void {
   if (db.cashBoxTransfers) {
     db.cashBoxTransfers.hook('creating', (primKey, obj) => {
       runSQLiteQueryAsync(
-        `INSERT OR REPLACE INTO cash_box_transfers (id, from_cash_box_id, to_cash_box_id, amount, notes, created_by, user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?);`,
-        [primKey || obj.id, obj.from_cash_box_id, obj.to_cash_box_id, obj.amount, obj.notes, obj.created_by, obj.user_id, obj.created_at]
+        `INSERT OR REPLACE INTO cash_box_transfers (id, from_cash_box_id, to_cash_box_id, amount, notes, created_by, user_id, voucher_number, approval_status, approved_by, approved_at, rejection_reason, cloud_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+        [primKey || obj.id, obj.from_cash_box_id, obj.to_cash_box_id, obj.amount, obj.notes, obj.created_by, obj.user_id, obj.voucher_number ?? null, obj.approval_status ?? null, obj.approved_by ?? null, obj.approved_at ?? null, obj.rejection_reason ?? null, obj.cloud_id ?? null, obj.created_at]
       );
     });
     db.cashBoxTransfers.hook('updating', (modifications, primKey, obj) => {
       const merged = { ...obj, ...modifications };
       runSQLiteQueryAsync(
-        `UPDATE cash_box_transfers SET from_cash_box_id = ?, to_cash_box_id = ?, amount = ?, notes = ?, created_by = ?, user_id = ?, created_at = ? WHERE id = ?;`,
-        [merged.from_cash_box_id, merged.to_cash_box_id, merged.amount, merged.notes, merged.created_by, merged.user_id, merged.created_at, primKey]
+        `UPDATE cash_box_transfers SET from_cash_box_id = ?, to_cash_box_id = ?, amount = ?, notes = ?, created_by = ?, user_id = ?, voucher_number = ?, approval_status = ?, approved_by = ?, approved_at = ?, rejection_reason = ?, cloud_id = ?, created_at = ? WHERE id = ?;`,
+        [merged.from_cash_box_id, merged.to_cash_box_id, merged.amount, merged.notes, merged.created_by, merged.user_id, merged.voucher_number ?? null, merged.approval_status ?? null, merged.approved_by ?? null, merged.approved_at ?? null, merged.rejection_reason ?? null, merged.cloud_id ?? null, merged.created_at, primKey]
       );
     });
     db.cashBoxTransfers.hook('deleting', (primKey) => {
@@ -840,15 +1115,15 @@ function registerDexieSyncHooks(): void {
   if (db.appUsers) {
     db.appUsers.hook('creating', (primKey, obj) => {
       runSQLiteQueryAsync(
-        `INSERT OR REPLACE INTO app_users (id, name, role, pin_hash, assigned_cash_box_id, can_switch_cash_box, can_transfer_between_boxes, can_settle_cash_box, is_active, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
-        [primKey || obj.id, obj.name, obj.role, obj.pin_hash, obj.assigned_cash_box_id, obj.can_switch_cash_box ? 1 : 0, obj.can_transfer_between_boxes ? 1 : 0, obj.can_settle_cash_box ? 1 : 0, obj.is_active ? 1 : 0, obj.created_at]
+        `INSERT OR REPLACE INTO app_users (id, name, username, google_email, role, role_template, action_permissions, pin_hash, password_hash, assigned_cash_box_id, can_switch_cash_box, can_transfer_between_boxes, can_settle_cash_box, assigned_sales_ceiling, assigned_remittance_ceiling, offline_stock_only, require_approval_for_vouchers, require_approval_for_transfers, workspace_id, cloud_id, is_active, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+        [primKey || obj.id, obj.name, obj.username ?? null, obj.google_email ?? null, obj.role, obj.role_template ?? null, obj.action_permissions ? JSON.stringify(obj.action_permissions) : null, obj.pin_hash, obj.password_hash ?? null, obj.assigned_cash_box_id, obj.can_switch_cash_box ? 1 : 0, obj.can_transfer_between_boxes ? 1 : 0, obj.can_settle_cash_box ? 1 : 0, obj.assigned_sales_ceiling ?? null, obj.assigned_remittance_ceiling ?? null, obj.offline_stock_only ? 1 : 0, obj.require_approval_for_vouchers !== false ? 1 : 0, obj.require_approval_for_transfers !== false ? 1 : 0, obj.workspace_id ?? null, obj.cloud_id ?? null, obj.is_active ? 1 : 0, obj.created_at]
       );
     });
     db.appUsers.hook('updating', (modifications, primKey, obj) => {
       const merged = { ...obj, ...modifications };
       runSQLiteQueryAsync(
-        `UPDATE app_users SET name = ?, role = ?, pin_hash = ?, assigned_cash_box_id = ?, can_switch_cash_box = ?, can_transfer_between_boxes = ?, can_settle_cash_box = ?, is_active = ?, created_at = ? WHERE id = ?;`,
-        [merged.name, merged.role, merged.pin_hash, merged.assigned_cash_box_id, merged.can_switch_cash_box ? 1 : 0, merged.can_transfer_between_boxes ? 1 : 0, merged.can_settle_cash_box ? 1 : 0, merged.is_active ? 1 : 0, merged.created_at, primKey]
+        `UPDATE app_users SET name = ?, username = ?, google_email = ?, role = ?, role_template = ?, action_permissions = ?, pin_hash = ?, password_hash = ?, assigned_cash_box_id = ?, can_switch_cash_box = ?, can_transfer_between_boxes = ?, can_settle_cash_box = ?, assigned_sales_ceiling = ?, assigned_remittance_ceiling = ?, offline_stock_only = ?, require_approval_for_vouchers = ?, require_approval_for_transfers = ?, workspace_id = ?, cloud_id = ?, is_active = ?, created_at = ? WHERE id = ?;`,
+        [merged.name, merged.username ?? null, merged.google_email ?? null, merged.role, merged.role_template ?? null, merged.action_permissions ? JSON.stringify(merged.action_permissions) : null, merged.pin_hash, merged.password_hash ?? null, merged.assigned_cash_box_id, merged.can_switch_cash_box ? 1 : 0, merged.can_transfer_between_boxes ? 1 : 0, merged.can_settle_cash_box ? 1 : 0, merged.assigned_sales_ceiling ?? null, merged.assigned_remittance_ceiling ?? null, merged.offline_stock_only ? 1 : 0, merged.require_approval_for_vouchers !== false ? 1 : 0, merged.require_approval_for_transfers !== false ? 1 : 0, merged.workspace_id ?? null, merged.cloud_id ?? null, merged.is_active ? 1 : 0, merged.created_at, primKey]
       );
     });
     db.appUsers.hook('deleting', (primKey) => {
@@ -856,13 +1131,105 @@ function registerDexieSyncHooks(): void {
     });
   }
 
+  // Vouchers Sync
+  if (db.vouchers) {
+    db.vouchers.hook('creating', (primKey, obj) => {
+      runSQLiteQueryAsync(
+        `INSERT OR REPLACE INTO vouchers (id, voucher_number, voucher_type, target_type, party_name, party_id, party_phone, amount, cash_box_id, target_cash_box_id, payment_method, notes, user_id, user_name, approval_status, approved_by, approved_at, rejection_reason, affects_cash_box_directly, source_table, source_id, cloud_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+        [primKey || obj.id, obj.voucher_number, obj.voucher_type, obj.target_type, obj.party_name, obj.party_id ?? null, obj.party_phone ?? null, obj.amount, obj.cash_box_id, obj.target_cash_box_id ?? null, obj.payment_method ?? null, obj.notes ?? null, obj.user_id ?? null, obj.user_name ?? null, obj.approval_status, obj.approved_by ?? null, obj.approved_at ?? null, obj.rejection_reason ?? null, obj.affects_cash_box_directly ? 1 : 0, obj.source_table ?? null, obj.source_id ?? null, obj.cloud_id ?? null, obj.created_at]
+      );
+    });
+    db.vouchers.hook('updating', (modifications, primKey, obj) => {
+      const merged = { ...obj, ...modifications };
+      runSQLiteQueryAsync(
+        `UPDATE vouchers SET voucher_number = ?, voucher_type = ?, target_type = ?, party_name = ?, party_id = ?, party_phone = ?, amount = ?, cash_box_id = ?, target_cash_box_id = ?, payment_method = ?, notes = ?, user_id = ?, user_name = ?, approval_status = ?, approved_by = ?, approved_at = ?, rejection_reason = ?, affects_cash_box_directly = ?, source_table = ?, source_id = ?, cloud_id = ?, created_at = ? WHERE id = ?;`,
+        [merged.voucher_number, merged.voucher_type, merged.target_type, merged.party_name, merged.party_id ?? null, merged.party_phone ?? null, merged.amount, merged.cash_box_id, merged.target_cash_box_id ?? null, merged.payment_method ?? null, merged.notes ?? null, merged.user_id ?? null, merged.user_name ?? null, merged.approval_status, merged.approved_by ?? null, merged.approved_at ?? null, merged.rejection_reason ?? null, merged.affects_cash_box_directly ? 1 : 0, merged.source_table ?? null, merged.source_id ?? null, merged.cloud_id ?? null, merged.created_at, primKey]
+      );
+    });
+    db.vouchers.hook('deleting', (primKey) => {
+      runSQLiteQueryAsync(`DELETE FROM vouchers WHERE id = ?;`, [primKey]);
+    });
+  }
+
+  // Stock Transfers Sync
+  if (db.stockTransfers) {
+    db.stockTransfers.hook('creating', (primKey, obj) => {
+      runSQLiteQueryAsync(
+        `INSERT OR REPLACE INTO stock_transfers (id, transfer_number, product_id, product_name, quantity, from_location, to_location, from_user_id, to_user_id, to_user_name, notes, requested_by, user_id, approval_status, approved_by, approved_at, rejection_reason, cloud_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+        [primKey || obj.id, obj.transfer_number, obj.product_id, obj.product_name, obj.quantity, obj.from_location, obj.to_location, obj.from_user_id ?? null, obj.to_user_id ?? null, obj.to_user_name ?? null, obj.notes ?? null, obj.requested_by ?? null, obj.user_id ?? null, obj.approval_status, obj.approved_by ?? null, obj.approved_at ?? null, obj.rejection_reason ?? null, obj.cloud_id ?? null, obj.created_at]
+      );
+    });
+    db.stockTransfers.hook('updating', (modifications, primKey, obj) => {
+      const merged = { ...obj, ...modifications };
+      runSQLiteQueryAsync(
+        `UPDATE stock_transfers SET transfer_number = ?, product_id = ?, product_name = ?, quantity = ?, from_location = ?, to_location = ?, from_user_id = ?, to_user_id = ?, to_user_name = ?, notes = ?, requested_by = ?, user_id = ?, approval_status = ?, approved_by = ?, approved_at = ?, rejection_reason = ?, cloud_id = ?, created_at = ? WHERE id = ?;`,
+        [merged.transfer_number, merged.product_id, merged.product_name, merged.quantity, merged.from_location, merged.to_location, merged.from_user_id ?? null, merged.to_user_id ?? null, merged.to_user_name ?? null, merged.notes ?? null, merged.requested_by ?? null, merged.user_id ?? null, merged.approval_status, merged.approved_by ?? null, merged.approved_at ?? null, merged.rejection_reason ?? null, merged.cloud_id ?? null, merged.created_at, primKey]
+      );
+    });
+    db.stockTransfers.hook('deleting', (primKey) => {
+      runSQLiteQueryAsync(`DELETE FROM stock_transfers WHERE id = ?;`, [primKey]);
+    });
+  }
+
+  // Stock Allocations Sync
+  if (db.stockAllocations) {
+    db.stockAllocations.hook('creating', (primKey, obj) => {
+      runSQLiteQueryAsync(
+        `INSERT OR REPLACE INTO stock_allocations (id, user_id, user_name, product_id, product_name, allocated_quantity, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?);`,
+        [primKey || obj.id, obj.user_id, obj.user_name ?? null, obj.product_id, obj.product_name ?? null, obj.allocated_quantity, obj.updated_at]
+      );
+    });
+    db.stockAllocations.hook('updating', (modifications, primKey, obj) => {
+      const merged = { ...obj, ...modifications };
+      runSQLiteQueryAsync(
+        `UPDATE stock_allocations SET user_id = ?, user_name = ?, product_id = ?, product_name = ?, allocated_quantity = ?, updated_at = ? WHERE id = ?;`,
+        [merged.user_id, merged.user_name ?? null, merged.product_id, merged.product_name ?? null, merged.allocated_quantity, merged.updated_at, primKey]
+      );
+    });
+    db.stockAllocations.hook('deleting', (primKey) => {
+      runSQLiteQueryAsync(`DELETE FROM stock_allocations WHERE id = ?;`, [primKey]);
+    });
+  }
+
+  // Inventory Logs Sync
+  if (db.inventoryLogs) {
+    db.inventoryLogs.hook('creating', (primKey, obj) => {
+      runSQLiteQueryAsync(
+        `INSERT OR REPLACE INTO inventory_logs (id, product_id, product_name, old_quantity, new_quantity, change_amount, reason, type, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+        [primKey || obj.id, obj.product_id, obj.product_name ?? null, obj.old_quantity ?? null, obj.new_quantity ?? null, obj.change_amount, obj.reason, obj.type ?? null, obj.notes ?? null, obj.created_at]
+      );
+    });
+    db.inventoryLogs.hook('deleting', (primKey) => {
+      runSQLiteQueryAsync(`DELETE FROM inventory_logs WHERE id = ?;`, [primKey]);
+    });
+  }
+
+  // Sync Audit Log Sync
+  if (db.syncAuditLog) {
+    db.syncAuditLog.hook('creating', (primKey, obj) => {
+      runSQLiteQueryAsync(
+        `INSERT OR REPLACE INTO sync_audit_log (id, entityType, entityId, recordLabel, action, winnerSource, localUpdatedAt, cloudUpdatedAt, summary, previousSnapshot, winningSnapshot, sourceDeviceId, userName, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+        [primKey || obj.id, obj.entityType, obj.entityId, obj.recordLabel, obj.action, obj.winnerSource, obj.localUpdatedAt ?? null, obj.cloudUpdatedAt ?? null, obj.summary, obj.previousSnapshot ?? null, obj.winningSnapshot ?? null, obj.sourceDeviceId ?? null, obj.userName ?? null, obj.createdAt]
+      );
+    });
+    db.syncAuditLog.hook('deleting', (primKey) => {
+      runSQLiteQueryAsync(`DELETE FROM sync_audit_log WHERE id = ?;`, [primKey]);
+    });
+  }
+
   // Notes Sync
   db.notes.hook('creating', (primKey, obj) => {
-    runSQLiteQueryAsync(`INSERT OR REPLACE INTO notes (id, title, content, created_at, reminder_date, is_completed, priority) VALUES (?, ?, ?, ?, ?, ?, ?);`, [primKey || obj.id, obj.title, obj.content, obj.created_at, obj.reminder_date, obj.is_completed ? 1 : 0, obj.priority]);
+    runSQLiteQueryAsync(
+      `INSERT OR REPLACE INTO notes (id, title, content, created_at, reminder_date, is_completed, priority, category, color_tag, calculated_total, checklist, is_pinned, paper_style, font_size, text_align, font_family, line_height, border_style, auto_sum) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+      [primKey || obj.id, obj.title, obj.content, obj.created_at, obj.reminder_date, obj.is_completed ? 1 : 0, obj.priority, obj.category ?? null, obj.color_tag ?? null, obj.calculated_total ?? null, obj.checklist ? JSON.stringify(obj.checklist) : null, obj.is_pinned ? 1 : 0, obj.paper_style ?? null, obj.font_size ?? null, obj.text_align ?? null, obj.font_family ?? null, obj.line_height ?? null, obj.border_style ?? null, obj.auto_sum ? 1 : 0]
+    );
   });
   db.notes.hook('updating', (modifications, primKey, obj) => {
     const merged = { ...obj, ...modifications };
-    runSQLiteQueryAsync(`UPDATE notes SET title = ?, content = ?, created_at = ?, reminder_date = ?, is_completed = ?, priority = ? WHERE id = ?;`, [merged.title, merged.content, merged.created_at, merged.reminder_date, merged.is_completed ? 1 : 0, merged.priority, primKey]);
+    runSQLiteQueryAsync(
+      `UPDATE notes SET title = ?, content = ?, created_at = ?, reminder_date = ?, is_completed = ?, priority = ?, category = ?, color_tag = ?, calculated_total = ?, checklist = ?, is_pinned = ?, paper_style = ?, font_size = ?, text_align = ?, font_family = ?, line_height = ?, border_style = ?, auto_sum = ? WHERE id = ?;`,
+      [merged.title, merged.content, merged.created_at, merged.reminder_date, merged.is_completed ? 1 : 0, merged.priority, merged.category ?? null, merged.color_tag ?? null, merged.calculated_total ?? null, merged.checklist ? JSON.stringify(merged.checklist) : null, merged.is_pinned ? 1 : 0, merged.paper_style ?? null, merged.font_size ?? null, merged.text_align ?? null, merged.font_family ?? null, merged.line_height ?? null, merged.border_style ?? null, merged.auto_sum ? 1 : 0, primKey]
+    );
   });
   db.notes.hook('deleting', (primKey) => {
     runSQLiteQueryAsync(`DELETE FROM notes WHERE id = ?;`, [primKey]);
@@ -901,4 +1268,25 @@ function runSQLiteQueryAsync(statement: string, params: any[]): void {
   sqliteDb.run(statement, params).catch((err: any) => {
     console.error('Async SQLite query execution error:', statement, err);
   });
+}
+
+/**
+ * Clears all mirrored business tables in Native SQLite on Factory Reset so deleted data cannot resurrect from SQLite cache.
+ */
+export async function clearSQLiteDatabase(): Promise<void> {
+  if (!Capacitor.isNativePlatform() || !sqliteDb) return;
+  const tables = [
+    'products', 'customers', 'suppliers', 'sales', 'sale_items',
+    'debts', 'supplier_payments', 'cash_withdrawals', 'notes',
+    'sales_settlements', 'expenses', 'sale_refunds', 'cash_boxes',
+    'cash_box_transfers', 'app_users', 'vouchers', 'stock_transfers',
+    'stock_allocations', 'inventory_logs', 'sync_audit_log'
+  ];
+  for (const t of tables) {
+    try {
+      await sqliteDb.run(`DELETE FROM ${t};`, []);
+    } catch (err) {
+      console.warn(`Failed to clear SQLite table ${t}:`, err);
+    }
+  }
 }

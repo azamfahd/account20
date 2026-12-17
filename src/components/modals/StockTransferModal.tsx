@@ -285,3 +285,5 @@ export const StockTransferModal: React.FC<StockTransferModalProps> = ({
     </div>
   );
 };
+
+export default StockTransferModal;

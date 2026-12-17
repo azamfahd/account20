@@ -1,15 +1,42 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\.\\-]+$');
+    }
+
+    function isValidEmailDocId(emailId) {
+      return emailId is string && emailId.size() >= 3 && emailId.size() <= 160 && emailId.matches('^[^/\\s]+@[^/\\s]+$');
+    }
+
     function isSignedIn() {
       return request.auth != null;
     }
 
-    function isOwner() {
+    function isVerifiedEmailUser() {
       return isSignedIn()
         && ('email' in request.auth.token)
-        && request.auth.token.email.lower() == 'azamfahd25@gmail.com'
+        && request.auth.token.email is string
         && request.auth.token.email_verified == true;
+    }
+
+    function isOwner() {
+      return isVerifiedEmailUser()
+        && request.auth.token.email.lower() == 'azamfahd25@gmail.com';
     }
 
     function isWorkspaceOwner(workspaceId) {
@@ -25,11 +52,93 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.isActive == true;
     }
 
+    // Verified active workspace member explicitly registered in member_uids/{uid}
+    function isWorkspaceMember(workspaceId) {
+      return isWorkspaceOwner(workspaceId) || (
+        isSignedIn()
+        && isActiveWorkspace(workspaceId)
+        && exists(/databases/$(database)/documents/workspaces/$(workspaceId)/member_uids/$(request.auth.uid))
+        && get(/databases/$(database)/documents/workspaces/$(workspaceId)/member_uids/$(request.auth.uid)).data.isActive == true
+      );
+    }
+
+    // Owner-approved (or pre-authorized) active linked device bound strictly to caller's UID
     function isActiveLinkedDevice(workspaceId, devId) {
-      return devId is string
+      return isSignedIn()
+        && devId is string
         && devId.size() >= 6
+        && devId.size() <= 128
         && exists(/databases/$(database)/documents/workspaces/$(workspaceId)/linked_devices/$(devId))
-        && get(/databases/$(database)/documents/workspaces/$(workspaceId)/linked_devices/$(devId)).data.isBlocked != true;
+        && get(/databases/$(database)/documents/workspaces/$(workspaceId)/linked_devices/$(devId)).data.isApproved == true
+        && get(/databases/$(database)/documents/workspaces/$(workspaceId)/linked_devices/$(devId)).data.isBlocked != true
+        && get(/databases/$(database)/documents/workspaces/$(workspaceId)/linked_devices/$(devId)).data.authorizedUid == request.auth.uid;
+    }
+
+    function hasAuthorizedEmailInvite(workspaceId) {
+      return isVerifiedEmailUser()
+        && exists(/databases/$(database)/documents/workspaces/$(workspaceId)/authorized_emails/$(request.auth.token.email.lower()))
+        && get(/databases/$(database)/documents/workspaces/$(workspaceId)/authorized_emails/$(request.auth.token.email.lower())).data.isActive == true;
+    }
+
+    function authorizedEmailDoc(workspaceId) {
+      return get(/databases/$(database)/documents/workspaces/$(workspaceId)/authorized_emails/$(request.auth.token.email.lower())).data;
+    }
+
+    function isValidActivationRequest(data, deviceId) {
+      return data.id == deviceId
+        && data.deviceId == deviceId
+        && data.storeName is string && data.storeName.size() >= 1 && data.storeName.size() <= 160
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
+        && data.requestedAt is string && data.requestedAt.size() <= 64
+        && data.status in ['pending', 'approved', 'rejected']
+        && (!('requesterUid' in data) || (data.requesterUid is string && data.requesterUid.size() <= 128))
+        && (!('requesterEmail' in data) || (data.requesterEmail is string && data.requesterEmail.size() <= 160));
+    }
+
+    function isValidWorkspaceDirectory(data, workspaceCode) {
+      return data.workspaceCode == workspaceCode
+        && data.workspaceId is string && isValidId(data.workspaceId)
+        && data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128
+        && data.storeName is string && data.storeName.size() >= 1 && data.storeName.size() <= 160
+        && data.isActive is bool
+        && !('ownerEmail' in data)
+        && !('licenseKey' in data)
+        && !('phone' in data);
+    }
+
+    function isValidWorkspace(data, workspaceId) {
+      return data.workspaceId == workspaceId
+        && data.workspaceCode is string && data.workspaceCode.size() >= 4 && data.workspaceCode.size() <= 32
+        && data.storeName is string && data.storeName.size() >= 1 && data.storeName.size() <= 160
+        && data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128
+        && data.isActive is bool;
+    }
+
+    function isValidJoinRequest(data, requesterUid) {
+      return data.requesterUid == requesterUid
+        && data.deviceId is string && data.deviceId.size() >= 6 && data.deviceId.size() <= 128
+        && data.requestedUsername is string && data.requestedUsername.size() >= 1 && data.requestedUsername.size() <= 80
+        && data.status in ['pending', 'approved', 'rejected']
+        && data.requestedAt is string && data.requestedAt.size() <= 64
+        && (!('requesterEmail' in data) || (data.requesterEmail is string && data.requesterEmail.size() <= 160))
+        && (!('requesterName' in data) || (data.requesterName is string && data.requesterName.size() <= 120))
+        && !('password' in data)
+        && !('pin' in data)
+        && !('passwordHash' in data)
+        && !('pinHash' in data);
+    }
+
+    function isValidLinkedDevice(data, deviceId) {
+      return data.deviceId == deviceId
+        && data.authorizedUid is string && data.authorizedUid.size() >= 1 && data.authorizedUid.size() <= 128
+        && data.subUserId is string && data.subUserId.size() >= 1 && data.subUserId.size() <= 128
+        && data.isApproved is bool
+        && data.isBlocked is bool;
+    }
+
+    function isValidLedgerEntry(data) {
+      return data.created_at is string && data.created_at.size() >= 4 && data.created_at.size() <= 64
+        && (!('sourceDeviceId' in data) || (data.sourceDeviceId is string && data.sourceDeviceId.size() >= 6 && data.sourceDeviceId.size() <= 128));
     }
 
     // Application global version configuration: public read, Owner-only write
@@ -46,125 +155,277 @@ service cloud.firestore {
 
     // Google user profiles: user manages own profile without elevating isOwner
     match /user_profiles/{userId} {
-      allow read: if isOwner() || (isSignedIn() && request.auth.uid == userId);
+      allow get: if isOwner() || (isSignedIn() && request.auth.uid == userId);
+      allow list: if isOwner();
       allow create, update: if isSignedIn()
+        && isValidId(userId)
         && request.auth.uid == userId
-        && (!('isOwner' in request.resource.data) || request.resource.data.isOwner == isOwner())
-        && (!('role' in request.resource.data) || request.resource.data.role == (isOwner() ? 'owner' : 'user'));
+        && (!('isOwner' in incoming()) || incoming().isOwner == isOwner())
+        && (!('role' in incoming()) || incoming().role == (isOwner() ? 'owner' : 'user'))
+        && (
+          !('email' in incoming())
+          || incoming().email == ''
+          || (
+            isVerifiedEmailUser()
+            && incoming().email is string
+            && incoming().email.lower() == request.auth.token.email.lower()
+          )
+        )
+        && (!('email' in incoming()) || !(incoming().email is string) || incoming().email.lower() != 'azamfahd25@gmail.com' || isOwner());
       allow delete: if isOwner();
     }
 
-    // Device activation requests: single doc lookup by deviceId for client, listing & approval strictly Owner-only
+    // Device activation requests: strictly requires Firebase Auth; requester can read/submit/delete ONLY their own doc; listing & approval Owner-only
     match /activation_requests/{deviceId} {
-      allow get: if true;
+      allow get: if isOwner() || (
+        isSignedIn()
+        && isValidId(deviceId)
+        && (resource == null || existing().requesterUid == request.auth.uid)
+      );
       allow list: if isOwner();
-      allow create, update: if isOwner() || (
-        (resource == null || resource.data.status != 'approved')
-        && request.resource.data.deviceId == deviceId
-        && request.resource.data.status == 'pending'
-        && !('licenseKey' in request.resource.data)
-        && !('approvedAt' in request.resource.data)
-        && !('durationDays' in request.resource.data)
+      allow create: if isOwner() || (
+        isSignedIn()
+        && isValidId(deviceId)
+        && isValidActivationRequest(incoming(), deviceId)
+        && incoming().requesterUid == request.auth.uid
+        && incoming().status == 'pending'
+        && !('licenseKey' in incoming())
+        && !('approvedAt' in incoming())
+        && !('durationDays' in incoming())
+      );
+      allow update: if isOwner() || (
+        isSignedIn()
+        && isValidId(deviceId)
+        && existing().requesterUid == request.auth.uid
+        && existing().status != 'approved'
+        && isValidActivationRequest(incoming(), deviceId)
+        && incoming().requesterUid == existing().requesterUid
+        && incoming().status == 'pending'
+        && !('licenseKey' in incoming())
+        && !('approvedAt' in incoming())
+        && !('durationDays' in incoming())
       );
       allow delete: if isOwner() || (
-        resource.data.deviceId == deviceId
-        && resource.data.status in ['pending', 'rejected']
+        isSignedIn()
+        && isValidId(deviceId)
+        && existing().requesterUid == request.auth.uid
+        && existing().deviceId == deviceId
+        && existing().status in ['pending', 'rejected']
       );
     }
 
-    // Public workspace lookup pointer keyed by short workspaceCode (no secrets stored here)
+    // Workspace code lookup pointer (requires Auth; contains no PII/secrets)
     match /workspace_directory/{workspaceCode} {
-      allow get: if true;
+      allow get: if isSignedIn() && isValidId(workspaceCode);
       allow list: if isOwner();
-      allow create, update: if isSignedIn()
-        && request.resource.data.workspaceId is string
-        && request.resource.data.ownerUid == request.auth.uid
-        && (resource == null || resource.data.ownerUid == request.auth.uid || isOwner());
-      allow delete: if isOwner() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+      allow create: if isSignedIn()
+        && isValidId(workspaceCode)
+        && isValidWorkspaceDirectory(incoming(), workspaceCode)
+        && incoming().ownerUid == request.auth.uid;
+      allow update: if isOwner() || (
+        isSignedIn()
+        && isValidId(workspaceCode)
+        && isValidWorkspaceDirectory(incoming(), workspaceCode)
+        && existing().ownerUid == request.auth.uid
+        && incoming().ownerUid == existing().ownerUid
+      );
+      allow delete: if isOwner() || (
+        isSignedIn()
+        && isValidId(workspaceCode)
+        && existing().ownerUid == request.auth.uid
+      );
     }
 
-    // Subscriber activated workspace and subcollections
+    // Subscriber activated workspace and strictly access-controlled subcollections
     match /workspaces/{workspaceId} {
-      allow get: if isWorkspaceOwner(workspaceId) || (
-        resource.data.isActive == true
+      allow get: if isWorkspaceOwner(workspaceId) || isWorkspaceMember(workspaceId);
+      allow list: if isOwner() || (isSignedIn() && existing().ownerUid == request.auth.uid);
+      allow create: if isSignedIn()
+        && isValidId(workspaceId)
+        && isValidWorkspace(incoming(), workspaceId)
+        && incoming().ownerUid == request.auth.uid;
+      allow update: if isWorkspaceOwner(workspaceId)
+        && isValidWorkspace(incoming(), workspaceId)
+        && incoming().ownerUid == existing().ownerUid;
+      allow delete: if isOwner() || (
+        isSignedIn()
+        && isValidId(workspaceId)
+        && existing().ownerUid == request.auth.uid
       );
-      allow list: if isOwner() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
-      allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
-      allow update: if isWorkspaceOwner(workspaceId);
-      allow delete: if isOwner() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
 
-      // Sub-users: block collection listing/enumeration; allow exact-doc lookup when workspace is active; block plaintext secrets
-      match /sub_users/{subUserId} {
-        allow get: if isWorkspaceOwner(workspaceId) || isActiveWorkspace(workspaceId);
+      // Owner-invited employee Google emails (zero-wait self-claim for explicitly invited staff only)
+      match /authorized_emails/{memberEmail} {
+        allow get: if isWorkspaceOwner(workspaceId) || (
+          isVerifiedEmailUser()
+          && isValidEmailDocId(memberEmail)
+          && request.auth.token.email.lower() == memberEmail
+        );
+        allow list, create, update, delete: if isWorkspaceOwner(workspaceId);
+      }
+
+      // Authorized UID memberships (Owner-managed, or self-claimed ONLY via active owner-issued authorized_emails entry)
+      match /member_uids/{memberUid} {
+        allow get: if isWorkspaceOwner(workspaceId) || (
+          isSignedIn()
+          && isValidId(memberUid)
+          && request.auth.uid == memberUid
+        );
         allow list: if isWorkspaceOwner(workspaceId);
-        allow create, update: if isWorkspaceOwner(workspaceId)
-          && !('password' in request.resource.data)
-          && !('pin' in request.resource.data);
+        allow create, update: if isWorkspaceOwner(workspaceId) || (
+          isSignedIn()
+          && isValidId(memberUid)
+          && request.auth.uid == memberUid
+          && isActiveWorkspace(workspaceId)
+          && hasAuthorizedEmailInvite(workspaceId)
+          && incoming().uid == request.auth.uid
+          && incoming().isActive == true
+          && incoming().subUserId == authorizedEmailDoc(workspaceId).subUserId
+        );
         allow delete: if isWorkspaceOwner(workspaceId);
       }
 
-      // Username-keyed login pointer for O(1) sub-user lookup without listing all staff credentials
-      match /sub_user_logins/{username} {
-        allow get: if isWorkspaceOwner(workspaceId) || isActiveWorkspace(workspaceId);
+      // Employee device join requests awaiting Manager approval
+      match /join_requests/{requesterUid} {
+        allow get: if isWorkspaceOwner(workspaceId) || (
+          isSignedIn()
+          && isValidId(requesterUid)
+          && request.auth.uid == requesterUid
+          && (resource == null || existing().requesterUid == request.auth.uid)
+        );
+        allow list: if isWorkspaceOwner(workspaceId);
+        allow create: if isWorkspaceOwner(workspaceId) || (
+          isSignedIn()
+          && isValidId(requesterUid)
+          && request.auth.uid == requesterUid
+          && isActiveWorkspace(workspaceId)
+          && isValidJoinRequest(incoming(), requesterUid)
+          && incoming().status == 'pending'
+        );
+        allow update: if isWorkspaceOwner(workspaceId) || (
+          isSignedIn()
+          && isValidId(requesterUid)
+          && request.auth.uid == requesterUid
+          && isActiveWorkspace(workspaceId)
+          && existing().status != 'approved'
+          && isValidJoinRequest(incoming(), requesterUid)
+          && incoming().requesterUid == existing().requesterUid
+          && incoming().status == 'pending'
+        );
+        allow delete: if isWorkspaceOwner(workspaceId) || (
+          isSignedIn()
+          && isValidId(requesterUid)
+          && request.auth.uid == requesterUid
+        );
+      }
+
+      // Sub-users: member may read ONLY their own assigned sub_user profile; Owner manages all
+      match /sub_users/{subUserId} {
+        allow get: if isWorkspaceOwner(workspaceId) || (
+          isWorkspaceMember(workspaceId)
+          && isValidId(subUserId)
+          && get(/databases/$(database)/documents/workspaces/$(workspaceId)/member_uids/$(request.auth.uid)).data.subUserId == subUserId
+        );
         allow list: if isWorkspaceOwner(workspaceId);
         allow create, update: if isWorkspaceOwner(workspaceId)
-          && !('password' in request.resource.data)
-          && !('pin' in request.resource.data);
+          && !('password' in incoming())
+          && !('pin' in incoming());
+        allow delete: if isWorkspaceOwner(workspaceId);
+      }
+
+      // Username-keyed login pointer (holds passwordHash/pinHash): strictly Owner-only!
+      match /sub_user_logins/{username} {
+        allow read: if isWorkspaceOwner(workspaceId);
+        allow create, update: if isWorkspaceOwner(workspaceId)
+          && !('password' in incoming())
+          && !('pin' in incoming());
         allow delete: if isWorkspaceOwner(workspaceId);
       }
 
       match /cash_boxes/{boxId} {
-        allow read: if isWorkspaceOwner(workspaceId) || isActiveWorkspace(workspaceId);
+        allow read: if isWorkspaceOwner(workspaceId) || isWorkspaceMember(workspaceId);
         allow write: if isWorkspaceOwner(workspaceId);
       }
 
       match /stock_allocations/{allocId} {
-        allow read: if isWorkspaceOwner(workspaceId) || isActiveWorkspace(workspaceId);
+        allow read: if isWorkspaceOwner(workspaceId) || isWorkspaceMember(workspaceId);
         allow write: if isWorkspaceOwner(workspaceId);
       }
 
       match /products_snapshot/{productId} {
-        allow read: if isWorkspaceOwner(workspaceId) || isActiveWorkspace(workspaceId);
+        allow read: if isWorkspaceOwner(workspaceId) || isWorkspaceMember(workspaceId);
         allow write: if isWorkspaceOwner(workspaceId);
       }
 
       match /customers_snapshot/{customerId} {
-        allow read: if isWorkspaceOwner(workspaceId) || isActiveWorkspace(workspaceId);
+        allow read: if isWorkspaceOwner(workspaceId) || isWorkspaceMember(workspaceId);
         allow write: if isWorkspaceOwner(workspaceId);
       }
 
-      // Linked branch/employee devices: devices can register/heartbeat unless blocked; only workspace owner can block or delete
+      // Linked branch/employee devices: MUST be approved by Workspace Owner (or via Owner-issued authorized_emails invite)
       match /linked_devices/{deviceId} {
-        allow get: if isWorkspaceOwner(workspaceId) || isActiveWorkspace(workspaceId);
+        allow get: if isWorkspaceOwner(workspaceId) || (
+          isWorkspaceMember(workspaceId)
+          && isValidId(deviceId)
+          && (resource == null || existing().authorizedUid == request.auth.uid)
+        );
         allow list: if isWorkspaceOwner(workspaceId);
-        allow create, update: if isWorkspaceOwner(workspaceId) || (
-          isActiveWorkspace(workspaceId)
-          && request.resource.data.deviceId == deviceId
-          && (!('isBlocked' in request.resource.data) || request.resource.data.isBlocked == false)
-          && (resource == null || resource.data.isBlocked != true)
+        allow create: if isWorkspaceOwner(workspaceId) || (
+          isSignedIn()
+          && isValidId(deviceId)
+          && isActiveWorkspace(workspaceId)
+          && isValidLinkedDevice(incoming(), deviceId)
+          && incoming().authorizedUid == request.auth.uid
+          && incoming().isApproved == true
+          && incoming().isBlocked == false
+          && hasAuthorizedEmailInvite(workspaceId)
+          && incoming().subUserId == authorizedEmailDoc(workspaceId).subUserId
+          && (!('requireApprovalForVouchers' in incoming()) || incoming().requireApprovalForVouchers == authorizedEmailDoc(workspaceId).requireApprovalForVouchers)
+          && (!('requireApprovalForTransfers' in incoming()) || incoming().requireApprovalForTransfers == authorizedEmailDoc(workspaceId).requireApprovalForTransfers)
+        );
+        allow update: if isWorkspaceOwner(workspaceId) || (
+          isWorkspaceMember(workspaceId)
+          && isValidId(deviceId)
+          && isValidLinkedDevice(incoming(), deviceId)
+          && existing().authorizedUid == request.auth.uid
+          && existing().isApproved == true
+          && existing().isBlocked != true
+          && incoming().authorizedUid == existing().authorizedUid
+          && incoming().subUserId == existing().subUserId
+          && incoming().isApproved == existing().isApproved
+          && incoming().isBlocked == existing().isBlocked
+          && incoming().diff(existing()).affectedKeys().hasOnly(['lastSeenAt', 'assignedCashBoxId', 'assignedCashBoxName', 'displayName'])
         );
         allow delete: if isWorkspaceOwner(workspaceId);
       }
 
-      // Vouchers, transfers & offline ledger pushes from registered unblocked workspace devices only
+      // Vouchers, transfers & offline ledger pushes from Owner or Owner-approved unblocked member devices only
       match /{ledgerCol}/{docId} {
         allow read: if isWorkspaceOwner(workspaceId) || (
           ledgerCol in ['vouchers', 'cash_box_transfers', 'stock_transfers', 'sync_ledger']
-          && isActiveWorkspace(workspaceId)
+          && isWorkspaceMember(workspaceId)
         );
         allow create: if isWorkspaceOwner(workspaceId) || (
           ledgerCol in ['vouchers', 'cash_box_transfers', 'stock_transfers', 'sync_ledger']
-          && isActiveWorkspace(workspaceId)
-          && isActiveLinkedDevice(workspaceId, request.resource.data.sourceDeviceId)
-          && request.resource.data.created_at is string
-          && (!('approval_status' in request.resource.data) || request.resource.data.approval_status != 'approved' || ledgerCol == 'sync_ledger')
+          && isWorkspaceMember(workspaceId)
+          && isValidId(docId)
+          && isValidLedgerEntry(incoming())
+          && isActiveLinkedDevice(workspaceId, incoming().sourceDeviceId)
+          && (
+            !('approval_status' in incoming())
+            || incoming().approval_status != 'approved'
+            || ledgerCol == 'sync_ledger'
+            || (ledgerCol == 'vouchers' && get(/databases/$(database)/documents/workspaces/$(workspaceId)/linked_devices/$(incoming().sourceDeviceId)).data.requireApprovalForVouchers == false)
+            || (ledgerCol in ['cash_box_transfers', 'stock_transfers'] && get(/databases/$(database)/documents/workspaces/$(workspaceId)/linked_devices/$(incoming().sourceDeviceId)).data.requireApprovalForTransfers == false)
+          )
         );
         allow update: if isWorkspaceOwner(workspaceId) || (
           ledgerCol in ['vouchers', 'cash_box_transfers', 'stock_transfers', 'sync_ledger']
-          && isActiveWorkspace(workspaceId)
-          && request.resource.data.sourceDeviceId == resource.data.sourceDeviceId
-          && isActiveLinkedDevice(workspaceId, request.resource.data.sourceDeviceId)
-          && (!('approval_status' in request.resource.data) || request.resource.data.approval_status == resource.data.approval_status)
+          && isWorkspaceMember(workspaceId)
+          && isValidId(docId)
+          && isValidLedgerEntry(incoming())
+          && incoming().sourceDeviceId == existing().sourceDeviceId
+          && isActiveLinkedDevice(workspaceId, incoming().sourceDeviceId)
+          && (!('approval_status' in incoming()) || incoming().approval_status == existing().approval_status)
         );
         allow delete: if isWorkspaceOwner(workspaceId);
       }

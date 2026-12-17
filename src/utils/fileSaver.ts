@@ -322,8 +322,13 @@ export async function exportHtmlToPdfFile(
       sourceElement = elementOrHtml;
     }
 
+    const isMm = options?.unit === 'mm' || (Array.isArray(options?.format) && Number(options.format[0]) > 20);
+    const unit = options?.unit || (isMm ? 'mm' : 'in');
+    const defaultMargin = isMm ? 5 : 0.3;
+    const margin = options?.margin !== undefined ? options?.margin : defaultMargin;
+
     const opt = {
-      margin: options?.margin !== undefined ? options?.margin : 0.3,
+      margin,
       filename: fileName,
       image: { type: 'jpeg' as const, quality: 0.98 },
       html2canvas: { 
@@ -333,7 +338,7 @@ export async function exportHtmlToPdfFile(
         ignoreElements: (el: HTMLElement) => el.tagName === 'STYLE' || el.tagName === 'LINK'
       },
       jsPDF: { 
-        unit: 'in', 
+        unit, 
         format: options?.format || 'a4', 
         orientation: options?.orientation || 'portrait' 
       }

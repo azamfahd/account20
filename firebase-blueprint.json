@@ -2,11 +2,13 @@
   "entities": {
     "ActivationRequest": {
       "title": "ActivationRequest",
-      "description": "App activation request",
+      "description": "Authenticated device activation request owned by requesterUid and approved by system owner",
       "type": "object",
       "properties": {
         "id": { "type": "string" },
         "deviceId": { "type": "string" },
+        "requesterUid": { "type": "string" },
+        "requesterEmail": { "type": "string" },
         "storeName": { "type": "string" },
         "phone": { "type": "string" },
         "requestedAt": { "type": "string", "format": "date-time" },
@@ -15,7 +17,22 @@
         "durationDays": { "type": "number" },
         "approvedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "deviceId", "storeName", "requestedAt", "status"]
+      "required": ["id", "deviceId", "requesterUid", "storeName", "requestedAt", "status"]
+    },
+    "WorkspaceDirectory": {
+      "title": "WorkspaceDirectory",
+      "description": "Authenticated lookup pointer mapping short workspace code to workspace ID without PII",
+      "type": "object",
+      "properties": {
+        "workspaceCode": { "type": "string" },
+        "workspaceId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "storeName": { "type": "string" },
+        "isActive": { "type": "boolean" },
+        "subscriptionExpiresAt": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workspaceCode", "workspaceId", "ownerUid", "storeName", "isActive"]
     },
     "Workspace": {
       "title": "Workspace",
@@ -34,6 +51,72 @@
       },
       "required": ["workspaceId", "workspaceCode", "storeName", "ownerUid", "isActive"]
     },
+    "WorkspaceAuthorizedEmail": {
+      "title": "WorkspaceAuthorizedEmail",
+      "description": "Owner-issued email invite mapping a verified Google email to a workspace sub-user",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string" },
+        "subUserId": { "type": "string" },
+        "username": { "type": "string" },
+        "isActive": { "type": "boolean" },
+        "requireApprovalForVouchers": { "type": "boolean" },
+        "requireApprovalForTransfers": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "subUserId", "isActive"]
+    },
+    "WorkspaceMemberUid": {
+      "title": "WorkspaceMemberUid",
+      "description": "Owner-approved Firebase Auth UID membership binding user to a single sub-user role",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "subUserId": { "type": "string" },
+        "username": { "type": "string" },
+        "deviceId": { "type": "string" },
+        "isActive": { "type": "boolean" },
+        "approvedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "subUserId", "isActive"]
+    },
+    "WorkspaceJoinRequest": {
+      "title": "WorkspaceJoinRequest",
+      "description": "Authenticated device join request pending workspace owner approval",
+      "type": "object",
+      "properties": {
+        "requesterUid": { "type": "string" },
+        "requesterEmail": { "type": "string" },
+        "requesterName": { "type": "string" },
+        "deviceId": { "type": "string" },
+        "requestedUsername": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "requestedAt": { "type": "string", "format": "date-time" },
+        "approvedAt": { "type": "string", "format": "date-time" },
+        "subUserId": { "type": "string" },
+        "rejectReason": { "type": "string" }
+      },
+      "required": ["requesterUid", "deviceId", "requestedUsername", "status", "requestedAt"]
+    },
+    "WorkspaceLinkedDevice": {
+      "title": "WorkspaceLinkedDevice",
+      "description": "Owner-approved branch/employee device bound to authorizedUid",
+      "type": "object",
+      "properties": {
+        "deviceId": { "type": "string" },
+        "authorizedUid": { "type": "string" },
+        "subUserId": { "type": "string" },
+        "username": { "type": "string" },
+        "displayName": { "type": "string" },
+        "isApproved": { "type": "boolean" },
+        "isBlocked": { "type": "boolean" },
+        "requireApprovalForVouchers": { "type": "boolean" },
+        "requireApprovalForTransfers": { "type": "boolean" },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "lastSeenAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["deviceId", "authorizedUid", "subUserId", "isApproved", "isBlocked"]
+    },
     "WorkspaceSubUser": {
       "title": "WorkspaceSubUser",
       "description": "Sub-user credential and policy record with salted hash, cash box assignment, and ceilings",
@@ -42,7 +125,8 @@
         "id": { "type": "string" },
         "name": { "type": "string" },
         "username": { "type": "string" },
-        "role": { "type": "string", "enum": ["manager", "cashier", "accountant"] },
+        "googleEmail": { "type": "string" },
+        "role": { "type": "string", "enum": ["admin", "cashier"] },
         "passwordHash": { "type": "string" },
         "permissions": { "type": "array", "items": { "type": "string" } },
         "assignedCashBoxId": { "type": "string" },
@@ -62,7 +146,7 @@
       "properties": {
         "id": { "type": "string" },
         "name": { "type": "string" },
-        "box_type": { "type": "string", "enum": ["main", "cashier", "expense", "bank"] },
+        "box_type": { "type": "string", "enum": ["main", "sub"] },
         "opening_balance": { "type": "number" },
         "sales_ceiling": { "type": "number" },
         "remittance_ceiling": { "type": "number" },
@@ -81,9 +165,10 @@
         "category": { "type": "string" },
         "amount": { "type": "number" },
         "approval_status": { "type": "string", "enum": ["approved", "pending", "rejected"] },
-        "date": { "type": "string", "format": "date-time" }
+        "sourceDeviceId": { "type": "string" },
+        "created_at": { "type": "string", "format": "date-time" }
       },
-      "required": ["voucher_number", "voucher_type", "amount", "approval_status", "date"]
+      "required": ["voucher_number", "voucher_type", "amount", "approval_status", "created_at"]
     },
     "StockTransfer": {
       "title": "StockTransfer",
@@ -94,27 +179,48 @@
         "product_name": { "type": "string" },
         "quantity": { "type": "number" },
         "approval_status": { "type": "string", "enum": ["approved", "pending", "rejected"] },
-        "date": { "type": "string", "format": "date-time" }
+        "sourceDeviceId": { "type": "string" },
+        "created_at": { "type": "string", "format": "date-time" }
       },
-      "required": ["transfer_number", "product_name", "quantity", "approval_status", "date"]
+      "required": ["transfer_number", "product_name", "quantity", "approval_status", "created_at"]
     }
   },
   "firestore": {
     "activation_requests/{deviceId}": {
       "schema": "ActivationRequest",
-      "description": "Collection of device activation requests"
+      "description": "Collection of authenticated device activation requests"
     },
     "workspace_directory/{workspaceCode}": {
-      "schema": "Workspace",
-      "description": "Public directory mapping short workspace code to workspace ID and subscription status"
+      "schema": "WorkspaceDirectory",
+      "description": "Authenticated directory mapping short workspace code to workspace ID and subscription status"
     },
     "workspaces/{workspaceId}": {
       "schema": "Workspace",
       "description": "Subscriber activated cloud workspaces"
     },
+    "workspaces/{workspaceId}/authorized_emails/{memberEmail}": {
+      "schema": "WorkspaceAuthorizedEmail",
+      "description": "Owner-issued email invites for direct sub-user authentication"
+    },
+    "workspaces/{workspaceId}/member_uids/{memberUid}": {
+      "schema": "WorkspaceMemberUid",
+      "description": "Owner-approved Firebase Auth UID memberships"
+    },
+    "workspaces/{workspaceId}/join_requests/{requesterUid}": {
+      "schema": "WorkspaceJoinRequest",
+      "description": "Employee device join requests pending workspace owner approval"
+    },
+    "workspaces/{workspaceId}/linked_devices/{deviceId}": {
+      "schema": "WorkspaceLinkedDevice",
+      "description": "Owner-approved linked employee devices"
+    },
     "workspaces/{workspaceId}/sub_users/{subUserId}": {
       "schema": "WorkspaceSubUser",
       "description": "Workspace sub-user accounts with salted credential hashes and ceilings"
+    },
+    "workspaces/{workspaceId}/sub_user_logins/{username}": {
+      "schema": "WorkspaceSubUser",
+      "description": "Owner-only sub-user login index"
     },
     "workspaces/{workspaceId}/cash_boxes/{boxId}": {
       "schema": "WorkspaceCashBox",

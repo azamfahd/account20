@@ -30,7 +30,7 @@ import {
 } from 'lucide-react';
 import { Button } from '../ui/Button';
 import type { AppUser, CashBox } from '../../db';
-import type { CloudLinkedDevice } from '../../services/workspaceCloud';
+import type { CloudLinkedDevice, CloudWorkspaceJoinRequest } from '../../services/workspaceCloud';
 import { getPinLockoutState, recordPinFailure, resetPinFailures, verifySaltedSecret } from '../../utils/licensing';
 
 export interface PermissionsConfigModalProps {
@@ -55,6 +55,7 @@ export interface PermissionsConfigModalProps {
   onAddUser?: (payload: {
     name: string;
     username?: string;
+    google_email?: string;
     role: 'admin' | 'cashier';
     pin: string;
     password?: string;
@@ -74,6 +75,9 @@ export interface PermissionsConfigModalProps {
   linkedDevices?: CloudLinkedDevice[];
   onToggleDeviceBlock?: (deviceId: string, block: boolean) => Promise<void>;
   onRemoveLinkedDevice?: (deviceId: string) => Promise<void>;
+  joinRequests?: CloudWorkspaceJoinRequest[];
+  onApproveJoinRequest?: (req: CloudWorkspaceJoinRequest, assignedUser: AppUser) => Promise<void>;
+  onRejectJoinRequest?: (requesterUid: string) => Promise<void>;
 }
 
 export const ALL_ACTION_DEFINITIONS = [
@@ -127,7 +131,7 @@ export const ACCOUNTING_PROFILES = [
   {
     id: 'standard_cashier',
     title: '🛒 كاشير قياسي (مبيعات ودرج)',
-    desc: 'مقيد بصندوقه فقط، لا يغير الصناديق، تتطلب السندات والتحويلات اعتماد المدير.',
+    desc: 'يبيع نقداً ويصفي صندوقه فقط؛ محمي ضد حذف الفواتير، الخصم، الآجل، ورؤية الأرباح إلا برمز المدير.',
     role: 'cashier' as const,
     canSwitchBox: false,
     canTransferBoxes: false,
@@ -138,8 +142,8 @@ export const ACCOUNTING_PROFILES = [
   },
   {
     id: 'senior_accountant',
-    title: '📊 محاسب رئيسي (صلاحيات مالية شاملة)',
-    desc: 'صلاحية التنقل بين الصناديق، إجراء التحويلات النقدية، تصفية الصناديق، واعتماد السندات.',
+    title: '📊 محاسب رئيسي (إدارة مالية وتقارير)',
+    desc: 'صلاحية التقارير والأرباح، الصناديق والتحويلات، الموردين والزبائن، والبيع الآجل؛ محمي ضد الحذف والإعدادات الحساسة.',
     role: 'cashier' as const,
     canSwitchBox: true,
     canTransferBoxes: true,
@@ -150,8 +154,8 @@ export const ACCOUNTING_PROFILES = [
   },
   {
     id: 'warehouse_keeper',
-    title: '📦 مسؤول مخزن وموزع (مبيعات حصص أوفلاين)',
-    desc: 'البيع من الحصة المخزنية فقط، تحويلات مخزنية، بدون صلاحيات نقدية واسعة.',
+    title: '📦 مسؤول مخزن وموزع (حصص أوفلاين)',
+    desc: 'يدير المخزون ويبيع من حصته المسندة أوفلاين فقط دون صلاحيات نقدية واسعة أو كشف الأرباح.',
     role: 'cashier' as const,
     canSwitchBox: false,
     canTransferBoxes: false,
@@ -162,8 +166,8 @@ export const ACCOUNTING_PROFILES = [
   },
   {
     id: 'sales_rep',
-    title: '💼 مندوب مبيعات ميداني (بسقف مبيعات وعِهدة)',
-    desc: 'مبيعات مع سقف دورة محدد، عهدة صندوق مرتبطة، سندات تتطلب اعتماد.',
+    title: '💼 مندوب مبيعات ميداني (سقف وعُهدة)',
+    desc: 'مبيعات نقدية وآجلة ضمن سقف محدد مع صندوق عُهدة وتصفية، مع اعتماد السندات من المدير.',
     role: 'cashier' as const,
     canSwitchBox: false,
     canTransferBoxes: false,
@@ -174,8 +178,8 @@ export const ACCOUNTING_PROFILES = [
   },
   {
     id: 'assistant_manager',
-    title: '⭐ مدير مساعد (صلاحية كاملة للنظام)',
-    desc: 'صلاحيات إدارية كاملة مشابهة لمدير المتجر مع تتبع الحركات.',
+    title: '⭐ مدير مساعد (صلاحية تشغيلية كاملة)',
+    desc: 'كامل الصلاحيات التشغيلية والمحاسبية والتقارير والإعدادات (باستثناء تصفير قاعدة البيانات).',
     role: 'admin' as const,
     canSwitchBox: true,
     canTransferBoxes: true,
@@ -187,7 +191,7 @@ export const ACCOUNTING_PROFILES = [
   {
     id: 'custom',
     title: '⚙️ تخصيص يدوي مخصص (حسب رغبتك)',
-    desc: 'ضبط كل صلاحية، سقف، واعتماد بشكل يدوي بالكامل.',
+    desc: 'ضبط كل صلاحية وسقف واعتماد والحركة بشكل يدوي ودقيق حسب حاجة الموظف.',
     role: 'cashier' as const,
     canSwitchBox: false,
     canTransferBoxes: true,
@@ -224,6 +228,9 @@ export const PermissionsConfigModal: React.FC<PermissionsConfigModalProps> = ({
   linkedDevices = [],
   onToggleDeviceBlock,
   onRemoveLinkedDevice,
+  joinRequests = [],
+  onApproveJoinRequest,
+  onRejectJoinRequest,
 }) => {
   if (!showPermissionsConfigModal) return null;
 
@@ -243,8 +250,10 @@ export const PermissionsConfigModal: React.FC<PermissionsConfigModalProps> = ({
   const [editingUserId, setEditingUserId] = useState<number | null>(null);
   const [userName, setUserName] = useState('');
   const [userUsername, setUserUsername] = useState('');
+  const [userGoogleEmail, setUserGoogleEmail] = useState('');
   const [userRole, setUserRole] = useState<'admin' | 'cashier'>('cashier');
   const [accountingProfile, setAccountingProfile] = useState<string>('standard_cashier');
+  const [showDetailedPermissions, setShowDetailedPermissions] = useState<boolean>(false);
   const [userPin, setUserPin] = useState('');
   const [userPassword, setUserPassword] = useState('');
   const [assignedBoxId, setAssignedBoxId] = useState<string>('');
@@ -257,6 +266,7 @@ export const PermissionsConfigModal: React.FC<PermissionsConfigModalProps> = ({
   const [requireApprovalVouchers, setRequireApprovalVouchers] = useState(true);
   const [requireApprovalTransfers, setRequireApprovalTransfers] = useState(true);
   const [userFormError, setUserFormError] = useState('');
+  const [selectedJoinUserMap, setSelectedJoinUserMap] = useState<Record<string, number>>({});
 
   const handleSelectProfile = (profileId: string) => {
     setAccountingProfile(profileId);
@@ -276,6 +286,7 @@ export const PermissionsConfigModal: React.FC<PermissionsConfigModalProps> = ({
     setEditingUserId(null);
     setUserName('');
     setUserUsername('');
+    setUserGoogleEmail('');
     setAccountingProfile('standard_cashier');
     setUserRole('cashier');
     setUserPin('');
@@ -604,6 +615,7 @@ export const PermissionsConfigModal: React.FC<PermissionsConfigModalProps> = ({
                                 setEditingUserId(u.id ?? null);
                                 setUserName(u.name);
                                 setUserUsername(u.username || '');
+                                setUserGoogleEmail(u.google_email || '');
                                 setUserRole(u.role);
                                 setUserPin('');
                                 setUserPassword('');
@@ -790,6 +802,7 @@ export const PermissionsConfigModal: React.FC<PermissionsConfigModalProps> = ({
                     const ok = await onUpdateUser(editingUserId, {
                       name: userName.trim(),
                       username: userUsername.trim() ? userUsername.trim().toLowerCase() : undefined,
+                      google_email: userGoogleEmail.trim() ? userGoogleEmail.trim().toLowerCase() : undefined,
                       role: userRole,
                       assigned_cash_box_id: parsedBoxId,
                       can_switch_cash_box: userRole === 'admin' ? true : canSwitchBox,
@@ -809,6 +822,7 @@ export const PermissionsConfigModal: React.FC<PermissionsConfigModalProps> = ({
                     const ok = await onAddUser({
                       name: userName.trim(),
                       username: userUsername.trim() ? userUsername.trim().toLowerCase() : undefined,
+                      google_email: userGoogleEmail.trim() ? userGoogleEmail.trim().toLowerCase() : undefined,
                       role: userRole,
                       pin: resolvedPin,
                       password: userPassword.trim() || resolvedPin,
@@ -843,6 +857,59 @@ export const PermissionsConfigModal: React.FC<PermissionsConfigModalProps> = ({
                   )}
                 </div>
 
+                {workspaceCode && joinRequests.filter((r) => r.status === 'pending').length > 0 && (
+                  <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl space-y-2">
+                    <span className="text-[11px] font-black text-amber-900 block">
+                      طلبات ربط أجهزة بانتظار موافقتك ({joinRequests.filter((r) => r.status === 'pending').length})
+                    </span>
+                    {joinRequests
+                      .filter((r) => r.status === 'pending')
+                      .map((req) => {
+                        const matched = appUsers.find(
+                          (u) => u.id && req.requestedUsername && (u.username || '').toLowerCase() === req.requestedUsername.toLowerCase()
+                        );
+                        const selectedId = selectedJoinUserMap[req.requesterUid] ?? matched?.id ?? appUsers[0]?.id;
+                        const assignedUser = appUsers.find((u) => u.id === selectedId);
+                        return (
+                          <div key={req.requesterUid} className="p-2 bg-white rounded-lg border border-amber-200 space-y-1.5 text-[10px]">
+                            <div className="font-bold text-slate-800">
+                              {req.requesterName || req.requestedUsername} ({req.requesterEmail || req.deviceId.slice(-6)})
+                            </div>
+                            <div className="flex gap-1.5">
+                              <select
+                                value={selectedId ?? ''}
+                                onChange={(e) => setSelectedJoinUserMap((prev) => ({ ...prev, [req.requesterUid]: Number(e.target.value) }))}
+                                className="flex-1 p-1.5 bg-slate-50 border border-slate-200 rounded-lg font-bold"
+                              >
+                                {appUsers.map((u) => (
+                                  <option key={u.id} value={u.id}>{u.name}</option>
+                                ))}
+                              </select>
+                              {onApproveJoinRequest && assignedUser && (
+                                <button
+                                  type="button"
+                                  onClick={() => onApproveJoinRequest(req, assignedUser)}
+                                  className="px-2 py-1 bg-emerald-600 text-white font-black rounded-lg cursor-pointer"
+                                >
+                                  اعتماد ✓
+                                </button>
+                              )}
+                              {onRejectJoinRequest && (
+                                <button
+                                  type="button"
+                                  onClick={() => onRejectJoinRequest(req.requesterUid)}
+                                  className="px-2 py-1 bg-rose-100 text-rose-700 font-black rounded-lg cursor-pointer"
+                                >
+                                  رفض
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                  </div>
+                )}
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div className="space-y-1">
                     <label className="text-[10px] font-black text-slate-600 block">اسم المستخدم / الكاشير *</label>
@@ -861,6 +928,16 @@ export const PermissionsConfigModal: React.FC<PermissionsConfigModalProps> = ({
                       value={userUsername}
                       onChange={e => setUserUsername(e.target.value)}
                       placeholder="مثال: ahmad_1"
+                      className="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-xs font-mono font-bold text-left dir-ltr focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                  <div className="space-y-1 sm:col-span-2">
+                    <label className="text-[10px] font-black text-slate-600 block">بريد Google للربط الفوري (اختياري)</label>
+                    <input
+                      type="email"
+                      value={userGoogleEmail}
+                      onChange={e => setUserGoogleEmail(e.target.value)}
+                      placeholder="employee@gmail.com"
                       className="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-xs font-mono font-bold text-left dir-ltr focus:outline-none focus:ring-2 focus:ring-indigo-500"
                     />
                   </div>
@@ -938,87 +1015,106 @@ export const PermissionsConfigModal: React.FC<PermissionsConfigModalProps> = ({
                 </div>
 
                 {userRole === 'cashier' && (
-                  <div className="bg-white p-3 rounded-xl border border-slate-200 space-y-2.5 text-[11px] font-bold text-slate-700">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pb-1 border-b border-slate-100">
-                      <div className="space-y-1">
-                        <label className="text-[10px] font-black text-slate-600 block">سقف البيع الأقصى للدورة (اختياري)</label>
-                        <input
-                          type="number"
-                          min="0"
-                          step="any"
-                          value={salesCeiling}
-                          onChange={e => setSalesCeiling(e.target.value)}
-                          placeholder="بلا سقف"
-                          className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-bold"
-                        />
+                  <div className="space-y-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowDetailedPermissions(!showDetailedPermissions)}
+                      className="w-full py-2.5 px-3 bg-slate-100 hover:bg-slate-200/80 text-slate-700 rounded-xl text-xs font-black flex items-center justify-between transition-all cursor-pointer border border-slate-200"
+                    >
+                      <span className="flex items-center gap-1.5">
+                        <span>⚙️ تخصيص الصلاحيات التفصيلية (حسب قالب: {ACCOUNTING_PROFILES.find(p => p.id === accountingProfile)?.title || 'كاشير قياسي'})</span>
+                      </span>
+                      <span className="text-[10px] bg-white px-2 py-0.5 rounded-lg border border-slate-200 font-mono">
+                        {showDetailedPermissions ? 'إخفاء ▲' : 'إظهار 🔽'}
+                      </span>
+                    </button>
+
+                    {showDetailedPermissions && (
+                      <div className="bg-white p-3.5 rounded-2xl border border-slate-200 space-y-3 text-[11px] font-bold text-slate-700">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pb-2 border-b border-slate-100">
+                          <div className="space-y-1">
+                            <label className="text-[10px] font-black text-slate-600 block">سقف البيع الأقصى للدورة (اختياري)</label>
+                            <input
+                              type="number"
+                              min="0"
+                              step="any"
+                              value={salesCeiling}
+                              onChange={e => setSalesCeiling(e.target.value)}
+                              placeholder="بلا سقف"
+                              className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-bold"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-[10px] font-black text-slate-600 block">سقف التوريد / عهدة الصندوق (اختياري)</label>
+                            <input
+                              type="number"
+                              min="0"
+                              step="any"
+                              value={remittanceCeiling}
+                              onChange={e => setRemittanceCeiling(e.target.value)}
+                              placeholder="بلا سقف"
+                              className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-bold"
+                            />
+                          </div>
+                        </div>
+                        <div className="space-y-2">
+                          <label className="flex items-center gap-2 cursor-pointer hover:text-indigo-700">
+                            <input
+                              type="checkbox"
+                              checked={offlineStockOnly}
+                              onChange={e => setOfflineStockOnly(e.target.checked)}
+                              className="rounded border-slate-300 text-indigo-600 w-4 h-4"
+                            />
+                            <span>📦 دعم البيع أوفلاين من الحصة المخزنية المسندة للموزع فقط</span>
+                          </label>
+                          <label className="flex items-center gap-2 cursor-pointer hover:text-indigo-700">
+                            <input
+                              type="checkbox"
+                              checked={requireApprovalVouchers}
+                              onChange={e => setRequireApprovalVouchers(e.target.checked)}
+                              className="rounded border-slate-300 text-indigo-600 w-4 h-4"
+                            />
+                            <span>⏳ السندات (القبض والصرف) تتطلب اعتماد المدير قبل الترحيل</span>
+                          </label>
+                          <label className="flex items-center gap-2 cursor-pointer hover:text-indigo-700">
+                            <input
+                              type="checkbox"
+                              checked={requireApprovalTransfers}
+                              onChange={e => setRequireApprovalTransfers(e.target.checked)}
+                              className="rounded border-slate-300 text-indigo-600 w-4 h-4"
+                            />
+                            <span>⏳ التحويلات المالية والمخزنية تتطلب اعتماد المدير قبل التنفيذ</span>
+                          </label>
+                          <label className="flex items-center gap-2 cursor-pointer hover:text-indigo-700">
+                            <input
+                              type="checkbox"
+                              checked={canSwitchBox}
+                              onChange={e => setCanSwitchBox(e.target.checked)}
+                              className="rounded border-slate-300 text-indigo-600 w-4 h-4"
+                            />
+                            <span>السماح بالتبديل والاطلاع على باقي الصناديق الأخرى</span>
+                          </label>
+                          <label className="flex items-center gap-2 cursor-pointer hover:text-indigo-700">
+                            <input
+                              type="checkbox"
+                              checked={canTransferBoxes}
+                              onChange={e => setCanTransferBoxes(e.target.checked)}
+                              className="rounded border-slate-300 text-indigo-600 w-4 h-4"
+                            />
+                            <span>السماح بإجراء تحويل نقدي من صندوقه إلى صندوق آخر</span>
+                          </label>
+                          <label className="flex items-center gap-2 cursor-pointer hover:text-indigo-700">
+                            <input
+                              type="checkbox"
+                              checked={canSettleBox}
+                              onChange={e => setCanSettleBox(e.target.checked)}
+                              className="rounded border-slate-300 text-indigo-600 w-4 h-4"
+                            />
+                            <span>السماح له بتسوية وتصفية صندوقه المخصص مباشرة</span>
+                          </label>
+                        </div>
                       </div>
-                      <div className="space-y-1">
-                        <label className="text-[10px] font-black text-slate-600 block">سقف التوريد / عهدة الصندوق (اختياري)</label>
-                        <input
-                          type="number"
-                          min="0"
-                          step="any"
-                          value={remittanceCeiling}
-                          onChange={e => setRemittanceCeiling(e.target.value)}
-                          placeholder="بلا سقف"
-                          className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-bold"
-                        />
-                      </div>
-                    </div>
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={offlineStockOnly}
-                        onChange={e => setOfflineStockOnly(e.target.checked)}
-                        className="rounded border-slate-300 text-indigo-600 w-4 h-4"
-                      />
-                      <span>📦 دعم البيع أوفلاين من الحصة المخزنية المسندة للموزع فقط</span>
-                    </label>
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={requireApprovalVouchers}
-                        onChange={e => setRequireApprovalVouchers(e.target.checked)}
-                        className="rounded border-slate-300 text-indigo-600 w-4 h-4"
-                      />
-                      <span>⏳ السندات (القبض والصرف) تتطلب اعتماد المدير قبل الترحيل</span>
-                    </label>
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={requireApprovalTransfers}
-                        onChange={e => setRequireApprovalTransfers(e.target.checked)}
-                        className="rounded border-slate-300 text-indigo-600 w-4 h-4"
-                      />
-                      <span>⏳ التحويلات المالية والمخزنية تتطلب اعتماد المدير قبل التنفيذ</span>
-                    </label>
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={canSwitchBox}
-                        onChange={e => setCanSwitchBox(e.target.checked)}
-                        className="rounded border-slate-300 text-indigo-600 w-4 h-4"
-                      />
-                      <span>السماح بالتبديل والاطلاع على باقي الصناديق الأخرى</span>
-                    </label>
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={canTransferBoxes}
-                        onChange={e => setCanTransferBoxes(e.target.checked)}
-                        className="rounded border-slate-300 text-indigo-600 w-4 h-4"
-                      />
-                      <span>السماح بإجراء تحويل نقدي من صندوقه إلى صندوق آخر</span>
-                    </label>
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={canSettleBox}
-                        onChange={e => setCanSettleBox(e.target.checked)}
-                        className="rounded border-slate-300 text-indigo-600 w-4 h-4"
-                      />
-                      <span>السماح له بتسوية وتصفية صندوقه المخصص مباشرة</span>
-                    </label>
+                    )}
                   </div>
                 )}
 

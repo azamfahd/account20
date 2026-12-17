@@ -183,7 +183,10 @@ export function sanitizeAndRepairDatabase(rawData: any): { sanitizedData: any; r
         unit: safeString(p.unit || p['الوحدة'] || p['وحدة'], 'حبة', 'المنتجات', 'الوحدة'),
         production_date: p.production_date || p.productionDate || p['تاريخ الإنتاج'] || '',
         expiration_date: p.expiration_date || p.expirationDate || p['تاريخ الصلاحية'] || p['الصلاحية'] || p['تاريخ الانتهاء'] || '',
-        supplier_id: p.supplier_id !== undefined ? (p.supplier_id === null ? null : Number(p.supplier_id)) : (p.supplierId !== undefined ? Number(p.supplierId) : (p['رقم المورد'] !== undefined ? Number(p['رقم المورد']) : null))
+        supplier_id: p.supplier_id !== undefined ? (p.supplier_id === null ? null : Number(p.supplier_id)) : (p.supplierId !== undefined ? Number(p.supplierId) : (p['رقم المورد'] !== undefined ? Number(p['رقم المورد']) : null)),
+        ...(p.cloud_id ? { cloud_id: String(p.cloud_id) } : {}),
+        ...(p.source_device_id ? { source_device_id: String(p.source_device_id) } : {}),
+        ...(p.updated_at ? { updated_at: safeDate(p.updated_at, 'المنتجات') } : {})
       };
 
       if (finalId !== undefined) {
@@ -240,7 +243,10 @@ export function sanitizeAndRepairDatabase(rawData: any): { sanitizedData: any; r
         phone,
         balance,
         address: safeString(c.address || c['العنوان'], '', 'العملاء', 'العنوان'),
-        notes: safeString(c.notes || c['ملاحظات'], '', 'العملاء', 'ملاحظات')
+        notes: safeString(c.notes || c['ملاحظات'], '', 'العملاء', 'ملاحظات'),
+        ...(c.cloud_id ? { cloud_id: String(c.cloud_id) } : {}),
+        ...(c.source_device_id ? { source_device_id: String(c.source_device_id) } : {}),
+        ...(c.updated_at ? { updated_at: safeDate(c.updated_at, 'العملاء') } : {})
       };
 
       if (finalId !== undefined) {
@@ -717,6 +723,12 @@ export function sanitizeAndRepairDatabase(rawData: any): { sanitizedData: any; r
         is_default: isDefaultRaw === true || isDefaultRaw === 1 || isDefaultRaw === 'نعم',
         is_active: isActiveRaw === undefined ? true : (isActiveRaw === true || isActiveRaw === 1 || isActiveRaw === 'نعم'),
         notes: safeString(b.notes || b['ملاحظات'] || '', '', 'الصناديق', 'ملاحظات') || undefined,
+        assigned_user_id: b.assigned_user_id !== undefined && b.assigned_user_id !== null ? Number(b.assigned_user_id) : null,
+        sales_ceiling: b.sales_ceiling !== undefined && b.sales_ceiling !== null ? Number(b.sales_ceiling) : null,
+        remittance_ceiling: b.remittance_ceiling !== undefined && b.remittance_ceiling !== null ? Number(b.remittance_ceiling) : null,
+        require_approval_above: b.require_approval_above !== undefined && b.require_approval_above !== null ? Number(b.require_approval_above) : null,
+        ...(b.cloud_id ? { cloud_id: String(b.cloud_id) } : {}),
+        ...(b.updated_at ? { updated_at: safeDate(b.updated_at, 'الصناديق') } : {}),
         created_at: safeDate(b.created_at || b['التاريخ'], 'الصناديق'),
       };
       if (finalId !== undefined) boxObj.id = finalId;
@@ -743,6 +755,12 @@ export function sanitizeAndRepairDatabase(rawData: any): { sanitizedData: any; r
         notes: safeString(t.notes || t['ملاحظات'] || '', '', 'تحويلات الصناديق', 'ملاحظات') || undefined,
         created_by: safeString(t.created_by || t['بواسطة'] || '', '', 'تحويلات الصناديق', 'بواسطة') || undefined,
         user_id: parseOptionalUserId(t),
+        voucher_number: t.voucher_number ? String(t.voucher_number) : undefined,
+        approval_status: t.approval_status === 'pending' || t.approval_status === 'rejected' ? t.approval_status : (t.approval_status === 'approved' ? 'approved' : undefined),
+        approved_by: t.approved_by ? String(t.approved_by) : undefined,
+        approved_at: t.approved_at ? safeDate(t.approved_at, 'تحويلات الصناديق') : undefined,
+        rejection_reason: t.rejection_reason ? String(t.rejection_reason) : undefined,
+        ...(t.cloud_id ? { cloud_id: String(t.cloud_id) } : {}),
         created_at: safeDate(t.created_at || t['التاريخ'], 'تحويلات الصناديق'),
       };
       if (finalId !== undefined) trObj.id = finalId;
@@ -768,14 +786,33 @@ export function sanitizeAndRepairDatabase(rawData: any): { sanitizedData: any; r
       const canTransferRaw = u.can_transfer_between_boxes !== undefined ? u.can_transfer_between_boxes : u['التحويل بين الصناديق'];
       const canSettleRaw = u.can_settle_cash_box !== undefined ? u.can_settle_cash_box : u['تسوية الصندوق'];
       const rawPin = String(u.pin_hash || u['رمز الدخول'] || '');
+      const rawPass = String(u.password_hash || '');
+      let parsedPermissions: Record<string, boolean> | undefined = undefined;
+      if (u.action_permissions && typeof u.action_permissions === 'object') {
+        parsedPermissions = u.action_permissions;
+      } else if (typeof u.action_permissions === 'string' && u.action_permissions.trim()) {
+        try { parsedPermissions = JSON.parse(u.action_permissions); } catch {}
+      }
       const userObj: any = {
         name: safeString(u.name || u['الاسم'] || '', `مستخدم #${idx + 1}`, 'المستخدمون', 'الاسم'),
+        ...(u.username ? { username: String(u.username) } : {}),
+        ...(u.google_email ? { google_email: String(u.google_email).trim().toLowerCase() } : {}),
         role: u.role === 'admin' || u['الدور'] === 'مدير' ? 'admin' : 'cashier',
+        ...(u.role_template ? { role_template: u.role_template } : {}),
+        ...(parsedPermissions ? { action_permissions: parsedPermissions } : {}),
         pin_hash: rawPin === '[محمي]' ? '' : rawPin,
+        ...(rawPass && rawPass !== '[محمي]' ? { password_hash: rawPass } : {}),
         assigned_cash_box_id: assignedRaw !== undefined && assignedRaw !== null && assignedRaw !== '' ? Number(assignedRaw) : null,
         can_switch_cash_box: canSwitchRaw === undefined ? false : (canSwitchRaw === true || canSwitchRaw === 1 || canSwitchRaw === 'نعم'),
         can_transfer_between_boxes: canTransferRaw === undefined ? true : (canTransferRaw === true || canTransferRaw === 1 || canTransferRaw === 'نعم'),
         can_settle_cash_box: canSettleRaw === undefined ? true : (canSettleRaw === true || canSettleRaw === 1 || canSettleRaw === 'نعم'),
+        assigned_sales_ceiling: u.assigned_sales_ceiling !== undefined && u.assigned_sales_ceiling !== null ? Number(u.assigned_sales_ceiling) : null,
+        assigned_remittance_ceiling: u.assigned_remittance_ceiling !== undefined && u.assigned_remittance_ceiling !== null ? Number(u.assigned_remittance_ceiling) : null,
+        offline_stock_only: Boolean(u.offline_stock_only),
+        require_approval_for_vouchers: u.require_approval_for_vouchers !== false,
+        require_approval_for_transfers: u.require_approval_for_transfers !== false,
+        ...(u.workspace_id ? { workspace_id: String(u.workspace_id) } : {}),
+        ...(u.cloud_id ? { cloud_id: String(u.cloud_id) } : {}),
         is_active: isActiveRaw === undefined ? true : (isActiveRaw === true || isActiveRaw === 1 || isActiveRaw === 'نعم'),
         created_at: safeDate(u.created_at || u['التاريخ'], 'المستخدمون'),
       };
@@ -824,6 +861,18 @@ export function sanitizeAndRepairDatabase(rawData: any): { sanitizedData: any; r
         is_completed,
         priority,
         reminder_date: n.reminder_date || n.reminderDate || n['تاريخ التذكير'] || null,
+        ...(n.category ? { category: n.category } : {}),
+        ...(n.color_tag ? { color_tag: n.color_tag } : {}),
+        ...(typeof n.calculated_total === 'number' ? { calculated_total: n.calculated_total } : {}),
+        ...(Array.isArray(n.checklist) ? { checklist: n.checklist } : {}),
+        ...(n.is_pinned !== undefined ? { is_pinned: Boolean(n.is_pinned) } : {}),
+        ...(n.paper_style ? { paper_style: n.paper_style } : {}),
+        ...(n.font_size ? { font_size: n.font_size } : {}),
+        ...(n.text_align ? { text_align: n.text_align } : {}),
+        ...(n.font_family ? { font_family: n.font_family } : {}),
+        ...(n.line_height ? { line_height: n.line_height } : {}),
+        ...(n.border_style ? { border_style: n.border_style } : {}),
+        ...(n.auto_sum !== undefined ? { auto_sum: Boolean(n.auto_sum) } : {}),
         created_at: safeDate(n.created_at || n.createdAt || n['التاريخ'], 'ملاحظات ومهام')
       };
 
@@ -966,6 +1015,124 @@ export function sanitizeAndRepairDatabase(rawData: any): { sanitizedData: any; r
       return trainObj;
     }).filter(Boolean);
     report.tablesSummary['بيانات تدريب المساعد'] = sanitizedData.aiTrainingData.length;
+  }
+
+  // ----------------------------------------------------
+  // 8. ACCOUNTING VOUCHERS, STOCK TRANSFERS, ALLOCATIONS & SYNC AUDIT
+  // ----------------------------------------------------
+  if (Array.isArray(rawData.vouchers)) {
+    sanitizedData.vouchers = rawData.vouchers
+      .map((v: any, idx: number) => {
+        if (!v || typeof v !== 'object') return null;
+        const parsedId = v.id !== undefined && v.id !== null ? parseInt(v.id, 10) : NaN;
+        const obj: any = {
+          voucher_number: safeString(v.voucher_number || v['رقم السند'], `VCH-${idx + 1}`, 'السندات المحاسبية', 'رقم السند'),
+          voucher_type: v.voucher_type === 'payment' ? 'payment' : 'receipt',
+          target_type: ['customer', 'supplier', 'cash_box', 'salary', 'expense', 'other'].includes(v.target_type) ? v.target_type : 'other',
+          party_name: safeString(v.party_name || v['اسم الطرف'] || '', '', 'السندات المحاسبية', 'اسم الطرف'),
+          party_id: v.party_id !== undefined && v.party_id !== null ? Number(v.party_id) : null,
+          ...(v.party_phone ? { party_phone: String(v.party_phone) } : {}),
+          amount: safeNumber(v.amount, 0, 'السندات المحاسبية', 'المبلغ'),
+          cash_box_id: safeNumber(v.cash_box_id, 1, 'السندات المحاسبية', 'الصندوق'),
+          target_cash_box_id: v.target_cash_box_id !== undefined && v.target_cash_box_id !== null ? Number(v.target_cash_box_id) : null,
+          ...(v.payment_method ? { payment_method: v.payment_method } : {}),
+          ...(v.notes ? { notes: String(v.notes) } : {}),
+          user_id: parseOptionalUserId(v),
+          user_name: parseOptionalUserName(v),
+          approval_status: v.approval_status === 'pending' || v.approval_status === 'rejected' ? v.approval_status : 'approved',
+          ...(v.approved_by ? { approved_by: String(v.approved_by) } : {}),
+          ...(v.approved_at ? { approved_at: safeDate(v.approved_at, 'السندات المحاسبية') } : {}),
+          ...(v.rejection_reason ? { rejection_reason: String(v.rejection_reason) } : {}),
+          affects_cash_box_directly: v.affects_cash_box_directly !== undefined ? Boolean(v.affects_cash_box_directly) : undefined,
+          ...(v.source_table ? { source_table: v.source_table } : {}),
+          ...(v.source_id !== undefined && v.source_id !== null ? { source_id: Number(v.source_id) } : {}),
+          ...(v.cloud_id ? { cloud_id: String(v.cloud_id) } : {}),
+          created_at: safeDate(v.created_at || v['التاريخ'], 'السندات المحاسبية')
+        };
+        if (!isNaN(parsedId) && parsedId > 0) obj.id = parsedId;
+        return obj;
+      })
+      .filter(Boolean);
+    report.tablesSummary['السندات المحاسبية'] = sanitizedData.vouchers.length;
+  }
+
+  if (Array.isArray(rawData.stockTransfers)) {
+    sanitizedData.stockTransfers = rawData.stockTransfers
+      .map((st: any, idx: number) => {
+        if (!st || typeof st !== 'object') return null;
+        const parsedId = st.id !== undefined && st.id !== null ? parseInt(st.id, 10) : NaN;
+        const obj: any = {
+          transfer_number: safeString(st.transfer_number, `STK-${idx + 1}`, 'التحويلات المخزنية', 'رقم التحويل'),
+          product_id: safeNumber(st.product_id, 0, 'التحويلات المخزنية', 'رقم الصنف'),
+          product_name: safeString(st.product_name, '', 'التحويلات المخزنية', 'اسم الصنف'),
+          quantity: safeNumber(st.quantity, 0, 'التحويلات المخزنية', 'الكمية'),
+          from_location: st.from_location === 'user_quota' ? 'user_quota' : 'main_warehouse',
+          to_location: ['user_quota', 'main_warehouse', 'branch'].includes(st.to_location) ? st.to_location : 'user_quota',
+          from_user_id: st.from_user_id !== undefined && st.from_user_id !== null ? Number(st.from_user_id) : null,
+          to_user_id: st.to_user_id !== undefined && st.to_user_id !== null ? Number(st.to_user_id) : null,
+          ...(st.to_user_name ? { to_user_name: String(st.to_user_name) } : {}),
+          ...(st.notes ? { notes: String(st.notes) } : {}),
+          ...(st.requested_by ? { requested_by: String(st.requested_by) } : {}),
+          user_id: parseOptionalUserId(st),
+          approval_status: st.approval_status === 'pending' || st.approval_status === 'rejected' ? st.approval_status : 'approved',
+          ...(st.approved_by ? { approved_by: String(st.approved_by) } : {}),
+          ...(st.approved_at ? { approved_at: safeDate(st.approved_at, 'التحويلات المخزنية') } : {}),
+          ...(st.rejection_reason ? { rejection_reason: String(st.rejection_reason) } : {}),
+          ...(st.cloud_id ? { cloud_id: String(st.cloud_id) } : {}),
+          created_at: safeDate(st.created_at, 'التحويلات المخزنية')
+        };
+        if (!isNaN(parsedId) && parsedId > 0) obj.id = parsedId;
+        return obj;
+      })
+      .filter(Boolean);
+    report.tablesSummary['التحويلات المخزنية'] = sanitizedData.stockTransfers.length;
+  }
+
+  if (Array.isArray(rawData.stockAllocations)) {
+    sanitizedData.stockAllocations = rawData.stockAllocations
+      .map((sa: any) => {
+        if (!sa || typeof sa !== 'object') return null;
+        const parsedId = sa.id !== undefined && sa.id !== null ? parseInt(sa.id, 10) : NaN;
+        const obj: any = {
+          user_id: safeNumber(sa.user_id, 0, 'حصص المخزون', 'المستخدم'),
+          ...(sa.user_name ? { user_name: String(sa.user_name) } : {}),
+          product_id: safeNumber(sa.product_id, 0, 'حصص المخزون', 'الصنف'),
+          ...(sa.product_name ? { product_name: String(sa.product_name) } : {}),
+          allocated_quantity: safeNumber(sa.allocated_quantity, 0, 'حصص المخزون', 'الكمية المخصصة'),
+          updated_at: safeDate(sa.updated_at, 'حصص المخزون')
+        };
+        if (!isNaN(parsedId) && parsedId > 0) obj.id = parsedId;
+        return obj;
+      })
+      .filter(Boolean);
+    report.tablesSummary['حصص المخزون'] = sanitizedData.stockAllocations.length;
+  }
+
+  if (Array.isArray(rawData.syncAuditLog)) {
+    sanitizedData.syncAuditLog = rawData.syncAuditLog
+      .map((l: any) => {
+        if (!l || typeof l !== 'object') return null;
+        const parsedId = l.id !== undefined && l.id !== null ? parseInt(l.id, 10) : NaN;
+        const obj: any = {
+          entityType: l.entityType || 'workspace',
+          entityId: String(l.entityId || ''),
+          recordLabel: String(l.recordLabel || ''),
+          action: l.action || 'pulled_from_cloud',
+          winnerSource: l.winnerSource || 'local',
+          ...(l.localUpdatedAt ? { localUpdatedAt: String(l.localUpdatedAt) } : {}),
+          ...(l.cloudUpdatedAt ? { cloudUpdatedAt: String(l.cloudUpdatedAt) } : {}),
+          summary: String(l.summary || ''),
+          ...(l.previousSnapshot ? { previousSnapshot: String(l.previousSnapshot) } : {}),
+          ...(l.winningSnapshot ? { winningSnapshot: String(l.winningSnapshot) } : {}),
+          ...(l.sourceDeviceId ? { sourceDeviceId: String(l.sourceDeviceId) } : {}),
+          ...(l.userName ? { userName: String(l.userName) } : {}),
+          createdAt: safeDate(l.createdAt, 'سجل المزامنة')
+        };
+        if (!isNaN(parsedId) && parsedId > 0) obj.id = parsedId;
+        return obj;
+      })
+      .filter(Boolean);
+    report.tablesSummary['سجل المزامنة والتعارضات'] = sanitizedData.syncAuditLog.length;
   }
 
   return { sanitizedData, report };
@@ -1722,6 +1889,10 @@ export async function importAndRepairDatabaseOffline(
       db.cashBoxes,
       db.cashBoxTransfers,
       db.appUsers,
+      db.vouchers,
+      db.stockTransfers,
+      db.stockAllocations,
+      db.syncAuditLog,
       db.aiConversations,
       db.aiMessages,
       db.knowledgeDocuments,
@@ -1755,6 +1926,10 @@ export async function importAndRepairDatabaseOffline(
         if (sanitizedData.cashBoxes) await db.cashBoxes.clear();
         if (sanitizedData.cashBoxTransfers) await db.cashBoxTransfers.clear();
         if (sanitizedData.appUsers) await db.appUsers.clear();
+        if (sanitizedData.vouchers) await db.vouchers.clear();
+        if (sanitizedData.stockTransfers) await db.stockTransfers.clear();
+        if (sanitizedData.stockAllocations) await db.stockAllocations.clear();
+        if (sanitizedData.syncAuditLog) await db.syncAuditLog.clear();
         if (sanitizedData.aiConversations) await db.aiConversations.clear();
         if (sanitizedData.aiMessages) await db.aiMessages.clear();
         if (sanitizedData.knowledgeDocuments) await db.knowledgeDocuments.clear();
@@ -1792,6 +1967,10 @@ export async function importAndRepairDatabaseOffline(
       await safeImportTableRecords(db.cashBoxes, sanitizedData.cashBoxes, 'cashBoxes', true);
       await safeImportTableRecords(db.cashBoxTransfers, sanitizedData.cashBoxTransfers, 'cashBoxTransfers', true);
       await safeImportTableRecords(db.appUsers, sanitizedData.appUsers, 'appUsers', true);
+      await safeImportTableRecords(db.vouchers, sanitizedData.vouchers, 'vouchers', true);
+      await safeImportTableRecords(db.stockTransfers, sanitizedData.stockTransfers, 'stockTransfers', true);
+      await safeImportTableRecords(db.stockAllocations, sanitizedData.stockAllocations, 'stockAllocations', true);
+      await safeImportTableRecords(db.syncAuditLog, sanitizedData.syncAuditLog, 'syncAuditLog', true);
       await safeImportTableRecords(db.aiConversations, sanitizedData.aiConversations, 'aiConversations', false);
       await safeImportTableRecords(db.aiMessages, sanitizedData.aiMessages, 'aiMessages', false);
       await safeImportTableRecords(db.knowledgeDocuments, sanitizedData.knowledgeDocuments, 'knowledgeDocuments', true);

@@ -645,6 +645,31 @@ export async function loadWorkspaceEntitlement(): Promise<WorkspaceEntitlement |
   return null;
 }
 
+/**
+ * Synchronous reader for saved workspace entitlement (memory cache -> localStorage -> sessionStorage).
+ * Prevents sub-user branch devices from mistakenly assuming Primary Owner permissions during background sync.
+ */
+export function getSavedWorkspaceEntitlementSync(): WorkspaceEntitlement | null {
+  if (memoryWorkspaceCache) return memoryWorkspaceCache;
+  let raw: string | null = null;
+  if (typeof localStorage !== 'undefined') {
+    try { raw = localStorage.getItem(WORKSPACE_VAULT_STORAGE_KEY); } catch {}
+  }
+  if (!raw && typeof sessionStorage !== 'undefined') {
+    try { raw = sessionStorage.getItem(WORKSPACE_VAULT_STORAGE_KEY); } catch {}
+  }
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as WorkspaceEntitlement;
+      if (parsed && parsed.workspaceId && parsed.subUserId) {
+        memoryWorkspaceCache = parsed;
+        return parsed;
+      }
+    } catch {}
+  }
+  return null;
+}
+
 export async function clearWorkspaceEntitlement(): Promise<void> {
   memoryWorkspaceCache = null;
   if (typeof localStorage !== 'undefined') {
@@ -950,6 +975,44 @@ export function resetTrialPeriod(): { success: boolean; daysLeft: number; reason
   }
 
   return { success: true, daysLeft: 7 };
+}
+
+/**
+ * Computes genuine remaining trial status from the isolated licensing vault.
+ * Prevents Google Sign-In or storage clears from infinitely resetting a consumed/expired 7-day trial.
+ */
+export function getEffectiveTrialStatus(): { isInTrial: boolean; trialDaysLeft: number } {
+  const vault = getStoredLicensingVault();
+  const deviceID = vault?.deviceID || getPermanentDeviceID();
+  const now = new Date();
+  const installIso = vault?.firstInstallDate || now.toISOString();
+  const installedMs = new Date(installIso).getTime();
+
+  if (Number.isNaN(installedMs)) {
+    return { isInTrial: false, trialDaysLeft: 0 };
+  }
+
+  const elapsedDays = (now.getTime() - installedMs) / (1000 * 60 * 60 * 24);
+  if (elapsedDays >= 7) {
+    if (vault && !vault.trialConsumed) {
+      saveLicensingVault({
+        deviceID,
+        activationDetails: vault.activationDetails || null,
+        firstInstallDate: vault.firstInstallDate,
+        trialConsumed: true,
+        tamperSignature: vault.tamperSignature || '',
+        hardwareFingerprint: vault.hardwareFingerprint || getHardwareDeviceFingerprint(),
+        updatedAt: now.toISOString()
+      });
+    }
+    return { isInTrial: false, trialDaysLeft: 0 };
+  }
+
+  const daysLeft = Math.max(0, Math.ceil(7 - elapsedDays));
+  return {
+    isInTrial: daysLeft > 0,
+    trialDaysLeft: daysLeft
+  };
 }
 
 /**

@@ -113,4 +113,46 @@ test('8. AndroidManifest and Firestore rules adhere to least-privilege baselines
   assert.ok(rules.includes('allow list: if isWorkspaceOwner(workspaceId);'));
   assert.ok(rules.includes('isActiveLinkedDevice'));
   assert.ok(!rules.includes("allow write: if isWorkspaceOwner(workspaceId) || ("));
+
+  // Defect #1 Hardening Regression Checks (Zero-Trust Firestore Rules)
+  assert.ok(!rules.includes('allow get: if true;'), 'Public unauthenticated get: if true must not exist on sensitive collections');
+  assert.ok(rules.includes('isWorkspaceMember(workspaceId)'), 'Workspace data must require explicit workspace membership');
+  assert.ok(rules.includes('match /member_uids/{memberUid}'), 'Explicit member_uids subcollection must exist');
+  assert.ok(rules.includes('match /authorized_emails/{memberEmail}'), 'Owner-managed authorized_emails subcollection must exist');
+  assert.ok(rules.includes('match /join_requests/{requesterUid}'), 'Approval-gated join_requests subcollection must exist');
+  assert.ok(
+    rules.includes('match /sub_user_logins/{username}') && rules.includes('allow read: if isWorkspaceOwner(workspaceId);'),
+    'sub_user_logins credential hashes must be strictly Owner-only'
+  );
+  assert.ok(
+    rules.includes("authorizedUid == request.auth.uid"),
+    'linked_devices must bind device identity strictly to authenticated UID'
+  );
 });
+
+test('9. Unauthenticated cloud calls fail closed without network leakage', async () => {
+  const { resolveWorkspaceByCode, PendingWorkspaceApprovalError } = await import('../src/services/workspaceCloud');
+  const { submitActivationRequest } = await import('../src/services/firebase');
+
+  await assert.rejects(
+    () => resolveWorkspaceByCode('WS-8F2K9A'),
+    /Google/,
+    'resolveWorkspaceByCode must reject when Firebase Auth currentUser is absent'
+  );
+
+  await assert.rejects(
+    () => submitActivationRequest('DEV-TEST-001', 'Test Store', '777000111', 'initial', 365),
+    /Google/,
+    'submitActivationRequest must reject when Firebase Auth currentUser is absent'
+  );
+
+  const err = new PendingWorkspaceApprovalError({
+    workspaceId: 'ws_1',
+    workspaceCode: 'WS-123456',
+    requesterUid: 'uid_abc',
+    storeName: 'متجر الاختبار'
+  });
+  assert.equal(err.name, 'PendingWorkspaceApprovalError');
+  assert.equal(err.workspaceCode, 'WS-123456');
+});
+
