@@ -50,6 +50,7 @@ public class NativeAppUpdaterPlugin extends Plugin {
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private volatile boolean isDownloading = false;
+    private volatile boolean pendingInstallAfterPermission = false;
 
     private boolean isAllowedHttpsUrl(URL url) {
         if (url == null) return false;
@@ -142,6 +143,7 @@ public class NativeAppUpdaterPlugin extends Plugin {
         }
 
         if (!canInstallPackages(activity)) {
+            pendingInstallAfterPermission = true;
             try {
                 openUnknownSourcesSettings(activity);
             } catch (Exception e) {
@@ -151,10 +153,12 @@ public class NativeAppUpdaterPlugin extends Plugin {
             res.put("installed", false);
             res.put("hasCachedApk", true);
             res.put("needsPermission", true);
-            res.put("message", "يرجى تفعيل خيار «السماح بتثبيت التطبيقات من هذا المصدر» ثم اضغط متابعة التثبيت.");
+            res.put("message", "يرجى تفعيل خيار «السماح بتثبيت التطبيقات من هذا المصدر» وسيتم تشغيل التثبيت تلقائياً فور العودة للتطبيق.");
             call.resolve(res);
             return;
         }
+
+        pendingInstallAfterPermission = false;
 
         activity.runOnUiThread(() -> {
             try {
@@ -300,6 +304,7 @@ public class NativeAppUpdaterPlugin extends Plugin {
                 emitProgress("downloaded", 100, downloadedBytes, totalBytes > 0 ? totalBytes : downloadedBytes);
 
                 if (!canInstallPackages(activity)) {
+                    pendingInstallAfterPermission = true;
                     try {
                         openUnknownSourcesSettings(activity);
                     } catch (Exception e) {
@@ -309,11 +314,12 @@ public class NativeAppUpdaterPlugin extends Plugin {
                     res.put("installed", false);
                     res.put("needsPermission", true);
                     res.put("hasCachedApk", true);
-                    res.put("message", "تم تنزيل التحديث داخل التطبيق. يرجى السماح بتثبيت التطبيقات من هذا المصدر ثم الضغط على «متابعة التثبيت الآن».");
+                    res.put("message", "تم تنزيل التحديث داخل التطبيق. يرجى السماح بتثبيت التطبيقات من هذا المصدر وسيبدأ التثبيت تلقائياً عند العودة.");
                     call.resolve(res);
                     return;
                 }
 
+                pendingInstallAfterPermission = false;
                 final File readyApk = targetFile;
                 final long finalSize = downloadedBytes;
                 activity.runOnUiThread(() -> {
@@ -324,11 +330,11 @@ public class NativeAppUpdaterPlugin extends Plugin {
                         res.put("installed", true);
                         res.put("needsPermission", false);
                         res.put("hasCachedApk", true);
-                        res.put("message", "تم تنزيل التحديث وفتح مثبت النظام مباشرة لتثبيته فوق النسخة الحالية بأمان.");
+                        res.put("message", "اكتمل تنزيل التحديث وجارٍ تثبيته الآن فوق النسخة الحالية بأمان.");
                         call.resolve(res);
                     } catch (Exception installErr) {
                         Log.e(TAG, "Failed to launch installer", installErr);
-                        call.reject("تم تنزيل التحديث لكن تعذر فتح مثبت الحزم: " + installErr.getMessage(), "INSTALL_ERROR", installErr);
+                        call.reject("تم تنزيل التحديث لكن تعذر فتح مثبت النظام.", "INSTALL_ERROR", installErr);
                     }
                 });
             } catch (Exception e) {
@@ -338,12 +344,39 @@ public class NativeAppUpdaterPlugin extends Plugin {
                     tempFile.delete();
                 }
                 emitProgress("error", 0, 0, -1);
-                call.reject(e.getMessage() != null ? e.getMessage() : "تعذر تنزيل التحديث داخل التطبيق.", "DOWNLOAD_ERROR", e);
+                String safeMsg = "تعذر تنزيل التحديث حالياً، تأكد من اتصال الإنترنت وأعد المحاولة.";
+                call.reject(safeMsg, "DOWNLOAD_ERROR", e);
             } finally {
                 if (connection != null) {
                     connection.disconnect();
                 }
                 isDownloading = false;
+            }
+        });
+    }
+
+    @Override
+    protected void handleOnResume() {
+        super.handleOnResume();
+        if (!pendingInstallAfterPermission) return;
+        Activity activity = getActivity();
+        if (activity == null) return;
+        if (!canInstallPackages(activity)) return;
+
+        File apkFile = getTargetApkFile(activity);
+        if (!isValidApkFile(apkFile)) {
+            pendingInstallAfterPermission = false;
+            return;
+        }
+
+        pendingInstallAfterPermission = false;
+        activity.runOnUiThread(() -> {
+            try {
+                emitProgress("installing", 100, apkFile.length(), apkFile.length());
+                launchPackageInstaller(activity, apkFile);
+            } catch (Exception e) {
+                Log.e(TAG, "Auto-resume installer launch failed", e);
+                emitProgress("error", 0, 0, -1);
             }
         });
     }

@@ -118,6 +118,45 @@ const LOCAL_STORAGE_VERSION_CODE_KEY = 'app_installed_version_code';
 export const UPDATE_SAFETY_NOTICE =
   'التحديث آمن ويثبت فوق النسخة الحالية مع الحفاظ التام على بياناتك وفواتيرك.';
 
+export const DEFAULT_CLEAN_UPDATE_MESSAGE =
+  'يتوفر إصدار أحدث يتضمن تحسينات في الأداء وإصلاحات عامة للنظام.';
+
+/**
+ * Strips all URLs, repository names, tags, and technical release metadata
+ * so users inside the app never see any external link or repository address.
+ */
+export function sanitizeReleaseNotesForUser(raw?: string | null, fallback = DEFAULT_CLEAN_UPDATE_MESSAGE): string {
+  if (!raw || typeof raw !== 'string') return fallback;
+
+  const withoutMarkdownLinks = raw.replace(/\[([^\]]+)\]\((?:https?:\/\/|www\.)[^)]+\)/gi, '$1');
+  const blockedLinePattern =
+    /(https?:\/\/|www\.|github\.com|githubusercontent\.com|gitlab\.com|bitbucket\.org|رابط\s*(التنزيل|التحميل|المستودع|الإصدار)|مستودع|latest-v\d+|versioncode|رقم\s*البناء|download\s*(link|url)|release\s*tag|tag\s*:|شهادة\s*مختلفة|مفتاح\s*latest)/i;
+
+  const cleanedLines = withoutMarkdownLinks
+    .replace(/\r/g, '')
+    .split('\n')
+    .map((line) =>
+      line
+        .replace(/^#{1,6}\s*/g, '')
+        .replace(/^[\-*•]+\s*/g, '')
+        .replace(/\*\*/g, '')
+        .replace(/`/g, '')
+        .trim()
+    )
+    .filter((line) => line.length > 0 && !blockedLinePattern.test(line))
+    .map((line) =>
+      line
+        .replace(/(?:https?:\/\/|www\.)\S+/gi, '')
+        .replace(/\b[a-z0-9.-]*github[a-z0-9.-]*\S*/gi, '')
+        .replace(/\s{2,}/g, ' ')
+        .trim()
+    )
+    .filter((line) => line.length >= 4 && !/^[\d\s.\-:()v]+$/i.test(line));
+
+  if (cleanedLines.length === 0) return fallback;
+  return cleanedLines.slice(0, 3).join(' • ').slice(0, 260);
+}
+
 /**
  * Returns the exact build-time bundled version injected from public/version.json.
  */
@@ -313,8 +352,8 @@ export async function fetchGitHubLatestRelease(): Promise<GitHubReleaseInfo | nu
         tag_name: tagName,
         versionName: cleanVersion,
         versionCode: releaseVersionCode,
-        name: data.name || `إصدار النظام (v${cleanVersion})`,
-        body: data.body || 'تحديث صادر من مستودع GitHub يتضمن تحسينات وإصلاحات.',
+        name: sanitizeReleaseNotesForUser(data.name, `إصدار النظام (v${cleanVersion})`),
+        body: sanitizeReleaseNotesForUser(data.body, DEFAULT_CLEAN_UPDATE_MESSAGE),
         published_at: data.published_at || new Date().toISOString(),
         html_url: data.html_url || `https://github.com/${repo}/releases/tag/${tagName}`,
         assets,
@@ -417,7 +456,7 @@ export async function checkAppUpdates(): Promise<UpdateCheckResult> {
         features: [],
         isNativeApp: true,
         source: 'GITHUB_RELEASE',
-        errorMessage: 'تعذر الوصول إلى مستودع GitHub للتحقق من إصدار APK.',
+        errorMessage: 'تعذر التحقق من التحديثات حالياً، تأكد من اتصال الإنترنت.',
       };
     }
 
@@ -437,8 +476,8 @@ export async function checkAppUpdates(): Promise<UpdateCheckResult> {
       latestVersion: remoteVersion,
       latestVersionCode: remoteCode,
       updateUrl: githubRelease.apkUrl || getApkDownloadUrl(),
-      releaseNotes: githubRelease.body || githubRelease.name,
-      features: githubRelease.name ? [githubRelease.name] : [],
+      releaseNotes: sanitizeReleaseNotesForUser(githubRelease.body, DEFAULT_CLEAN_UPDATE_MESSAGE),
+      features: [],
       isNativeApp: true,
       githubRelease,
       source: 'GITHUB_RELEASE',
@@ -495,9 +534,10 @@ export async function checkAppUpdates(): Promise<UpdateCheckResult> {
     latestVersion: remoteVersion,
     latestVersionCode: remoteCode,
     updateUrl: githubRelease?.apkUrl || getApkDownloadUrl(activeManifest.updateUrl),
-    releaseNotes:
-      activeManifest.releaseNotes || 'تم نشر إصدار أحدث يحتوي على تحسينات وإصلاحات للتطبيق.',
-    features: activeManifest.features || [],
+    releaseNotes: sanitizeReleaseNotesForUser(activeManifest.releaseNotes, DEFAULT_CLEAN_UPDATE_MESSAGE),
+    features: (activeManifest.features || [])
+      .map((f) => sanitizeReleaseNotesForUser(f, ''))
+      .filter(Boolean),
     isNativeApp: false,
     githubRelease: githubRelease || undefined,
     source,
@@ -731,12 +771,25 @@ export async function installDownloadedAPK(
           message: errMsg || 'تعذر تنزيل التحديث داخل التطبيق.',
         };
       }
-      // Fall through only for older APK binaries without NativeAppUpdater plugin compiled in
+      return {
+        success: false,
+        method: 'NATIVE_UPDATER',
+        message: 'هذه النسخة من التطبيق لا تدعم التحديث الداخلي المباشر بعد. يرجى تثبيت الإصدار الأحدث لمرة واحدة.',
+      };
     } finally {
       if (progressHandle) {
         await progressHandle.remove().catch(() => {});
       }
     }
+  }
+
+  // Strictly block opening external browsers or third-party download apps inside the Android APK.
+  if (isCapNative) {
+    return {
+      success: false,
+      method: 'NATIVE_UPDATER',
+      message: 'تعذر بدء التحديث الداخلي. تأكد من اتصال الإنترنت ثم أعد المحاولة.',
+    };
   }
   const androidBridge = win.Android || win.android || win.JSBridge || win.AndroidBridge;
 

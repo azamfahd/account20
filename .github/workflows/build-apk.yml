@@ -127,10 +127,8 @@ jobs:
           tag_name: latest-v2
           name: 'Account20 Android APK v${{ steps.build.outputs.version_name }} (latest-v2)'
           body: |
-            ## تحديث Android موقّع بمفتاح latest-v2
-            إذا كنت تستخدم APK أقدم موقّعًا بشهادة مختلفة، صدّر نسخة احتياطية قبل إزالة التطبيق القديم وتثبيت هذا الإصدار ثم استعادة النسخة.
-            إذا كانت نسختك موقّعة بمفتاح latest-v2 نفسه، فهذا تحديث عادي يحافظ على بيانات التطبيق؛ سيطلب Android موافقتك على التثبيت.
-            رابط التنزيل: https://github.com/${{ github.repository }}/releases/download/latest-v2/app-release.apk
+            ## تحديث جديد للنظام المحاسبي الذكي
+            يتضمن هذا الإصدار تحسينات في الأداء وإصلاحات عامة مع الحفاظ الكامل على بيانات التطبيق وفواتيرك.
             الإصدار: v${{ steps.build.outputs.version_name }} (versionCode: ${{ steps.build.outputs.version_code }})
             رقم البناء: ${{ github.run_number }}
           files: |

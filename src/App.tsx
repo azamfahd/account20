@@ -92,6 +92,7 @@ import {
   getApkDownloadUrl,
   getBundledWebVersion,
   getInstalledVersionInfo,
+  sanitizeReleaseNotesForUser,
   type ApkUpdateProgress,
 } from './services/updateService';
 import { DownloadToast } from './components/DownloadToast';
@@ -795,12 +796,12 @@ export default function App() {
   };
 
   const handleDownloadAPK = async (_force = false) => {
-    let apkUrl = remoteAppConfig?.apkUrl || getApkDownloadUrl();
     if (isNativeAndroid) {
-      const update = await checkAppUpdates();
-      apkUrl = update.updateUrl || getApkDownloadUrl();
+      await handleUpdateAppNow();
+      return;
     }
-    showNotification('جاري بدء تحميل وتثبيت حزمة الـ APK مباشرة من مستودع GitHub... (تثبيت آمن مع الاحتفاظ بكافة بياناتك)', 'success');
+    const apkUrl = remoteAppConfig?.apkUrl || getApkDownloadUrl();
+    showNotification('جاري بدء تنزيل ملف التحديث... (تثبيت آمن مع الاحتفاظ بكافة بياناتك)', 'success');
     const res = await installDownloadedAPK(apkUrl);
     if (res.message && res.method !== 'DIRECT_BROWSER') {
       showNotification(res.message, 'success');
@@ -833,14 +834,15 @@ export default function App() {
       if (res.hasUpdate) {
         setHasPendingUpdate(true);
         setRemoteVersionCode(res.latestVersionCode);
+        const cleanNotes = sanitizeReleaseNotesForUser(res.releaseNotes);
         setRemoteAppConfig({
           latestVersion: res.latestVersion,
           apkUrl: res.updateUrl,
-          updateMessage: res.releaseNotes,
+          updateMessage: cleanNotes,
           mandatory: false,
           updatedAt: res.publishedAt || new Date().toISOString(),
         });
-        setUpdateBannerMessage(res.releaseNotes || `يتوفر إصدار أحدث v${res.latestVersion}`);
+        setUpdateBannerMessage(cleanNotes);
         setApkUpdateProgress({ status: 'idle', progress: 0 });
         setShowUpdateBanner(true);
         setIsSidebarOpen(false);
@@ -879,17 +881,22 @@ export default function App() {
       // If cached APK is missing, fall through to re-download
     }
 
-    const update = await checkAppUpdates();
-    if (update.verified && !update.hasUpdate) {
-      setHasPendingUpdate(false);
-      setApkUpdateProgress({ status: 'idle', progress: 0 });
-      setShowUpdateBanner(false);
-      showNotification(`التطبيق محدث بالفعل على آخر إصدار (v${update.currentVersion})`, 'success');
-      return;
-    }
-
-    const targetUrl = update.updateUrl || remoteAppConfig?.apkUrl || getApkDownloadUrl();
+    // Start internal download immediately using the already-verified URL so the button responds instantaneously.
+    setShowUpdateBanner(true);
     setApkUpdateProgress({ status: 'downloading', progress: 0 });
+
+    let targetUrl = remoteAppConfig?.apkUrl || '';
+    if (!targetUrl) {
+      const update = await checkAppUpdates();
+      if (update.verified && !update.hasUpdate) {
+        setHasPendingUpdate(false);
+        setApkUpdateProgress({ status: 'idle', progress: 0 });
+        setShowUpdateBanner(false);
+        showNotification(`التطبيق محدث بالفعل على آخر إصدار (v${update.currentVersion})`, 'success');
+        return;
+      }
+      targetUrl = update.updateUrl || getApkDownloadUrl();
+    }
 
     const result = await installDownloadedAPK(targetUrl, (prog) => {
       setApkUpdateProgress(prog);
@@ -2150,14 +2157,15 @@ export default function App() {
             if (res.isNativeApp && res.verified && res.hasUpdate) {
               setHasPendingUpdate(true);
               setRemoteVersionCode(res.latestVersionCode);
+              const cleanNotes = sanitizeReleaseNotesForUser(res.releaseNotes);
               setRemoteAppConfig({
                 latestVersion: res.latestVersion,
                 apkUrl: res.updateUrl,
-                updateMessage: res.releaseNotes,
+                updateMessage: cleanNotes,
                 mandatory: false,
                 updatedAt: res.publishedAt || new Date().toISOString(),
               });
-              setUpdateBannerMessage(res.releaseNotes || `يتوفر إصدار أحدث v${res.latestVersion}`);
+              setUpdateBannerMessage(cleanNotes);
               setApkUpdateProgress({ status: 'idle', progress: 0 });
               setShowUpdateBanner(true);
             } else {
