@@ -33,11 +33,19 @@ import {
   PieChart,
   Info,
   ShieldAlert,
-  Wrench
+  Wrench,
+  Cloud,
+  CloudOff,
+  LogIn
 } from 'lucide-react';
 import VisualModelsExtension from '../VisualModelsExtension';
 import { getProductMinStockAlert } from '../../utils/accounting';
-import { processUserQuery } from '../../services/ai/aiRouter';
+import { routeUserQuery } from '../../services/ai/aiRouter';
+import {
+  isCloudAIPreferenceEnabled,
+  setCloudAIPreferenceEnabled,
+  getCloudAIDailyUsage
+} from '../../services/ai/cloudGemini';
 import { COMPREHENSIVE_QUICK_QUESTIONS, QUICK_QUESTION_CATEGORIES, QuickQuestionItem } from '../../data/aiQuestions';
 
 export interface SmartAdvisorModalProps {
@@ -54,6 +62,10 @@ export interface SmartAdvisorModalProps {
   onOpenAnomalyModal?: (type: 'debt' | 'low_stock' | 'negative_profit' | 'cash_leak') => void;
   initialQuery?: string | null;
   onClearInitialQuery?: () => void;
+  isCloudAuthenticated?: boolean;
+  isOnline?: boolean;
+  storeName?: string;
+  onGoogleSignIn?: () => Promise<void> | void;
 }
 
 // Memoized Chat Input Form to prevent lag when typing
@@ -125,14 +137,25 @@ export function SmartAdvisorModal({
   currency,
   onOpenAnomalyModal,
   initialQuery,
-  onClearInitialQuery
+  onClearInitialQuery,
+  isCloudAuthenticated = false,
+  isOnline = true,
+  storeName,
+  onGoogleSignIn
 }: SmartAdvisorModalProps) {
   const [advisorActiveTab, setAdvisorActiveTab] = useState<'chat' | 'forecasting' | 'recommendations' | 'visual_models'>('chat');
+  const [isCloudAIMode, setIsCloudAIMode] = useState<boolean>(() => isCloudAIPreferenceEnabled());
+  const [cloudUsage, setCloudUsage] = useState(() => getCloudAIDailyUsage());
+  const [isSigningInCloud, setIsSigningInCloud] = useState(false);
   const [chatMessages, setChatMessages] = useState<{
     id: string;
     role: 'user' | 'assistant';
     text: string;
     stages?: any[];
+    mode?: 'local' | 'cloud';
+    cloudModel?: string;
+    fallbackUsed?: boolean;
+    fallbackReason?: string;
     timestamp: Date;
   }[]>([]);
   const [activeConversationId, setActiveConversationId] = useState<string>(() => 'session_' + Date.now());
@@ -211,16 +234,55 @@ export function SmartAdvisorModal({
     }
   };
 
-  const resolveSmartQuery = async (query: string): Promise<{ answer: string; stages?: any[] } | string> => {
+  const handleToggleCloudAIMode = () => {
+    const next = !isCloudAIMode;
+    setIsCloudAIMode(next);
+    setCloudAIPreferenceEnabled(next);
+    setCloudUsage(getCloudAIDailyUsage());
+  };
+
+  const handleCloudGoogleSignIn = async () => {
+    if (!onGoogleSignIn || isSigningInCloud) return;
+    setIsSigningInCloud(true);
     try {
-      const answer = await processUserQuery(query, activeConversationId);
+      await onGoogleSignIn();
+    } finally {
+      setIsSigningInCloud(false);
+    }
+  };
+
+  const resolveSmartQuery = async (query: string): Promise<{
+    answer: string;
+    stages?: any[];
+    mode?: 'local' | 'cloud';
+    cloudModel?: string;
+    fallbackUsed?: boolean;
+    fallbackReason?: string;
+  }> => {
+    try {
+      const shouldUseCloud = isCloudAIMode && isOnline && isCloudAuthenticated;
+      const result = await routeUserQuery(query, {
+        conversationId: activeConversationId,
+        useCloudAI: shouldUseCloud,
+        currency,
+        storeName
+      });
+      if (result.metadata?.mode === 'cloud' || isCloudAIMode) {
+        setCloudUsage(getCloudAIDailyUsage());
+      }
       return {
-        answer: answer || 'عذراً، لم أتمكن من فهم استفسارك بدقة كافية. يرجى إعادة صياغة السؤال أو اختيار أحد الأسئلة الجاهزة من بنك الأسئلة.'
+        answer: result.answer || 'عذراً، لم أتمكن من فهم استفسارك بدقة كافية. يرجى إعادة صياغة السؤال أو اختيار أحد الأسئلة الجاهزة من بنك الأسئلة.',
+        stages: result.processingStages,
+        mode: result.metadata?.mode || 'local',
+        cloudModel: result.metadata?.cloudModel,
+        fallbackUsed: result.metadata?.fallbackUsed,
+        fallbackReason: result.metadata?.fallbackReason
       };
     } catch (err) {
       console.warn('AI Engine Router error:', err);
       return {
-        answer: 'عذراً، حدث خطأ أثناء معالجة الاستفسار. يرجى المحاولة مرة أخرى.'
+        answer: 'عذراً، حدث خطأ أثناء معالجة الاستفسار. يرجى المحاولة مرة أخرى.',
+        mode: 'local'
       };
     }
   };
@@ -243,7 +305,7 @@ export function SmartAdvisorModal({
     // Call AI processing asynchronously
     try {
       const responseObj = await resolveSmartQuery(query);
-      const text = typeof responseObj === 'string' ? responseObj : responseObj.answer;
+      const text = responseObj.answer;
       const defaultStages = [
         {
           stageNumber: 1,
@@ -278,7 +340,7 @@ export function SmartAdvisorModal({
           details: 'تم إخراج الإجابة النهائية.'
         }
       ];
-      const stages = typeof responseObj === 'object' && responseObj.stages && responseObj.stages.length > 0
+      const stages = responseObj.stages && responseObj.stages.length > 0
         ? responseObj.stages
         : defaultStages;
 
@@ -289,6 +351,10 @@ export function SmartAdvisorModal({
           role: 'assistant' as const,
           text,
           stages,
+          mode: responseObj.mode,
+          cloudModel: responseObj.cloudModel,
+          fallbackUsed: responseObj.fallbackUsed,
+          fallbackReason: responseObj.fallbackReason,
           timestamp: new Date()
         }
       ]);
@@ -936,8 +1002,17 @@ export function SmartAdvisorModal({
           </div>
 
           <div className="hidden lg:flex items-center gap-2 text-slate-400 text-xs font-medium">
-            <ShieldCheck className="w-4 h-4 text-emerald-400" />
-            <span>بيانات محلية 100% بدون أي تسريب</span>
+            {isCloudAIMode ? (
+              <>
+                <Cloud className="w-4 h-4 text-sky-400" />
+                <span>وضع هجين: ملخص الأدلة فقط عبر Firebase Gemini</span>
+              </>
+            ) : (
+              <>
+                <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                <span>بيانات محلية 100% بدون أي تسريب</span>
+              </>
+            )}
           </div>
         </div>
 
@@ -976,7 +1051,25 @@ export function SmartAdvisorModal({
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2 self-end sm:self-auto">
+                      <div className="flex items-center flex-wrap gap-2 self-end sm:self-auto">
+                        <button
+                          type="button"
+                          onClick={handleToggleCloudAIMode}
+                          className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer border ${
+                            isCloudAIMode
+                              ? 'bg-sky-500/25 hover:bg-sky-500/35 border-sky-400/50 text-sky-200 shadow-sm'
+                              : 'bg-slate-800/80 hover:bg-slate-700/80 border-slate-600/70 text-slate-300'
+                          }`}
+                          title="تبديل اختياري بين المعالجة المحلية والذكاء السحابي Gemini عبر Firebase بدون مفتاح API"
+                        >
+                          {isCloudAIMode ? (
+                            <Cloud className="w-3.5 h-3.5 text-sky-300" />
+                          ) : (
+                            <CloudOff className="w-3.5 h-3.5 text-emerald-400" />
+                          )}
+                          <span>{isCloudAIMode ? 'Gemini سحابي: مفعّل' : 'وضع محلي (تفعيل السحابة)'}</span>
+                        </button>
+
                         <button
                           type="button"
                           onClick={() => setIsQuestionBankOpen(true)}
@@ -996,6 +1089,33 @@ export function SmartAdvisorModal({
                         </button>
                       </div>
                     </div>
+
+                    {/* Optional Cloud Gemini Status / Privacy / Sign-In Strip */}
+                    {isCloudAIMode && (
+                      <div className="mt-2.5 px-3 py-2 rounded-xl border border-sky-400/30 bg-sky-950/50 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px]">
+                        <div className="flex items-center gap-2 text-sky-100">
+                          <Cloud className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                          <span className="font-bold">
+                            {!isOnline
+                              ? 'غير متصل بالإنترنت — سيعمل المحرك المحلي تلقائياً حتى عودة الاتصال.'
+                              : !isCloudAuthenticated
+                                ? 'يلزم تسجيل الدخول بحساب Google لتشغيل الذكاء السحابي عبر Firebase Gemini (بدون API).'
+                                : `متصل بـ Firebase Gemini بدون مفتاح API • يُرسل ملخص الأرقام فقط • متبقي ${cloudUsage.remaining}/${cloudUsage.limit} اليوم`}
+                          </span>
+                        </div>
+                        {isOnline && !isCloudAuthenticated && onGoogleSignIn && (
+                          <button
+                            type="button"
+                            onClick={handleCloudGoogleSignIn}
+                            disabled={isSigningInCloud}
+                            className="px-2.5 py-1 bg-white hover:bg-sky-50 text-slate-900 rounded-lg text-[10.5px] font-black flex items-center gap-1 cursor-pointer shrink-0 disabled:opacity-60"
+                          >
+                            <LogIn className="w-3 h-3" />
+                            <span>{isSigningInCloud ? 'جارٍ الدخول...' : 'الدخول عبر Google'}</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
 
                     {/* Quick Suggestion Chips */}
                     <div className="mt-3 pt-2.5 border-t border-indigo-900/50 flex items-center gap-2 overflow-x-auto pb-1 custom-scrollbar">
@@ -1081,6 +1201,12 @@ export function SmartAdvisorModal({
                             {/* Execution Stages Badges (for Assistant answers) */}
                             {msg.role === 'assistant' && msg.stages && msg.stages.length > 0 && (
                               <div className="mb-3 pb-2.5 border-b border-indigo-500/20 flex flex-wrap items-center gap-1.5">
+                                {msg.mode === 'cloud' && (
+                                  <span className="bg-sky-500/20 text-sky-200 border border-sky-400/40 px-2 py-0.5 rounded-lg text-[9.5px] font-black flex items-center gap-1">
+                                    <Cloud className="w-3 h-3 text-sky-300" />
+                                    <span>Firebase Gemini</span>
+                                  </span>
+                                )}
                                 {msg.stages.map((stg: any, sIdx: number) => (
                                   <span
                                     key={`stage-badge-${msg.id || msgIdx}-${msgIdx}-${sIdx}`}
@@ -1090,6 +1216,12 @@ export function SmartAdvisorModal({
                                     <span>{stg.badge || stg.title}</span>
                                   </span>
                                 ))}
+                              </div>
+                            )}
+                            {msg.role === 'assistant' && msg.fallbackUsed && msg.fallbackReason && (
+                              <div className="mb-2.5 px-2.5 py-1.5 rounded-xl bg-amber-500/10 border border-amber-400/30 text-amber-200 text-[10.5px] font-bold flex items-center gap-1.5">
+                                <AlertCircle className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                                <span>{msg.fallbackReason}</span>
                               </div>
                             )}
 

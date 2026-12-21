@@ -75,6 +75,8 @@ jobs:
           GITHUB_RUN_NUMBER: ${{ github.run_number }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           RELEASE_NOTES: ${{ github.event.inputs.release_notes }}
+          VITE_RECAPTCHA_SITE_KEY: ${{ secrets.VITE_RECAPTCHA_SITE_KEY }}
+          VITE_RECAPTCHA_PROVIDER: ${{ secrets.VITE_RECAPTCHA_PROVIDER }}
         run: npm run build
 
       - name: 8. Sync Capacitor Android Project

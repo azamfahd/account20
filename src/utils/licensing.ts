@@ -808,11 +808,15 @@ export async function initializeLicensingVault(): Promise<{
 }
 
 /**
- * Activates the application and binds it securely to the current hardware
+ * Activates the application and binds it securely to the current hardware.
+ * SECURITY: For manually entered keys, callers MUST verify the key against Firestore
+ * `issued_licenses/{deviceId}` via `verifyManualLicenseWithCloud` before calling this function.
+ * Client-side `verifyLicenseKey` is only used for key format/device binding compatibility.
  */
 export function activateLicenseInVault(
   licenseKey: string,
-  isCloud: boolean = false
+  isCloud: boolean = false,
+  verifiedExpiresAt?: string
 ): { success: boolean; details?: ActivationDetails; error?: string } {
   const deviceID = getPermanentDeviceID();
   const validation = verifyLicenseKey(deviceID, licenseKey);
@@ -826,7 +830,9 @@ export function activateLicenseInVault(
 
   const now = new Date();
   let expiresAt = '';
-  if (validation.durationDays >= 9999) {
+  if (verifiedExpiresAt && (verifiedExpiresAt === 'lifetime' || !Number.isNaN(Date.parse(verifiedExpiresAt)))) {
+    expiresAt = verifiedExpiresAt;
+  } else if (validation.durationDays >= 9999) {
     expiresAt = 'lifetime';
   } else {
     const expDate = new Date(now.getTime() + validation.durationDays * 24 * 60 * 60 * 1000);
@@ -1013,67 +1019,6 @@ export function getEffectiveTrialStatus(): { isInTrial: boolean; trialDaysLeft: 
     isInTrial: daysLeft > 0,
     trialDaysLeft: daysLeft
   };
-}
-
-/**
- * Activates a lifetime license for the Owner directly on the current device
- */
-export function activateOwnerLifetime(deviceID?: string): { success: boolean; details?: ActivationDetails } {
-  const targetDeviceID = deviceID || getPermanentDeviceID();
-  const lifetimeKey = generateLicenseKey(targetDeviceID, 9999);
-  return activateLicenseInVault(lifetimeKey, true);
-}
-
-/**
- * Owner passcode verification MUST happen server-side (never via client-embedded secrets).
- * Calls POST /api/owner/verify-passcode on the host server.
- */
-export async function verifyOwnerMasterPasscodeServer(code: string): Promise<{
-  ok: boolean;
-  ownerToken?: string;
-  notConfigured?: boolean;
-  rateLimited?: boolean;
-  message?: string;
-}> {
-  const trimmed = (code || '').trim();
-  if (!trimmed) {
-    return { ok: false, message: 'الرجاء إدخال رمز مرور المالك.' };
-  }
-  if (typeof window !== 'undefined' && (window as any).Capacitor?.isNativePlatform?.()) {
-    return {
-      ok: false,
-      notConfigured: true,
-      message: 'لتفعيل المالك في تطبيق الأندرويد يرجى تسجيل الدخول بحساب Google المعتمد للمالك.'
-    };
-  }
-  try {
-    const res = await fetch('/api/owner/verify-passcode', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ passcode: trimmed })
-    });
-    const data = await res.json().catch(() => ({}));
-    if (res.status === 429) {
-      return { ok: false, rateLimited: true, message: data?.error || 'تم تجاوز عدد المحاولات المسموح. انتظر قليلاً.' };
-    }
-    if (res.status === 503 || data?.notConfigured) {
-      return {
-        ok: false,
-        notConfigured: true,
-        message: data?.error || 'التحقق بالرمز غير مفعّل على الخادم؛ يرجى تسجيل الدخول بحساب Google الخاص بالمالك.'
-      };
-    }
-    if (!res.ok || !data?.success) {
-      return { ok: false, message: data?.error || 'رمز المرور الخاص بالمالك غير صحيح!' };
-    }
-    return { ok: true, ownerToken: data.ownerToken };
-  } catch {
-    return {
-      ok: false,
-      notConfigured: true,
-      message: 'تعذر الوصول للخادم للتحقق؛ يرجى تسجيل الدخول بحساب Google الخاص بالمالك.'
-    };
-  }
 }
 
 /**

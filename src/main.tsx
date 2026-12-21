@@ -59,8 +59,7 @@ if (typeof window !== 'undefined') {
       msg.includes('send was called before connect') ||
       msg.includes('closed without opened') ||
       msg.includes('auth/network-request-failed') ||
-      code === 'auth/network-request-failed' ||
-      code.includes('auth/')
+      code === 'auth/network-request-failed'
     ) {
       event.preventDefault();
     }
@@ -68,7 +67,7 @@ if (typeof window !== 'undefined') {
 
   window.addEventListener('error', (event) => {
     const msg = event.message || '';
-    if (msg.includes('auth/network-request-failed') || msg.includes('Firebase: Error (auth/')) {
+    if (msg.includes('auth/network-request-failed')) {
       event.preventDefault();
     }
   });

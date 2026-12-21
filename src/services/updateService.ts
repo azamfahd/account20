@@ -8,8 +8,43 @@
  * 3. Guarantees zero false-positive update alerts when running the latest version
  */
 
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { Filesystem, Directory } from '@capacitor/filesystem';
+
+export interface ApkUpdateProgress {
+  status: 'idle' | 'downloading' | 'downloaded' | 'installing' | 'permission_required' | 'error';
+  progress: number;
+  downloadedBytes?: number;
+  totalBytes?: number;
+  errorMessage?: string;
+}
+
+interface NativeAppUpdaterPlugin {
+  downloadAndInstall(options: { url: string }): Promise<{
+    installed?: boolean;
+    needsPermission?: boolean;
+    hasCachedApk?: boolean;
+    busy?: boolean;
+    message?: string;
+  }>;
+  installCachedApk(): Promise<{
+    installed?: boolean;
+    needsPermission?: boolean;
+    hasCachedApk?: boolean;
+    message?: string;
+  }>;
+  addListener(
+    eventName: 'downloadProgress',
+    listenerFunc: (event: {
+      status?: string;
+      progress?: number;
+      downloadedBytes?: number;
+      totalBytes?: number;
+    }) => void
+  ): Promise<PluginListenerHandle>;
+}
+
+const NativeAppUpdater = registerPlugin<NativeAppUpdaterPlugin>('NativeAppUpdater');
 
 export const GITHUB_REPO = 'azamfahd/account20';
 export const GITHUB_RELEASES_PAGE_URL = `https://github.com/${GITHUB_REPO}/releases`;
@@ -565,14 +600,51 @@ export function compareSemver(v1: string, v2: string): number {
 
 export interface ApkInstallResult {
   success: boolean;
-  method: 'ANDROID_BRIDGE' | 'CAPACITOR_APP' | 'CAPACITOR_FILE' | 'DIRECT_BROWSER' | 'FALLBACK';
+  method: 'NATIVE_UPDATER' | 'ANDROID_BRIDGE' | 'CAPACITOR_APP' | 'CAPACITOR_FILE' | 'DIRECT_BROWSER' | 'FALLBACK';
   message: string;
+  needsPermission?: boolean;
+  hasCachedApk?: boolean;
+  busy?: boolean;
 }
 
 /**
- * Universal Native In-Place APK Installer
+ * Retries opening the Android Package Installer for an already downloaded APK inside app cache.
  */
-export async function installDownloadedAPK(apkUrlOrPath?: string): Promise<ApkInstallResult> {
+export async function installCachedAPK(): Promise<ApkInstallResult> {
+  if (typeof window === 'undefined' || !Capacitor.isNativePlatform()) {
+    return {
+      success: false,
+      method: 'FALLBACK',
+      message: 'هذه الميزة متاحة فقط داخل تطبيق الأندرويد (APK).',
+    };
+  }
+  try {
+    const res = await NativeAppUpdater.installCachedApk();
+    return {
+      success: Boolean(res?.installed || res?.needsPermission),
+      method: 'NATIVE_UPDATER',
+      needsPermission: Boolean(res?.needsPermission),
+      hasCachedApk: Boolean(res?.hasCachedApk),
+      message: res?.message || 'تم فتح مثبت النظام لتثبيت التحديث.',
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      method: 'NATIVE_UPDATER',
+      message: err?.message || 'تعذر فتح ملف التحديث المحفوظ.',
+    };
+  }
+}
+
+/**
+ * Universal Native In-Place APK Updater & Installer
+ * Downloads the APK internally via NativeAppUpdater plugin and launches the Android Package Installer
+ * directly via FileProvider while keeping all user data intact.
+ */
+export async function installDownloadedAPK(
+  apkUrlOrPath?: string,
+  onProgress?: (progress: ApkUpdateProgress) => void
+): Promise<ApkInstallResult> {
   const url = apkUrlOrPath || getApkDownloadUrl();
   const fileName = url.split('/').pop()?.split('?')[0] || 'smart-pos-accounting.apk';
   const cleanFileName = fileName.endsWith('.apk') ? fileName : `${fileName}.apk`;
@@ -582,6 +654,90 @@ export async function installDownloadedAPK(apkUrlOrPath?: string): Promise<ApkIn
   }
 
   const win = window as any;
+  const isCapNative =
+    typeof Capacitor !== 'undefined' && (Capacitor.isNativePlatform?.() || win.Capacitor?.isNativePlatform?.());
+
+  // 1. Primary path inside APK: internal download + direct FileProvider Package Installer
+  if (isCapNative && /^https:\/\//i.test(url)) {
+    let progressHandle: PluginListenerHandle | null = null;
+    try {
+      progressHandle = await NativeAppUpdater.addListener('downloadProgress', (evt) => {
+        const rawStatus = evt?.status;
+        const mappedStatus: ApkUpdateProgress['status'] =
+          rawStatus === 'installing'
+            ? 'installing'
+            : rawStatus === 'downloaded'
+              ? 'downloaded'
+              : rawStatus === 'error'
+                ? 'error'
+                : 'downloading';
+        onProgress?.({
+          status: mappedStatus,
+          progress: Math.max(0, Math.min(100, Number(evt?.progress) || 0)),
+          downloadedBytes: typeof evt?.downloadedBytes === 'number' ? evt.downloadedBytes : undefined,
+          totalBytes: typeof evt?.totalBytes === 'number' ? evt.totalBytes : undefined,
+        });
+      });
+
+      onProgress?.({ status: 'downloading', progress: 0 });
+      const res = await NativeAppUpdater.downloadAndInstall({ url });
+
+      if (res?.busy) {
+        return {
+          success: true,
+          method: 'NATIVE_UPDATER',
+          busy: true,
+          message: res.message || 'جاري تنزيل التحديث داخل التطبيق بالفعل...',
+        };
+      }
+
+      if (res?.needsPermission) {
+        onProgress?.({
+          status: 'permission_required',
+          progress: 100,
+        });
+        return {
+          success: true,
+          method: 'NATIVE_UPDATER',
+          needsPermission: true,
+          hasCachedApk: Boolean(res.hasCachedApk),
+          message:
+            res.message ||
+            'تم تنزيل التحديث. يرجى السماح بتثبيت التطبيقات من هذا المصدر ثم الضغط على «متابعة التثبيت الآن».',
+        };
+      }
+
+      onProgress?.({ status: 'installing', progress: 100 });
+      return {
+        success: Boolean(res?.installed !== false),
+        method: 'NATIVE_UPDATER',
+        hasCachedApk: Boolean(res?.hasCachedApk),
+        message:
+          res?.message ||
+          'تم تنزيل التحديث وفتح مثبت النظام مباشرة لتثبيته فوق النسخة الحالية بأمان.',
+      };
+    } catch (nativeErr: any) {
+      const errCode = nativeErr?.code || '';
+      const errMsg = String(nativeErr?.message || '');
+      if (errCode !== 'UNIMPLEMENTED' && !errMsg.toLowerCase().includes('not implemented')) {
+        onProgress?.({
+          status: 'error',
+          progress: 0,
+          errorMessage: errMsg || 'تعذر تنزيل التحديث داخل التطبيق.',
+        });
+        return {
+          success: false,
+          method: 'NATIVE_UPDATER',
+          message: errMsg || 'تعذر تنزيل التحديث داخل التطبيق.',
+        };
+      }
+      // Fall through only for older APK binaries without NativeAppUpdater plugin compiled in
+    } finally {
+      if (progressHandle) {
+        await progressHandle.remove().catch(() => {});
+      }
+    }
+  }
   const androidBridge = win.Android || win.android || win.JSBridge || win.AndroidBridge;
 
   if (androidBridge) {
@@ -622,9 +778,6 @@ export async function installDownloadedAPK(apkUrlOrPath?: string): Promise<ApkIn
       console.warn('[UpdateService] AndroidBridge install call failed:', bridgeErr);
     }
   }
-
-  const isCapNative =
-    typeof Capacitor !== 'undefined' && (Capacitor.isNativePlatform?.() || win.Capacitor?.isNativePlatform?.());
 
   if (isCapNative) {
     const capPlugins = win.Capacitor?.Plugins || {};

@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { motion } from 'motion/react';
 import { Button } from '../ui/Button';
-import { Briefcase, X, Building2, ChevronLeft, ArrowUpRight } from 'lucide-react';
+import { Briefcase, X, Building2, ChevronLeft, ArrowUpRight, Search } from 'lucide-react';
 import { Supplier, Product, Sale, SaleItem, Customer } from '../../types';
 import { calculateSupplierAndCashBasisMetrics } from '../../utils/accounting';
 
@@ -43,7 +43,7 @@ export const SupplierSummaryModal: React.FC<SupplierSummaryModalProps> = ({
   setSelectedSupplierPayment,
 }) => {
   const [selectedSupplierId, setSelectedSupplierId] = useState<string>('all');
-  const [searchFilter] = useState('');
+  const [searchFilter, setSearchFilter] = useState('');
 
   // Compute exact cash-basis (current) vs pending credit-sale supplier dues
   const { supplierList, metrics } = useMemo(() => {
@@ -379,6 +379,29 @@ export const SupplierSummaryModal: React.FC<SupplierSummaryModalProps> = ({
                   {displayedSuppliers.length} مورد
                 </span>
               </div>
+
+              {suppliers.length > 3 && (
+                <div className="relative mb-2">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={searchFilter}
+                    onChange={(e) => setSearchFilter(e.target.value)}
+                    placeholder="تصفية الموردين بالاسم أو الهاتف..."
+                    className="w-full py-1.5 pr-8 pl-7 text-[11px] font-bold bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500/20"
+                  />
+                  {searchFilter && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchFilter('')}
+                      aria-label="مسح التصفية"
+                      className="absolute left-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              )}
 
               <div className="space-y-1.5 max-h-[160px] sm:max-h-[180px] overflow-y-auto pr-1 custom-scrollbar">
                 {displayedSuppliers.length > 0 ? (

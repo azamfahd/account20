@@ -644,6 +644,26 @@ export async function publishPrimaryWorkspaceToCloud(params: {
     createdAt: getSavedPrimaryWorkspaceMeta()?.createdAt || now
   };
 
+  // Guard: suspended or revoked Store Owners cannot republish or reactivate workspaces
+  const [issuedSnap, existingWsSnap] = await Promise.all([
+    getDoc(doc(cloudDb, 'issued_licenses', params.deviceID)).catch(() => null),
+    getDoc(doc(cloudDb, 'workspaces', workspaceId)).catch(() => null)
+  ]);
+  if (issuedSnap?.exists() && (issuedSnap.data() as any)?.status === 'revoked') {
+    throw new Error('تم إيقاف أو سحب ترخيص هذا المتجر من قِبل إدارة البرنامج ولا يمكن ربط أو مزامنة مساحة العمل.');
+  }
+  if (existingWsSnap?.exists()) {
+    const existingWs = existingWsSnap.data() as { isActive?: boolean; suspendReason?: string };
+    if (existingWs.isActive === false) {
+      const reason = (existingWs.suspendReason || '').trim();
+      throw new Error(
+        reason
+          ? `تم إيقاف صلاحية مساحة عمل المتجر من قِبل إدارة البرنامج.\nالسبب: ${reason}`
+          : 'تم إيقاف صلاحية مساحة عمل المتجر من قِبل إدارة البرنامج.'
+      );
+    }
+  }
+
   // 1. Save main workspace doc & public directory pointer
   await setDoc(doc(cloudDb, 'workspaces', workspaceId), meta, { merge: true });
   await setDoc(doc(cloudDb, 'workspace_directory', workspaceCode), {
@@ -1128,10 +1148,19 @@ export async function resolveWorkspaceByCode(workspaceCode: string): Promise<Res
     storeName: string;
     isActive: boolean;
     subscriptionExpiresAt: string;
+    suspendReason?: string;
   };
 
-  if (!dirData.isActive || !isSubscriptionStillValid(dirData.subscriptionExpiresAt)) {
-    throw new Error('اشتراك مساحة العمل الرئيسية منتهٍ أو موقوف حالياً.');
+  if (!dirData.isActive) {
+    const reason = (dirData.suspendReason || '').trim();
+    throw new Error(
+      reason
+        ? `تم إيقاف صلاحية متجر «${dirData.storeName || 'الرئيسي'}» من قِبل إدارة البرنامج.\nالسبب: ${reason}`
+        : `تم إيقاف صلاحية متجر «${dirData.storeName || 'الرئيسي'}» من قِبل إدارة البرنامج.`
+    );
+  }
+  if (!isSubscriptionStillValid(dirData.subscriptionExpiresAt)) {
+    throw new Error('انتهى اشتراك مساحة العمل الرئيسية. يرجى التواصل مع مدير المتجر لتجديد الصلاحية.');
   }
 
   return {
@@ -1178,10 +1207,19 @@ export async function joinWorkspaceAsSubUser(params: {
     storeName: string;
     isActive: boolean;
     subscriptionExpiresAt: string;
+    suspendReason?: string;
   };
 
-  if (!dirData.isActive || !isSubscriptionStillValid(dirData.subscriptionExpiresAt)) {
-    throw new Error('اشتراك مساحة العمل الرئيسية منتهٍ أو موقوف حالياً.');
+  if (!dirData.isActive) {
+    const reason = (dirData.suspendReason || '').trim();
+    throw new Error(
+      reason
+        ? `تم إيقاف صلاحية متجر «${dirData.storeName || 'الرئيسي'}» من قِبل إدارة البرنامج.\nالسبب: ${reason}`
+        : `تم إيقاف صلاحية متجر «${dirData.storeName || 'الرئيسي'}» من قِبل إدارة البرنامج.`
+    );
+  }
+  if (!isSubscriptionStillValid(dirData.subscriptionExpiresAt)) {
+    throw new Error('انتهى اشتراك مساحة العمل الرئيسية. يرجى التواصل مع مدير المتجر لتجديد الصلاحية.');
   }
 
   const deviceID = getPermanentDeviceID();
@@ -1624,9 +1662,23 @@ export async function verifyLinkedDeviceStatus(params: {
     if (!dirSnap.exists()) {
       return { valid: false, reason: 'لم تعد مساحة العمل متاحة.' };
     }
-    const dirData = dirSnap.data() as any;
-    if (!dirData.isActive || !isSubscriptionStillValid(dirData.subscriptionExpiresAt)) {
-      return { valid: false, reason: 'انتهى اشتراك مساحة العمل الرئيسية أو تم إيقافه.' };
+    const dirData = dirSnap.data() as {
+      isActive?: boolean;
+      subscriptionExpiresAt?: string;
+      storeName?: string;
+      suspendReason?: string;
+    };
+    if (!dirData.isActive) {
+      const reason = (dirData.suspendReason || '').trim();
+      return {
+        valid: false,
+        reason: reason
+          ? `تم إيقاف صلاحية متجر «${dirData.storeName || 'الرئيسي'}» من قِبل إدارة البرنامج.\nالسبب: ${reason}`
+          : `تم إيقاف صلاحية متجر «${dirData.storeName || 'الرئيسي'}» من قِبل إدارة البرنامج.`
+      };
+    }
+    if (!isSubscriptionStillValid(dirData.subscriptionExpiresAt || '')) {
+      return { valid: false, reason: 'انتهى اشتراك مساحة العمل الرئيسية. يرجى التواصل مع مدير المتجر للتجديد.' };
     }
 
     const memberSnap = await getDoc(doc(cloudDb, 'workspaces', params.workspaceId, 'member_uids', currentUser.uid));
@@ -1665,6 +1717,48 @@ export async function verifyLinkedDeviceStatus(params: {
       return { valid: false, reason: 'تم سحب أو تجميد صلاحية الوصول لمساحة العمل من قِبل المدير.' };
     }
     return { valid: true };
+  }
+}
+
+/**
+ * Real-time listener on workspace_directory/{workspaceCode} so all linked branches/employees
+ * are stopped IMMEDIATELY (with the exact suspendReason) when the App Owner suspends the Store Owner.
+ */
+export function subscribeToWorkspaceDirectoryStatus(
+  workspaceCode: string,
+  callback: (status: { isActive: boolean; subscriptionExpiresAt?: string; storeName?: string; suspendReason?: string } | null) => void
+): () => void {
+  const cleanCode = String(workspaceCode || '').trim().toUpperCase();
+  if (!cleanCode || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+    return () => {};
+  }
+  try {
+    return onSnapshot(
+      doc(cloudDb, 'workspace_directory', cleanCode),
+      (snap) => {
+        if (!snap.exists()) {
+          callback(null);
+          return;
+        }
+        const d = snap.data() as {
+          isActive?: boolean;
+          subscriptionExpiresAt?: string;
+          storeName?: string;
+          suspendReason?: string;
+        };
+        callback({
+          isActive: d.isActive !== false,
+          subscriptionExpiresAt: d.subscriptionExpiresAt,
+          storeName: d.storeName,
+          suspendReason: d.suspendReason || ''
+        });
+      },
+      (err) => {
+        console.warn('subscribeToWorkspaceDirectoryStatus warning:', err);
+      }
+    );
+  } catch {
+    return () => {};
   }
 }
 
@@ -2433,7 +2527,9 @@ export async function pullAndReconcileWorkspaceFromCloud(
     // 3b. Reconcile Stock Allocations on branch devices
     if (!isPrimaryOwner && allocsSnap && db.stockAllocations) {
       const localAllocs = await db.stockAllocations.toArray();
-      const targetSubNumericId = entitlement?.subNumericId ? Number(entitlement.subNumericId) : null;
+      const rawSubUserId = entitlement?.subUserId ? String(entitlement.subUserId).replace(/^sub_/, '') : '';
+      const parsedSubUserId = Number(rawSubUserId);
+      const targetSubNumericId = Number.isFinite(parsedSubUserId) && parsedSubUserId > 0 ? parsedSubUserId : null;
       for (const aDoc of allocsSnap.docs) {
         const ca = aDoc.data() as any;
         const userIdNum = Number(ca.user_id || 0);
@@ -2799,51 +2895,11 @@ const WORKSPACE_SUBCOLLECTIONS = [
 ] as const;
 
 /**
- * Completely wipes the cloud workspace and ALL its subcollections from Firestore.
- * Fail-closed: rejects explicitly if offline, unauthenticated, or Firestore delete fails,
- * WITHOUT wiping local cloud state before confirmation.
+ * Clears all local cloud-sync state (localStorage markers, pending offline queue,
+ * cached tombstones/ledger IDs in db.settings) and notifies UI listeners.
+ * Never deletes local store business records (products, customers, sales, etc.).
  */
-export async function deleteCloudWorkspace(workspaceId: string, workspaceCode?: string): Promise<void> {
-  if (!workspaceId) return;
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    throw new Error('لا يمكن حذف مساحة العمل السحابية دون اتصال بالإنترنت.');
-  }
-
-  const auth = getCloudAuth();
-  if (!auth?.currentUser) {
-    throw new Error('يجب تسجيل الدخول بحساب Google المالك لحذف مساحة العمل السحابية.');
-  }
-
-  let resolvedCode = workspaceCode?.trim().toUpperCase();
-  if (!resolvedCode) {
-    const wsSnap = await getDoc(doc(cloudDb, 'workspaces', workspaceId));
-    if (wsSnap.exists()) {
-      resolvedCode = String((wsSnap.data() as any).workspaceCode || '').trim().toUpperCase();
-    }
-  }
-
-  // 1. Delete every document inside all workspace subcollections while workspaces/{workspaceId} exists
-  //    so Firestore security rule isWorkspaceOwner(workspaceId) evaluates cleanly to true.
-  for (const subCol of WORKSPACE_SUBCOLLECTIONS) {
-    const subSnap = await getDocs(collection(cloudDb, 'workspaces', workspaceId, subCol));
-    if (!subSnap.empty) {
-      for (let i = 0; i < subSnap.docs.length; i += 350) {
-        const batch = writeBatch(cloudDb);
-        for (const d of subSnap.docs.slice(i, i + 350)) {
-          batch.delete(d.ref);
-        }
-        await batch.commit();
-      }
-    }
-  }
-
-  // 2. Delete the workspace parent document and directory pointer
-  await deleteDoc(doc(cloudDb, 'workspaces', workspaceId));
-  if (resolvedCode) {
-    await deleteDoc(doc(cloudDb, 'workspace_directory', resolvedCode)).catch(() => {});
-  }
-
-  // 3. Clear local cloud sync markers ONLY AFTER remote deletion succeeded
+export async function clearLocalWorkspaceSyncState(): Promise<void> {
   if (typeof localStorage !== 'undefined') {
     try {
       localStorage.removeItem(LOCAL_WORKSPACE_META_KEY);
@@ -2860,6 +2916,93 @@ export async function deleteCloudWorkspace(workspaceId: string, workspaceCode?: 
         .delete();
     }
   } catch {}
+}
+
+/**
+ * Completely wipes the cloud workspace and ALL its subcollections from Firestore.
+ * Fail-closed: rejects explicitly if offline, unauthenticated, or Firestore delete fails,
+ * WITHOUT wiping local cloud state before confirmation.
+ */
+export async function deleteCloudWorkspace(workspaceId: string, workspaceCode?: string): Promise<void> {
+  if (!workspaceId) return;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    throw new Error('لا يمكن حذف مساحة العمل السحابية دون اتصال بالإنترنت.');
+  }
+
+  const auth = getCloudAuth();
+  const currentUser = auth?.currentUser;
+  if (!currentUser) {
+    throw new Error('يجب تسجيل الدخول بحساب Google المالك لحذف مساحة العمل السحابية.');
+  }
+
+  const mapPermissionError = (err: any): Error => {
+    const code = String(err?.code || '');
+    if (code === 'permission-denied' || /insufficient permissions/i.test(String(err?.message || ''))) {
+      return new Error(
+        'تعذر حذف مساحة العمل السحابية: تأكد من تسجيل الدخول بحساب Google المالك للمساحة وأن ترخيص المتجر غير موقوف من قِبل الإدارة.'
+      );
+    }
+    return err instanceof Error ? err : new Error(String(err?.message || 'حدث خطأ أثناء حذف التخزين السحابي'));
+  };
+
+  let resolvedCode = workspaceCode?.trim().toUpperCase();
+  if (resolvedCode) {
+    try {
+      const dirPreSnap = await getDoc(doc(cloudDb, 'workspace_directory', resolvedCode));
+      if (dirPreSnap.exists()) {
+        const dirData = dirPreSnap.data() as { ownerUid?: string; isActive?: boolean };
+        if (dirData.ownerUid && dirData.ownerUid !== currentUser.uid && (currentUser.email || '').toLowerCase() !== 'azamfahd25@gmail.com') {
+          throw new Error('لا يمكن حذف مساحة العمل: الحساب المسجّل حالياً ليس مالك هذه المساحة.');
+        }
+        if (dirData.isActive === false && (currentUser.email || '').toLowerCase() !== 'azamfahd25@gmail.com') {
+          throw new Error('لا يمكن حذف مساحة عمل موقوفة من قِبل إدارة البرنامج.');
+        }
+      }
+    } catch (err: any) {
+      if (err instanceof Error && /لا يمكن حذف مساحة العمل/.test(err.message)) throw err;
+    }
+  }
+
+  try {
+    if (!resolvedCode) {
+      const wsSnap = await getDoc(doc(cloudDb, 'workspaces', workspaceId));
+      if (wsSnap.exists()) {
+        resolvedCode = String((wsSnap.data() as any).workspaceCode || '').trim().toUpperCase();
+      }
+    }
+
+    // 1. Delete every document inside all workspace subcollections while workspaces/{workspaceId} exists
+    //    so Firestore security rule isWorkspaceOwner(workspaceId) evaluates cleanly to true.
+    for (const subCol of WORKSPACE_SUBCOLLECTIONS) {
+      const subSnap = await getDocs(collection(cloudDb, 'workspaces', workspaceId, subCol));
+      if (!subSnap.empty) {
+        for (let i = 0; i < subSnap.docs.length; i += 350) {
+          const batch = writeBatch(cloudDb);
+          for (const d of subSnap.docs.slice(i, i + 350)) {
+            batch.delete(d.ref);
+          }
+          await batch.commit();
+        }
+      }
+    }
+
+    // 2. Delete the directory pointer first (only if it still exists) so no orphaned entry remains
+    if (resolvedCode) {
+      const dirRef = doc(cloudDb, 'workspace_directory', resolvedCode);
+      const dirSnap = await getDoc(dirRef);
+      if (dirSnap.exists()) {
+        await deleteDoc(dirRef);
+      }
+    }
+
+    // 3. Delete the workspace parent document
+    await deleteDoc(doc(cloudDb, 'workspaces', workspaceId));
+  } catch (err: any) {
+    throw mapPermissionError(err);
+  }
+
+  // 4. Clear local cloud sync markers ONLY AFTER remote deletion succeeded
+  await clearLocalWorkspaceSyncState();
 }
 
 export function deleteWorkspaceEntityCloud(params: {

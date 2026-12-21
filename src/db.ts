@@ -34,6 +34,8 @@ export interface SupplierPayment {
   amount: number;
   payment_date: string;
   notes?: string;
+  previous_balance?: number;
+  new_balance?: number;
   cash_box_id?: number;
   user_id?: number;
   user_name?: string;

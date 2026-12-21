@@ -18,6 +18,7 @@ interface GoogleAccountModalProps {
   handleOpenOwnerPortal: () => void;
   workspaceMeta: any;
   workspaceEntitlement: any;
+  isOnline?: boolean;
   showNotification: (msg: string, type?: string) => void;
 }
 
@@ -35,6 +36,7 @@ export const GoogleAccountModal: React.FC<GoogleAccountModalProps> = ({
   handleOpenOwnerPortal,
   workspaceMeta,
   workspaceEntitlement,
+  isOnline = true,
   showNotification
 }) => {
   if (!isOpen) return null;
@@ -93,9 +95,15 @@ export const GoogleAccountModal: React.FC<GoogleAccountModalProps> = ({
                   <div className="min-w-0 flex-1">
                     <p className="font-black text-slate-900 text-sm truncate">{authenticatedUser.displayName || 'مستخدم Google'}</p>
                     <p className="text-xs font-mono text-slate-500 truncate">{displayEmail || 'حساب Google مرتبط'}</p>
-                    <span className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-black">
-                      <CheckCircle2 className="w-3 h-3" /> متصل سحابياً ✅
-                    </span>
+                    {isOnline && !authenticatedUser?.isOfflineCached ? (
+                      <span className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-black">
+                        <CheckCircle2 className="w-3 h-3" /> متصل سحابياً ✅
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-black border border-amber-200">
+                        محفوظ محلياً (أوفلاين) 📴
+                      </span>
+                    )}
                   </div>
                 </div>
 
@@ -124,7 +132,7 @@ export const GoogleAccountModal: React.FC<GoogleAccountModalProps> = ({
                 )}
 
                 {/* Workspace Code Card */}
-                {code && (
+                {code ? (
                   <div className="p-3.5 bg-indigo-50 border border-indigo-200 rounded-2xl space-y-1.5">
                     <div className="flex items-center justify-between text-xs font-black text-indigo-900">
                       <span>كود مساحة العمل للموظفين والفروع:</span>
@@ -146,6 +154,10 @@ export const GoogleAccountModal: React.FC<GoogleAccountModalProps> = ({
                       </button>
                     </div>
                   </div>
+                ) : (
+                  <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-2xl text-[11px] text-slate-600 leading-relaxed font-bold">
+                    تم تسجيل الدخول بحساب Google فقط. لتفعيل العمل المشترك والمزامنة السحابية اضغط على زر «الربط بمساحة العمل وتوليد الكود» بالأسفل.
+                  </div>
                 )}
 
                 {/* Actions */}
@@ -159,7 +171,11 @@ export const GoogleAccountModal: React.FC<GoogleAccountModalProps> = ({
                     className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs py-2.5 flex items-center justify-center gap-1.5"
                   >
                     <Cloud className={`w-4 h-4 ${isSyncingWorkspace ? 'animate-spin' : ''}`} />
-                    <span>{isSyncingWorkspace ? 'جاري المزامنة...' : 'مزامنة مساحة العمل ☁️'}</span>
+                    <span>
+                      {code
+                        ? (isSyncingWorkspace ? 'جاري المزامنة...' : 'مزامنة مساحة العمل ☁️')
+                        : (isSyncingWorkspace ? 'جاري الربط...' : 'الربط بمساحة العمل وتوليد الكود')}
+                    </span>
                   </Button>
                   <Button
                     variant="outline"
@@ -182,7 +198,7 @@ export const GoogleAccountModal: React.FC<GoogleAccountModalProps> = ({
                 <div className="space-y-1">
                   <h4 className="text-sm font-black text-slate-900">المتابعة عبر حساب Google ☁️</h4>
                   <p className="text-xs text-slate-500 leading-relaxed max-w-xs mx-auto">
-                    اربط حسابك بـ Firebase لمزامنة مساحة العمل المشتركة وإدارة الموظفين والصناديق من أي جهاز بأمان.
+                    سجّل دخولك بحساب Google أولاً. لن يتم الربط بمساحة العمل أو تفعيل المزامنة إلا بعد الضغط على زر «الربط بمساحة العمل وتوليد الكود».
                   </p>
                 </div>
                 <Button

@@ -93,6 +93,10 @@ interface SmartAnalyticsProps {
   currency: string;
   formatPrice: (price: number) => string;
   onGoBack: () => void;
+  isCloudAuthenticated?: boolean;
+  isOnline?: boolean;
+  storeName?: string;
+  onGoogleSignIn?: () => Promise<void> | void;
 }
 
 interface QuickQuestionItem {
@@ -463,7 +467,15 @@ const MessageStagesWidget = ({ stages }: { stages: any[] }) => {
 
 
 export default function SmartAnalytics
-({ currency, formatPrice, onGoBack }: SmartAnalyticsProps) {
+({
+  currency,
+  formatPrice,
+  onGoBack,
+  isCloudAuthenticated = false,
+  isOnline: isOnlineProp,
+  storeName: storeNameProp,
+  onGoogleSignIn
+}: SmartAnalyticsProps) {
   // --- State for filter controls ---
   const [dateFilter, setDateFilter] = useState<'today' | '7days' | '30days' | 'month' | 'all'>('all');
   const [selectedMonth, setSelectedMonth] = useState<string>('all');
@@ -4129,6 +4141,10 @@ export default function SmartAnalytics
             onOpenAnomalyModal={(type) => setAnomalyModalType(type as any)}
             initialQuery={advisorInitialQuery}
             onClearInitialQuery={() => setAdvisorInitialQuery(null)}
+            isCloudAuthenticated={isCloudAuthenticated}
+            isOnline={isOnlineProp ?? isOnline}
+            storeName={storeNameProp || storeName}
+            onGoogleSignIn={onGoogleSignIn}
           />
         </Suspense>
       )}

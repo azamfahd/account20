@@ -307,6 +307,7 @@ export async function exportHtmlToPdfFile(
     orientation?: 'portrait' | 'landscape';
     format?: string | [number, number];
     margin?: number | [number, number, number, number];
+    unit?: 'mm' | 'in' | 'pt' | 'cm' | 'px';
   }
 ): Promise<boolean> {
   try {

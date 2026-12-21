@@ -147,8 +147,124 @@ export const routeUserQuery = async (queryText: string, context?: any): Promise<
     }
   }
 
-  // 8. Generate Clear & Accurate Accounting Response
-  const response = await generateResponse(userQuery, nluResult, evidences, memoryContext);
+  // 8. Generate Clear & Accurate Local Accounting Response (always computed locally for 100% numeric grounding)
+  const localResponse = await generateResponse(userQuery, nluResult, evidences, memoryContext);
+
+  const useCloudAI = typeof context === 'object' && Boolean(context?.useCloudAI);
+  let finalResponse: AgentResponse = {
+    ...localResponse,
+    metadata: {
+      routeType: localResponse.metadata?.routeType || (evidences.length > 0 ? 'ACCOUNTING_DB' : 'FALLBACK'),
+      executionTimeMs: Date.now() - startTime,
+      intentName: nluResult.intent.name,
+      confidence: localResponse.confidence ?? nluResult.intent.confidence,
+      ...(localResponse.metadata || {}),
+      mode: 'local',
+    },
+  };
+
+  if (useCloudAI) {
+    const {
+      askCloudGeminiWithEvidence,
+      formatFriendlyCloudAIError,
+    } = await import('./cloudGemini');
+
+    try {
+      const history = (memoryContext.recentMessages || [])
+        .filter((m) => m.role === 'user' || m.role === 'assistant')
+        .map((m) => ({
+          role: m.role as 'user' | 'assistant',
+          content: m.content,
+        }));
+
+      const cloudResult = await askCloudGeminiWithEvidence({
+        query: rawText,
+        intentName: nluResult.intent.name,
+        evidences,
+        localDraftAnswer: localResponse.answer,
+        conversationHistory: history,
+        currency: typeof context === 'object' ? context?.currency : undefined,
+        storeName: typeof context === 'object' ? context?.storeName : undefined,
+      });
+
+      finalResponse = {
+        ...localResponse,
+        answer: cloudResult.answer,
+        confidence: Math.max(localResponse.confidence || 0.8, 0.94),
+        processingStages: [
+          {
+            stageNumber: 1,
+            title: 'فهم القصد وتفكيك الاستعلام (NLU)',
+            description: 'تحليل الاستعلام واستخراج القصد محلياً',
+            status: 'completed',
+            badge: 'NLU محلي',
+          },
+          {
+            stageNumber: 2,
+            title: 'التحقق من السجلات الحقيقية (IndexedDB)',
+            description: 'سحب الأرقام والبيانات الدقيقة من قاعدة بيانات المتجر',
+            status: 'completed',
+            badge: evidences.length > 0 ? 'أدلة محلية موثقة' : 'معرفة النظام',
+          },
+          {
+            stageNumber: 3,
+            title: 'الصياغة والتحليل عبر Gemini (Firebase AI)',
+            description: 'تحليل وصياغة عربية ذكية مرتبطة بالأدلة فقط بدون مفتاح API',
+            status: 'completed',
+            badge: 'Gemini سحابي',
+          },
+        ],
+        metadata: {
+          routeType: 'HYBRID',
+          executionTimeMs: Date.now() - startTime,
+          intentName: nluResult.intent.name,
+          confidence: Math.max(localResponse.confidence || 0.8, 0.94),
+          mode: 'cloud',
+          cloudModel: cloudResult.modelUsed,
+          cloudRemainingQuota: cloudResult.remainingQuota,
+          fallbackUsed: false,
+        },
+      };
+    } catch (cloudErr) {
+      const reason = formatFriendlyCloudAIError(cloudErr);
+      finalResponse = {
+        ...localResponse,
+        processingStages: [
+          {
+            stageNumber: 1,
+            title: 'فهم القصد وتفكيك الاستعلام (NLU)',
+            description: 'تحليل الاستعلام محلياً',
+            status: 'completed',
+            badge: 'NLU محلي',
+          },
+          {
+            stageNumber: 2,
+            title: 'استرجاع البيانات الحقيقية (IndexedDB)',
+            description: 'سحب السجلات المحاسبية محلياً',
+            status: 'completed',
+            badge: 'IndexedDB',
+          },
+          {
+            stageNumber: 3,
+            title: 'رجوع تلقائي للمحرك المحلي',
+            description: reason,
+            status: 'completed',
+            badge: 'محلي تلقائي',
+          },
+        ],
+        metadata: {
+          routeType: localResponse.metadata?.routeType || 'FALLBACK',
+          executionTimeMs: Date.now() - startTime,
+          intentName: nluResult.intent.name,
+          confidence: localResponse.confidence ?? nluResult.intent.confidence,
+          ...(localResponse.metadata || {}),
+          mode: 'local',
+          fallbackUsed: true,
+          fallbackReason: reason,
+        },
+      };
+    }
+  }
 
   // 9. Persist Interaction into IndexedDB Memory
   try {
@@ -159,7 +275,7 @@ export const routeUserQuery = async (queryText: string, context?: any): Promise<
     });
     await saveAIMessage(conversationId, {
       role: 'assistant',
-      content: response.answer,
+      content: finalResponse.answer,
       intent: nluResult.intent.name,
       evidence: evidences,
     });
@@ -170,13 +286,13 @@ export const routeUserQuery = async (queryText: string, context?: any): Promise<
       lastEvidenceData: evidences[0]?.data,
       lastToolName: evidences[0]?.metadata?.toolName,
       lastUserQuery: rawText,
-      lastAssistantAnswer: response.answer,
+      lastAssistantAnswer: finalResponse.answer,
     });
   } catch (saveErr) {
     console.warn('Failed to save message to local memory:', saveErr);
   }
 
-  return response;
+  return finalResponse;
 };
 
 /**

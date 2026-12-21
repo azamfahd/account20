@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback, lazy, Suspense } from 'react';
 import { ConnectionStatus } from './components/ConnectionStatus';
 import { lazyWithRetry } from './utils/lazyWithRetry';
 const BarcodeScanner = lazyWithRetry(() => import('./components/BarcodeScanner'));
@@ -19,6 +19,7 @@ const HistoryView = lazyWithRetry(() => import('./features/history/HistoryView')
 const AddProductModal = lazyWithRetry(() => import('./components/modals/AddProductModal'), 'AddProductModal');
 const EditProductModal = lazyWithRetry(() => import('./components/modals/EditProductModal'), 'EditProductModal');
 const AddSupplierModal = lazyWithRetry(() => import('./components/modals/AddSupplierModal'), 'AddSupplierModal');
+const EditSupplierModal = lazyWithRetry(() => import('./components/modals/EditSupplierModal'), 'EditSupplierModal');
 const SupplierDetailsModal = lazyWithRetry(() => import('./components/modals/SupplierDetailsModal'), 'SupplierDetailsModal');
 const SupplierSummaryModal = lazyWithRetry(() => import('./components/modals/SupplierSummaryModal'), 'SupplierSummaryModal');
 const InventoryDetailsModal = lazyWithRetry(() => import('./components/modals/InventoryDetailsModal'), 'InventoryDetailsModal');
@@ -65,6 +66,7 @@ import {
   checkUserRemittanceCeilingStatus,
   getUserProductStockLimit
 } from './utils/cashBox';
+import { executeReverseSupplierPayment } from './utils/supplierHelpers';
 const InstallAppModal = lazyWithRetry(() => import('./components/InstallAppModal'), 'InstallAppModal');
 const GoogleAccountModal = lazyWithRetry(() => import('./components/modals/GoogleAccountModal'), 'GoogleAccountModal');
 const OwnerDashboardModal = lazyWithRetry(() => import('./components/modals/OwnerDashboardModal'), 'OwnerDashboardModal');
@@ -76,6 +78,7 @@ import {
   isSuperOwner,
   extractUserEmail,
   checkAndProcessRedirectResult,
+  consumeGoogleWelcomeNotice,
 } from './services/firebase';
 import { AppSidebar } from './components/layout/AppSidebar';
 import { AppHeader } from './components/layout/AppHeader';
@@ -84,11 +87,12 @@ import { UpdateNotificationBanner } from './components/UpdateNotificationBanner'
 import { BrowserInstallBanner } from './components/BrowserInstallBanner';
 import {
   checkAppUpdates,
-  applyOTAUpdate,
   installDownloadedAPK,
+  installCachedAPK,
   getApkDownloadUrl,
   getBundledWebVersion,
   getInstalledVersionInfo,
+  type ApkUpdateProgress,
 } from './services/updateService';
 import { DownloadToast } from './components/DownloadToast';
 import { 
@@ -149,7 +153,6 @@ import {
   Clock,
   RefreshCcw,
   Lock,
-  Key,
   MinusCircle,
   Crown,
   User,
@@ -164,7 +167,6 @@ import { calculateSupplierAndCashBasisMetrics } from './utils/accounting';
 import { 
   generateDeviceID, 
   generateLicenseKey, 
-  verifyLicenseKey, 
   initializeLicensingVault, 
   activateLicenseInVault, 
   deactivateLicenseInVault,
@@ -174,8 +176,6 @@ import {
   verifySaltedSecret,
   resetTrialPeriod,
   getEffectiveTrialStatus,
-  activateOwnerLifetime,
-  verifyOwnerMasterPasscodeServer,
   getPinLockoutState,
   recordPinFailure,
   resetPinFailures,
@@ -191,6 +191,7 @@ import {
   approveRequestInCloud, 
   rejectRequestInCloud, 
   deleteRequestFromCloud,
+  checkIssuedLicenseStatusInCloud,
   subscribeToOwnerNotices,
   type AppVersionConfig,
   type OwnerNotice,
@@ -201,6 +202,7 @@ import {
   syncWorkspaceByGoogleUser,
   joinWorkspaceAsSubUser,
   syncPendingWorkspaceQueue,
+  clearLocalWorkspaceSyncState,
   pullAndReconcileWorkspaceFromCloud,
   getSavedPrimaryWorkspaceMeta,
   enqueueWorkspaceSyncOperation,
@@ -208,6 +210,7 @@ import {
   isWorkspaceCodeFormat,
   resolveWorkspaceByCode,
   verifyLinkedDeviceStatus,
+  subscribeToWorkspaceDirectoryStatus,
   subscribeToLinkedDevices,
   setLinkedDeviceBlocked,
   removeLinkedDevice,
@@ -521,6 +524,7 @@ export default function App() {
   const [showCustomerDetails, setShowCustomerDetails] = useState<Customer | null>(null);
   const [showProductDetails, setShowProductDetails] = useState<Product | null>(null);
   const [showAddSupplier, setShowAddSupplier] = useState(false);
+  const [editingSupplier, setEditingSupplier] = useState<Supplier | null>(null);
       const [showSupplierDetails, setShowSupplierDetails] = useState<Supplier | null>(null);
   const [supplierDetailsTab, setSupplierDetailsTab] = useState<'summary' | 'logs' | 'products' | 'payments' | 'sales' | 'stock_qty'>('products');
   const [supplierLogFilter, setSupplierLogFilter] = useState<'all' | 'initial' | 'additions' | 'sales'>('all');
@@ -616,6 +620,7 @@ export default function App() {
   const [workspaceMeta, setWorkspaceMeta] = useState<CloudWorkspaceMetadata | null>(() => getSavedPrimaryWorkspaceMeta());
   const [isSyncingWorkspace, setIsSyncingWorkspace] = useState<boolean>(false);
   const [showWorkspaceJoinPanel, setShowWorkspaceJoinPanel] = useState<boolean>(false);
+  const [showJoinWorkspaceCodeModal, setShowJoinWorkspaceCodeModal] = useState<boolean>(false);
   const [showEmployeeWorkspaceLoginModal, setShowEmployeeWorkspaceLoginModal] = useState<boolean>(false);
   const [verifiedWorkspacePreview, setVerifiedWorkspacePreview] = useState<ResolvedWorkspacePreview | null>(null);
   const [isResolvingWorkspaceCode, setIsResolvingWorkspaceCode] = useState<boolean>(false);
@@ -640,12 +645,14 @@ export default function App() {
   const seenJoinReqIdsRef = useRef<Set<string>>(new Set());
   const initialJoinReqsLoadedRef = useRef<boolean>(false);
 
-  // Lock Screen Direct Access States
-  const [showLockKeyInput, setShowLockKeyInput] = useState<boolean>(false);
-  const [lockActivationKey, setLockActivationKey] = useState<string>('');
-  const [showOwnerPasscodeModal, setShowOwnerPasscodeModal] = useState<boolean>(false);
-  const [ownerPasscodeInput, setOwnerPasscodeInput] = useState<string>('');
-  const [ownerPasscodeError, setOwnerPasscodeError] = useState<string>('');
+  // Lock Screen Direct Access & Suspension States
+  const [workspaceSuspensionReason, setWorkspaceSuspensionReason] = useState<string>(() => {
+    try {
+      return typeof localStorage !== 'undefined' ? (localStorage.getItem('ws_suspension_reason') || '') : '';
+    } catch {
+      return '';
+    }
+  });
   const [isProcessingGoogleAuth, setIsProcessingGoogleAuth] = useState<boolean>(false);
 
   // Secure Password-Protected Encrypted Backup States
@@ -746,6 +753,10 @@ export default function App() {
     );
   });
   const [updateBannerMessage, setUpdateBannerMessage] = useState<string>('');
+  const [apkUpdateProgress, setApkUpdateProgress] = useState<ApkUpdateProgress>({
+    status: 'idle',
+    progress: 0,
+  });
   const [showBrowserBanner, setShowBrowserBanner] = useState(() => {
     if (typeof window === 'undefined') return false;
     const isCapacitor = Boolean(
@@ -797,12 +808,22 @@ export default function App() {
   };
 
   const handleManualCheckUpdates = async () => {
+    if (!isNativeAndroid) {
+      showNotification('نسخة الويب تتحدث تلقائياً عند نشر أي إصدار جديد على الموقع.', 'success');
+      return;
+    }
     if (isCheckingUpdates) return;
     setIsCheckingUpdates(true);
     try {
       const res = await checkAppUpdates();
       setCurrentAppVersion(res.currentVersion);
       setIsNativeAndroid(res.isNativeApp);
+
+      if (!res.isNativeApp) {
+        setHasPendingUpdate(false);
+        setShowUpdateBanner(false);
+        return;
+      }
 
       if (!res.verified) {
         showNotification(res.errorMessage || 'تعذر التحقق من التحديثات حالياً، تأكد من اتصال الإنترنت.', 'error');
@@ -820,12 +841,14 @@ export default function App() {
           updatedAt: res.publishedAt || new Date().toISOString(),
         });
         setUpdateBannerMessage(res.releaseNotes || `يتوفر إصدار أحدث v${res.latestVersion}`);
+        setApkUpdateProgress({ status: 'idle', progress: 0 });
         setShowUpdateBanner(true);
         setIsSidebarOpen(false);
       } else {
         setHasPendingUpdate(false);
         setRemoteAppConfig(null);
         setRemoteVersionCode(undefined);
+        setApkUpdateProgress({ status: 'idle', progress: 0 });
         setShowUpdateBanner(false);
         showNotification(`التطبيق محدث بالفعل على آخر إصدار (v${res.currentVersion})`, 'success');
       }
@@ -837,20 +860,63 @@ export default function App() {
   };
 
   const handleUpdateAppNow = async () => {
-    if (isNativeAndroid) {
-      const update = await checkAppUpdates();
-      if (!update.hasUpdate) {
-        setHasPendingUpdate(false);
-        setShowUpdateBanner(false);
-        showNotification(`التطبيق محدث بالفعل على آخر إصدار (v${update.currentVersion})`, 'success');
+    if (!isNativeAndroid) return;
+    if (apkUpdateProgress.status === 'downloading') return;
+
+    // Resume installing already downloaded APK after user grants "install unknown apps" permission
+    if (apkUpdateProgress.status === 'permission_required') {
+      const cachedRes = await installCachedAPK();
+      if (cachedRes.needsPermission) {
+        setApkUpdateProgress({ status: 'permission_required', progress: 100 });
+        showNotification(cachedRes.message, 'error');
         return;
       }
-      const result = await installDownloadedAPK(update.updateUrl);
-      showNotification(result.message, result.success ? 'success' : 'error');
+      if (cachedRes.success) {
+        setApkUpdateProgress({ status: 'installing', progress: 100 });
+        showNotification(cachedRes.message, 'success');
+        return;
+      }
+      // If cached APK is missing, fall through to re-download
+    }
+
+    const update = await checkAppUpdates();
+    if (update.verified && !update.hasUpdate) {
+      setHasPendingUpdate(false);
+      setApkUpdateProgress({ status: 'idle', progress: 0 });
+      setShowUpdateBanner(false);
+      showNotification(`التطبيق محدث بالفعل على آخر إصدار (v${update.currentVersion})`, 'success');
       return;
     }
-    showNotification('جاري تطبيق التحديث الجديد وإعادة تحميل التطبيق...', 'success');
-    await applyOTAUpdate(remoteAppConfig?.latestVersion, remoteVersionCode);
+
+    const targetUrl = update.updateUrl || remoteAppConfig?.apkUrl || getApkDownloadUrl();
+    setApkUpdateProgress({ status: 'downloading', progress: 0 });
+
+    const result = await installDownloadedAPK(targetUrl, (prog) => {
+      setApkUpdateProgress(prog);
+    });
+
+    if (result.needsPermission) {
+      setApkUpdateProgress({ status: 'permission_required', progress: 100 });
+      showNotification(result.message, 'success');
+      return;
+    }
+
+    if (result.busy) {
+      showNotification(result.message, 'success');
+      return;
+    }
+
+    if (result.success) {
+      setApkUpdateProgress({ status: 'installing', progress: 100 });
+      showNotification(result.message, 'success');
+    } else {
+      setApkUpdateProgress({
+        status: 'error',
+        progress: 0,
+        errorMessage: result.message,
+      });
+      showNotification(result.message, 'error');
+    }
   };
 
   const [storeName, setStoreName] = useState<string>(() => {
@@ -1472,9 +1538,34 @@ export default function App() {
     initLicensing();
   }, [appSettingsRaw]);
 
-  // 1. Subscribe to client's own activation status in the Cloud (requires authenticated Google session)
+  const deviceIDRef = useRef<string>(deviceID);
+  const activationKeyRef = useRef<string | undefined>(activationDetails?.licenseKey);
+  const isActivatedRef = useRef<boolean>(isActivated);
+  const authenticatedUserRef = useRef<any>(authenticatedUser);
+  const ownerAutoActivatedForDeviceRef = useRef<string>('');
+  const isReconcilingRef = useRef<boolean>(false);
+
   useEffect(() => {
-    if (!deviceID || !isOnline || !authenticatedUser) {
+    deviceIDRef.current = deviceID;
+  }, [deviceID]);
+
+  useEffect(() => {
+    activationKeyRef.current = activationDetails?.licenseKey;
+  }, [activationDetails?.licenseKey]);
+
+  useEffect(() => {
+    isActivatedRef.current = isActivated;
+  }, [isActivated]);
+
+  useEffect(() => {
+    authenticatedUserRef.current = authenticatedUser;
+  }, [authenticatedUser]);
+
+  const isLiveCloudAuth = Boolean(authenticatedUser && !authenticatedUser.isOfflineCached);
+
+  // 1. Subscribe to client's own activation status in the Cloud (requires live authenticated Google session)
+  useEffect(() => {
+    if (!deviceID || !isOnline || !isLiveCloudAuth) {
       if (!authenticatedUser) setCloudRequest(null);
       return;
     }
@@ -1489,25 +1580,33 @@ export default function App() {
       setCloudRequest(request);
 
       // Auto-deactivation ONLY if explicitly rejected by owner while connected and device currently activated
-      if (request.status === 'rejected' && (isActivated || activationDetails)) {
-        performSilentDeactivation();
+      if (request.status === 'rejected' && (isActivatedRef.current || activationKeyRef.current)) {
+        performSilentDeactivation(request.rejectReason);
       }
 
       // Auto-activation on the fly when approved
       if (request.status === 'approved' && request.licenseKey) {
-        const currentKey = activationDetails?.licenseKey;
-        if (currentKey !== request.licenseKey) {
+        if (activationKeyRef.current !== request.licenseKey) {
           handleActivateApp(request.licenseKey, true); // true marks it as cloud-activated!
         }
       }
     });
 
+    // Check authoritative issued_licenses registry for remote revocation
+    if (isActivatedRef.current || activationKeyRef.current) {
+      void checkIssuedLicenseStatusInCloud(deviceID).then((status) => {
+        if (status === 'revoked' && (isActivatedRef.current || activationKeyRef.current)) {
+          performSilentDeactivation('تم إيقاف أو سحب ترخيص المتجر من قِبل إدارة البرنامج.');
+        }
+      });
+    }
+
     return () => unsubscribe();
-  }, [deviceID, activationDetails, isActivated, isOnline, authenticatedUser]);
+  }, [deviceID, isOnline, isLiveCloudAuth, authenticatedUser?.uid]);
 
   // 1b. Manager Real-Time Branch, Linked Devices & Join Requests Tracking
   useEffect(() => {
-    if (!workspaceMeta?.workspaceId || workspaceEntitlement || !isOnline || !authenticatedUser) {
+    if (!workspaceMeta?.workspaceId || workspaceEntitlement || !isOnline || !isLiveCloudAuth) {
       return;
     }
 
@@ -1564,15 +1663,17 @@ export default function App() {
       unsubJoinReqs();
       unsubActivities();
     };
-  }, [workspaceMeta?.workspaceId, workspaceEntitlement, isOnline, deviceID, authenticatedUser]);
+  }, [workspaceMeta?.workspaceId, workspaceEntitlement, isOnline, deviceID, isLiveCloudAuth]);
 
   // 1b-sync. Background Bidirectional Cloud Sync & Reconcile (Latest-Timestamp Wins + Audit Log)
   useEffect(() => {
     const activeWorkspaceId = workspaceEntitlement?.workspaceId || workspaceMeta?.workspaceId;
-    if (!activeWorkspaceId || !isOnline || !authenticatedUser) return;
+    if (!activeWorkspaceId || !isOnline || !isLiveCloudAuth) return;
 
     const isPrimaryOwner = Boolean(workspaceMeta?.workspaceId && !workspaceEntitlement);
     const runReconcile = async () => {
+      if (isReconcilingRef.current) return;
+      isReconcilingRef.current = true;
       try {
         const pushRes = await syncPendingWorkspaceQueue();
         const pullRes = await pullAndReconcileWorkspaceFromCloud(activeWorkspaceId, { isPrimaryOwner });
@@ -1583,6 +1684,9 @@ export default function App() {
           showNotification(`☁️ تمت المزامنة: ${msgParts.join(' و')}`, 'success');
         }
       } catch {}
+      finally {
+        isReconcilingRef.current = false;
+      }
     };
 
     const bootTimer = window.setTimeout(() => {
@@ -1600,13 +1704,31 @@ export default function App() {
       window.clearTimeout(bootTimer);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [workspaceMeta?.workspaceId, workspaceEntitlement?.workspaceId, isOnline, authenticatedUser]);
+  }, [workspaceMeta?.workspaceId, workspaceEntitlement?.workspaceId, isOnline, isLiveCloudAuth]);
 
-  // 1c. Secondary Linked Device Cloud Authorization Verification (Remote Freeze / Revoke Check)
+  // 1c. Secondary Linked Device Cloud Authorization & Real-Time Store Owner Suspension Listener
   useEffect(() => {
     if (!workspaceEntitlement || !isOnline || !deviceID) return;
 
     let cancelled = false;
+    const revokeLinkedAccess = async (reasonMsg: string) => {
+      if (cancelled) return;
+      const finalReason = (reasonMsg || '').trim() || 'تم إيقاف صلاحية متجر أو جهاز مساحة العمل من قِبل الإدارة 🔒';
+      try {
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem('ws_suspension_reason', finalReason);
+        }
+      } catch {}
+      setWorkspaceSuspensionReason(finalReason);
+      await clearWorkspaceEntitlement();
+      setWorkspaceEntitlement(null);
+      setSessionActiveUser(null);
+      const vault = await initializeLicensingVault();
+      setIsActivated(vault.isActivated);
+      setActivationDaysLeft(vault.activationDaysLeft);
+      showNotification(finalReason, 'error');
+    };
+
     const checkStatus = async () => {
       const res = await verifyLinkedDeviceStatus({
         workspaceId: workspaceEntitlement.workspaceId,
@@ -1616,15 +1738,32 @@ export default function App() {
         deviceID
       });
       if (!cancelled && !res.valid) {
-        await clearWorkspaceEntitlement();
-        setWorkspaceEntitlement(null);
-        setSessionActiveUser(null);
-        const vault = await initializeLicensingVault();
-        setIsActivated(vault.isActivated);
-        setActivationDaysLeft(vault.activationDaysLeft);
-        showNotification(res.reason || 'تم إيقاف صلاحية جهازك من قبل مدير مساحة العمل 🔒', 'error');
+        await revokeLinkedAccess(res.reason || 'تم إيقاف صلاحية جهازك من قِبل إدارة المتجر 🔒');
       }
     };
+
+    // Real-time listener: instant lockout across ALL branches/employees if App Owner suspends or expires Store Owner
+    const unsubDir = subscribeToWorkspaceDirectoryStatus(workspaceEntitlement.workspaceCode, (status) => {
+      if (!status) {
+        void revokeLinkedAccess('تم إلغاء أو حذف مساحة العمل الرئيسية من قِبل الإدارة.');
+        return;
+      }
+      if (!status.isActive) {
+        const reason = (status.suspendReason || '').trim();
+        void revokeLinkedAccess(
+          reason
+            ? `تم إيقاف صلاحية متجر «${status.storeName || 'الرئيسي'}» من قِبل إدارة البرنامج.\nالسبب: ${reason}`
+            : `تم إيقاف صلاحية متجر «${status.storeName || 'الرئيسي'}» من قِبل إدارة البرنامج.`
+        );
+        return;
+      }
+      if (status.subscriptionExpiresAt && status.subscriptionExpiresAt !== 'lifetime') {
+        const expMs = Date.parse(status.subscriptionExpiresAt);
+        if (!Number.isNaN(expMs) && Date.now() > expMs) {
+          void revokeLinkedAccess('انتهى اشتراك مساحة العمل الرئيسية. يرجى التواصل مع مدير المتجر لتجديد الصلاحية.');
+        }
+      }
+    });
 
     void checkStatus();
     const timer = window.setInterval(() => {
@@ -1633,13 +1772,24 @@ export default function App() {
 
     return () => {
       cancelled = true;
+      unsubDir();
       window.clearInterval(timer);
     };
-  }, [workspaceEntitlement?.workspaceId, workspaceEntitlement?.subUserId, isOnline, deviceID, authenticatedUser]);
+  }, [workspaceEntitlement?.workspaceId, workspaceEntitlement?.workspaceCode, workspaceEntitlement?.subUserId, isOnline, deviceID, authenticatedUser]);
+
+  // Clear stale suspension banner once device is actively licensed or linked again
+  useEffect(() => {
+    if ((isActivated || workspaceEntitlement) && workspaceSuspensionReason) {
+      setWorkspaceSuspensionReason('');
+      try {
+        if (typeof localStorage !== 'undefined') localStorage.removeItem('ws_suspension_reason');
+      } catch {}
+    }
+  }, [isActivated, workspaceEntitlement, workspaceSuspensionReason]);
 
   // 1d. Live auto-join completion once Manager approves this employee device's join_request
   useEffect(() => {
-    if (!pendingJoinState || !isOnline || !authenticatedUser) return;
+    if (!pendingJoinState || !isOnline || !isLiveCloudAuth) return;
 
     const unsub = subscribeToOwnJoinRequest(
       pendingJoinState.workspaceId,
@@ -1697,7 +1847,11 @@ export default function App() {
     if (typeof sessionStorage !== 'undefined') {
       const persistedErr = sessionStorage.getItem('last_google_auth_error');
       if (persistedErr) {
-        setGoogleAuthError(persistedErr);
+        if (persistedErr.includes('auth/argument-error')) {
+          sessionStorage.removeItem('last_google_auth_error');
+        } else {
+          setGoogleAuthError(persistedErr);
+        }
       }
     }
 
@@ -1714,9 +1868,11 @@ export default function App() {
         setAuthenticatedEmail(effectiveEmail);
         setIsSuperOwnerLoggedIn(confirmedOwner);
         setGoogleAuthError('');
+        const isFirstGoogleWelcome = consumeGoogleWelcomeNotice(res.user.uid);
         if (confirmedOwner) {
-          if (deviceID) {
-            const lifetimeKey = generateLicenseKey(deviceID, 9999);
+          const currentDevId = deviceIDRef.current;
+          if (currentDevId) {
+            const lifetimeKey = generateLicenseKey(currentDevId, 9999);
             const actRes = activateLicenseInVault(lifetimeKey, true);
             if (actRes.success && actRes.details) {
               setIsActivated(true);
@@ -1724,7 +1880,7 @@ export default function App() {
             }
           }
           setIsActivated(true);
-          if (typeof localStorage !== 'undefined' && !localStorage.getItem('has_shown_activation_notice')) {
+          if (isFirstGoogleWelcome && typeof localStorage !== 'undefined' && !localStorage.getItem('has_shown_activation_notice')) {
             localStorage.setItem('has_shown_activation_notice', 'true');
             showNotification('👑 أهلاً بك مالك النظام! تم التحقق من حسابك وتفعيل النظام وفتح لوحة الإدارة.', 'success');
           }
@@ -1737,18 +1893,26 @@ export default function App() {
             localStorage.setItem('cache_isInTrial', effTrial.isInTrial ? 'true' : 'false');
             localStorage.setItem('cache_trialDaysLeft', String(effTrial.trialDaysLeft));
           }
-          showNotification(`☁️ تم تسجيل الدخول بحساب Google بنجاح: ${effectiveEmail || res.user.displayName || 'مستخدم Google'}`, 'success');
+          if (isFirstGoogleWelcome) {
+            showNotification(`☁️ تم تسجيل الدخول بحساب Google بنجاح: ${effectiveEmail || res.user.displayName || 'مستخدم Google'}`, 'success');
+          }
         }
       } else if (res.error) {
         setGoogleAuthError(res.error);
         showNotification(res.error, 'error');
       }
     }).catch(console.warn);
-  }, [deviceID]);
+  }, []);
 
-  // 2. Listen for Google Auth state changes & verify role from Firestore Database
+  // 2. Listen for Google Auth state changes (subscribes ONCE on mount — never re-subscribes when deviceID loads)
   useEffect(() => {
     const unsubscribe = subscribeToAuth(async (user, isOwnerFromDb, _role, resolvedEmail) => {
+      // Never let a stale offline cached stub overwrite an already hydrated live Firebase User object
+      const prevUser = authenticatedUserRef.current;
+      if (user && (user as any).isOfflineCached && prevUser && !prevUser.isOfflineCached && prevUser.uid === user.uid) {
+        return;
+      }
+
       setAuthenticatedUser(user);
       const effectiveEmail = resolvedEmail || extractUserEmail(user);
       setAuthenticatedEmail(effectiveEmail);
@@ -1757,23 +1921,30 @@ export default function App() {
       );
       setIsSuperOwnerLoggedIn(isOwner);
 
-      if (user && isOwner && deviceID) {
-        // Auto-activate the owner's device with a lifetime license
-        const lifetimeKey = generateLicenseKey(deviceID, 9999);
-        const res = activateLicenseInVault(lifetimeKey, true);
-        if (res.success && res.details) {
-          setIsActivated(true);
-          setActivationDetails(res.details);
-          try {
-            const existing = await db.settings.where('key').equals('activationDetails').first();
-            if (existing && existing.id) {
-              await db.settings.update(existing.id, { value: res.details });
-            } else {
-              await db.settings.add({ key: 'activationDetails', value: res.details });
-            }
-          } catch (_) {}
+      if (!user) {
+        return;
+      }
+
+      if (isOwner) {
+        const currentDevId = deviceIDRef.current;
+        if (currentDevId && ownerAutoActivatedForDeviceRef.current !== currentDevId) {
+          ownerAutoActivatedForDeviceRef.current = currentDevId;
+          const lifetimeKey = generateLicenseKey(currentDevId, 9999);
+          const res = activateLicenseInVault(lifetimeKey, true);
+          if (res.success && res.details) {
+            setIsActivated(true);
+            setActivationDetails(res.details);
+            try {
+              const existing = await db.settings.where('key').equals('activationDetails').first();
+              if (existing && existing.id) {
+                await db.settings.update(existing.id, { value: res.details });
+              } else {
+                await db.settings.add({ key: 'activationDetails', value: res.details });
+              }
+            } catch (_) {}
+          }
         }
-      } else if (user && !isOwner) {
+      } else {
         // Evaluate genuine remaining trial from isolated licensing vault (no infinite reset)
         const effTrial = getEffectiveTrialStatus();
         setIsInTrial(effTrial.isInTrial);
@@ -1782,20 +1953,31 @@ export default function App() {
           localStorage.setItem('cache_isInTrial', effTrial.isInTrial ? 'true' : 'false');
           localStorage.setItem('cache_trialDaysLeft', String(effTrial.trialDaysLeft));
         }
-        if (typeof navigator !== 'undefined' && navigator.onLine) {
-          try {
-            const syncedMeta = await syncWorkspaceByGoogleUser(user.uid);
-            if (syncedMeta) {
-              setWorkspaceMeta(syncedMeta);
-            }
-          } catch (err) {
-            console.warn('Workspace auto-sync skipped:', err);
-          }
-        }
+        // Workspace linking, collaborative mode, and cloud sync are activated ONLY
+        // when the user explicitly clicks «الربط بمساحة العمل وتوليد الكود».
       }
     });
     return () => unsubscribe();
-  }, [deviceID]);
+  }, []);
+
+  // Ensure owner device auto-activation runs once if deviceID finishes loading after auth emitted
+  useEffect(() => {
+    if (!isSuperOwnerLoggedIn || !authenticatedUser || !deviceID) return;
+    if (ownerAutoActivatedForDeviceRef.current === deviceID) return;
+    ownerAutoActivatedForDeviceRef.current = deviceID;
+    const lifetimeKey = generateLicenseKey(deviceID, 9999);
+    const res = activateLicenseInVault(lifetimeKey, true);
+    if (res.success && res.details) {
+      setIsActivated(true);
+      setActivationDetails(res.details);
+      db.settings.where('key').equals('activationDetails').first().then((existing) => {
+        if (existing && existing.id) {
+          return db.settings.update(existing.id, { value: res.details });
+        }
+        return db.settings.add({ key: 'activationDetails', value: res.details });
+      }).catch(() => {});
+    }
+  }, [deviceID, isSuperOwnerLoggedIn, authenticatedUser?.uid]);
 
   const handleRefreshCloudRequests = async () => {
     if (!isSuperOwnerUser) return;
@@ -1816,14 +1998,14 @@ export default function App() {
     }
   };
 
-  // 3. Subscribe to all cloud activation requests ONLY when Super Owner is verified via Google Auth & Firestore
+  // 3. Subscribe to all cloud activation requests ONLY when Super Owner is verified via live Google Auth & Firestore
   useEffect(() => {
     if (!isSuperOwnerUser || !authenticatedUser) {
       setAllCloudRequests([]);
       setCloudRequestsError('');
       return;
     }
-    if (!isOnline) return;
+    if (!isOnline || !isLiveCloudAuth) return;
 
     let cancelled = false;
     let unsubscribe: (() => void) | null = null;
@@ -1863,7 +2045,7 @@ export default function App() {
       cancelled = true;
       if (unsubscribe) unsubscribe();
     };
-  }, [isSuperOwnerUser, authenticatedUser?.uid, isOnline, showOwnerModal]);
+  }, [isSuperOwnerUser, authenticatedUser?.uid, isOnline, isLiveCloudAuth]);
 
   useEffect(() => {
     // 1. Auto-request persistent storage for IndexedDB/Dexie on Android/Desktop
@@ -1890,12 +2072,17 @@ export default function App() {
     const handleOnline = async () => {
       setIsOnline(true);
       showNotification('تم استعادة الاتصال بالإنترنت 🟢', 'success');
+      if (isReconcilingRef.current) return;
+      isReconcilingRef.current = true;
       try {
         const res = await syncPendingWorkspaceQueue();
         if (res.synced > 0) {
           showNotification(`☁️ تمت مزامنة ${res.synced} عملية أوفلاين إلى مساحة العمل السحابية بنجاح`, 'success');
         }
       } catch (_) {}
+      finally {
+        isReconcilingRef.current = false;
+      }
     };
     const handleOffline = () => {
       setIsOnline(false);
@@ -1911,29 +2098,21 @@ export default function App() {
     };
   }, []);
 
-  // Listen for Service Worker updates (production only, with proper listener cleanup)
+  // Web/PWA Service Worker updates silently on deploy — never show update prompt banners in the browser.
   useEffect(() => {
     if (!import.meta.env.PROD || typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
 
     let isMounted = true;
-    let refreshing = false;
-
-    const handleControllerChange = () => {
-      if (!refreshing && isMounted) {
-        refreshing = true;
-        setShowUpdateBanner(true);
-      }
-    };
-
     try {
-      navigator.serviceWorker.ready.then(registration => {
+      navigator.serviceWorker.ready.then((registration) => {
         if (!isMounted) return;
+        registration.update().catch(() => {});
         registration.addEventListener('updatefound', () => {
           const newWorker = registration.installing;
           if (newWorker) {
             newWorker.addEventListener('statechange', () => {
               if (isMounted && newWorker.state === 'installed' && navigator.serviceWorker.controller) {
-                setShowUpdateBanner(true);
+                newWorker.postMessage({ type: 'SKIP_WAITING' });
               }
             });
           }
@@ -1943,14 +2122,12 @@ export default function App() {
       // SW not supported or failed
     }
 
-    navigator.serviceWorker.addEventListener('controllerchange', handleControllerChange);
     return () => {
       isMounted = false;
-      navigator.serviceWorker.removeEventListener('controllerchange', handleControllerChange);
     };
   }, []);
 
-  // Sync exact runtime version (Web bundle or Android APK) & verify updates once against repository manifest
+  // Sync exact runtime version; check for updates & display prompt strictly inside the Android APK only.
   useEffect(() => {
     let active = true;
     getInstalledVersionInfo()
@@ -1958,30 +2135,37 @@ export default function App() {
         if (!active) return;
         setCurrentAppVersion(info.version);
         setIsNativeAndroid(info.isNative);
-      })
-      .catch(console.warn);
 
-    checkAppUpdates()
-      .then((res) => {
-        if (!active) return;
-        setCurrentAppVersion(res.currentVersion);
-        setIsNativeAndroid(res.isNativeApp);
-        if (res.verified && res.hasUpdate) {
-          setHasPendingUpdate(true);
-          setRemoteVersionCode(res.latestVersionCode);
-          setRemoteAppConfig({
-            latestVersion: res.latestVersion,
-            apkUrl: res.updateUrl,
-            updateMessage: res.releaseNotes,
-            mandatory: false,
-            updatedAt: res.publishedAt || new Date().toISOString(),
-          });
-          setUpdateBannerMessage(res.releaseNotes || `يتوفر إصدار أحدث v${res.latestVersion}`);
-          setShowUpdateBanner(true);
-        } else {
+        if (!info.isNative) {
           setHasPendingUpdate(false);
           setShowUpdateBanner(false);
+          return;
         }
+
+        checkAppUpdates()
+          .then((res) => {
+            if (!active) return;
+            setCurrentAppVersion(res.currentVersion);
+            setIsNativeAndroid(res.isNativeApp);
+            if (res.isNativeApp && res.verified && res.hasUpdate) {
+              setHasPendingUpdate(true);
+              setRemoteVersionCode(res.latestVersionCode);
+              setRemoteAppConfig({
+                latestVersion: res.latestVersion,
+                apkUrl: res.updateUrl,
+                updateMessage: res.releaseNotes,
+                mandatory: false,
+                updatedAt: res.publishedAt || new Date().toISOString(),
+              });
+              setUpdateBannerMessage(res.releaseNotes || `يتوفر إصدار أحدث v${res.latestVersion}`);
+              setApkUpdateProgress({ status: 'idle', progress: 0 });
+              setShowUpdateBanner(true);
+            } else {
+              setHasPendingUpdate(false);
+              setShowUpdateBanner(false);
+            }
+          })
+          .catch(console.warn);
       })
       .catch(console.warn);
 
@@ -2115,7 +2299,7 @@ export default function App() {
     }
   };
 
-  const showNotification = (
+  const showNotification = useCallback((
     message: string, 
     type: 'success' | 'error' = 'success', 
     action?: { label: string; onClick: () => void }
@@ -2128,7 +2312,7 @@ export default function App() {
     notificationTimeoutRef.current = setTimeout(() => {
       setNotification(null);
     }, duration);
-  };
+  }, []);
 
   // Periodic background file watcher and auto-sync with linked local Excel file
   useEffect(() => {
@@ -2299,6 +2483,10 @@ export default function App() {
         setShowEmployeeWorkspaceLoginModal(false);
         return true;
       }
+      if (showJoinWorkspaceCodeModal) {
+        setShowJoinWorkspaceCodeModal(false);
+        return true;
+      }
       if (activationModalOpen) {
         setActivationModalOpen(false);
         return true;
@@ -2357,6 +2545,10 @@ export default function App() {
       }
       if (editingCustomer) {
         setEditingCustomer(null);
+        return true;
+      }
+      if (editingSupplier) {
+        setEditingSupplier(null);
         return true;
       }
 
@@ -2625,7 +2817,7 @@ export default function App() {
   }, []);
 
   // --- Licensing & Activation Handlers ---
-  const performSilentDeactivation = async () => {
+  const performSilentDeactivation = async (reason?: string) => {
     try {
       deactivateLicenseInVault();
       const existing = await db.settings.where('key').equals('activationDetails').first();
@@ -2635,7 +2827,20 @@ export default function App() {
       setActivationDetails(null);
       setIsActivated(false);
       setActivationDaysLeft(null);
-      showNotification('تنبيه: تم إلغاء أو تجميد هذا الترخيص سحابياً من قبل المالك 🔒', 'error');
+      setIsInTrial(false);
+      const cleanReason = (reason || '').trim();
+      if (cleanReason) {
+        try {
+          if (typeof localStorage !== 'undefined') localStorage.setItem('ws_suspension_reason', cleanReason);
+        } catch {}
+        setWorkspaceSuspensionReason(cleanReason);
+      }
+      showNotification(
+        cleanReason
+          ? `تم إيقاف صلاحية هذا المتجر من قِبل الإدارة 🔒\nالسبب: ${cleanReason}`
+          : 'تنبيه: تم إلغاء أو تجميد هذا الترخيص سحابياً من قبل المالك 🔒',
+        'error'
+      );
     } catch (err) {
       console.error("Failed to perform silent deactivation:", err);
     }
@@ -2663,7 +2868,7 @@ export default function App() {
   const handleActivateApp = async (keyToUse?: string, isCloud: boolean = false) => {
     const key = (keyToUse || activationKeyInput || '').trim();
     if (!key) {
-      setActivationError('الرجاء إدخال مفتاح التفعيل أو كود مساحة العمل');
+      setActivationError('الرجاء إدخال كود مساحة العمل (WS-XXXXXX)');
       return;
     }
 
@@ -2685,6 +2890,7 @@ export default function App() {
         setVerifiedWorkspacePreview(preview);
         setJoinWorkspaceError('');
         setPendingJoinState(null);
+        setShowJoinWorkspaceCodeModal(false);
         setShowEmployeeWorkspaceLoginModal(true);
         showNotification(`تم التعرف على مساحة عمل «${preview.storeName}» ✅ أدخل بيانات الموظف للمتابعة`, 'success');
       } catch (err: any) {
@@ -2697,9 +2903,18 @@ export default function App() {
       return;
     }
 
-    const res = activateLicenseInVault(key, isCloud || !!cloudRequest);
+    // Manual license key entry is permanently disabled; only WS-XXXXXX workspace codes
+    // (for branches/employees) and automatic cloud approval (isCloud === true) are accepted.
+    if (!isCloud) {
+      const msg = 'يرجى إدخال كود مساحة العمل (WS-XXXXXX) للموظفين والفروع، أو إرسال طلب التفعيل السحابي عبر حساب Google لملاك المتاجر.';
+      setActivationError(msg);
+      showNotification(msg, 'error');
+      return;
+    }
+
+    const res = activateLicenseInVault(key, true);
     if (!res.success || !res.details) {
-      setActivationError(res.error || 'مفتاح التفعيل غير صحيح أو غير متوافق مع معرف جهازك!');
+      setActivationError(res.error || 'تعذر تطبيق ترخيص المتجر السحابي.');
       return;
     }
 
@@ -2829,6 +3044,7 @@ export default function App() {
       setAuthenticatedEmail(effectiveEmail);
       setIsSuperOwnerLoggedIn(confirmedOwner);
       setGoogleAuthError('');
+      const isFirstGoogleWelcome = consumeGoogleWelcomeNotice(user.uid);
       if (confirmedOwner) {
         if (deviceID) {
           const lifetimeKey = generateLicenseKey(deviceID, 9999);
@@ -2839,7 +3055,7 @@ export default function App() {
           }
         }
         setIsActivated(true);
-        if (typeof localStorage !== 'undefined' && !localStorage.getItem('has_shown_activation_notice')) {
+        if (isFirstGoogleWelcome && typeof localStorage !== 'undefined' && !localStorage.getItem('has_shown_activation_notice')) {
           localStorage.setItem('has_shown_activation_notice', 'true');
           showNotification('👑 أهلاً بك مالك النظام! تم التحقق من حسابك وتفعيل النظام وفتح لوحة الإدارة السحابية...', 'success');
         }
@@ -2852,27 +3068,14 @@ export default function App() {
           localStorage.setItem('cache_isInTrial', effTrial.isInTrial ? 'true' : 'false');
           localStorage.setItem('cache_trialDaysLeft', String(effTrial.trialDaysLeft));
         }
-        showNotification(`☁️ تم ربط حساب Google بنجاح: ${effectiveEmail || user.displayName || 'مستخدم Google'}`, 'success');
-        if (activationDetails?.licenseKey) {
-          const vAlloc = await db.stockAllocations?.toArray().catch(() => []);
-          const meta = await publishPrimaryWorkspaceToCloud({
-            deviceID,
-            licenseKey: activationDetails.licenseKey,
-            subscriptionExpiresAt: activationDetails.expiresAt,
-            storeName,
-            ownerUid: user.uid,
-            ownerEmail: effectiveEmail || '',
-            ownerDisplayName: user.displayName || '',
-            cashBoxes: allCashBoxes,
-            appUsers: allAppUsers,
-            products,
-            customers,
-            stockAllocations: vAlloc || []
-          }).catch(() => null);
-          if (meta) {
-            setWorkspaceMeta(meta);
-            showNotification(`☁️ تم نشر مساحة عمل المتجر (${meta.workspaceCode}) على السحابة بنجاح!`, 'success');
-          }
+        if (isFirstGoogleWelcome) {
+          const welcomeSuffix = (!workspaceMeta?.workspaceId && !workspaceEntitlement)
+            ? ' — يمكنك الآن الضغط على «الربط بمساحة العمل وتوليد الكود» لتفعيل العمل المشترك والمزامنة.'
+            : '';
+          showNotification(
+            `☁️ تم تسجيل الدخول بحساب Google بنجاح: ${effectiveEmail || user.displayName || 'مستخدم Google'}${welcomeSuffix}`,
+            'success'
+          );
         }
       }
     } catch (err: any) {
@@ -2891,104 +3094,6 @@ export default function App() {
     setOwnerSessionToken('');
     setIsSuperOwnerLoggedIn(false);
     showNotification('تم تسجيل الخروج من حساب Google بنجاح.', 'success');
-  };
-
-  const handleLockScreenActivateKey = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    const key = lockActivationKey.trim();
-    if (!key) {
-      showNotification('يرجى إدخال مفتاح الترخيص أو كود مساحة العمل!', 'error');
-      return;
-    }
-
-    // Smart Auto-Detection on Lock Screen: WS-XXXXXX switches directly to verified employee login panel
-    if (isWorkspaceCodeFormat(key)) {
-      if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        showNotification('يرجى الاتصال بالإنترنت للتحقق من كود مساحة العمل.', 'error');
-        return;
-      }
-      if (!getCloudAuth()?.currentUser) {
-        const signedIn = await ensureGoogleSession();
-        if (!signedIn) return;
-      }
-      setIsResolvingWorkspaceCode(true);
-      try {
-        const preview = await resolveWorkspaceByCode(key);
-        setWorkspaceCodeInput(preview.workspaceCode);
-        setVerifiedWorkspacePreview(preview);
-        setJoinWorkspaceError('');
-        setPendingJoinState(null);
-        setLockActivationKey('');
-        setShowLockKeyInput(false);
-        setShowWorkspaceJoinPanel(true);
-        showNotification(`تم التعرف على مساحة عمل «${preview.storeName}» ✅ أدخل اسم المستخدم وكلمة المرور`, 'success');
-      } catch (err: any) {
-        showNotification(err?.message || 'كود مساحة العمل غير موجود أو منتهي الصلاحية.', 'error');
-      } finally {
-        setIsResolvingWorkspaceCode(false);
-      }
-      return;
-    }
-
-    const res = activateLicenseInVault(key, false);
-    if (!res.success || !res.details) {
-      showNotification(res.error || 'مفتاح التفعيل غير صحيح أو غير متوافق مع معرف جهازك!', 'error');
-      return;
-    }
-    const details = res.details;
-    try {
-      const existing = await db.settings.where('key').equals('activationDetails').first();
-      if (existing && existing.id) {
-        await db.settings.update(existing.id, { value: details });
-      } else {
-        await db.settings.add({ key: 'activationDetails', value: details });
-      }
-    } catch (_) {}
-    setActivationDetails(details);
-    setIsActivated(true);
-    setLockActivationKey('');
-    setShowLockKeyInput(false);
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem('has_shown_activation_notice', 'true');
-    }
-    showNotification('🎉 تم تفعيل البرنامج بنجاح وتثبيت الترخيص على جهازك! أهلاً بك.', 'success');
-  };
-
-  const handleOwnerPasscodeSubmit = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    setOwnerPasscodeError('');
-    const code = ownerPasscodeInput.trim();
-    const verification = await verifyOwnerMasterPasscodeServer(code);
-    if (!verification.ok) {
-      setOwnerPasscodeError(verification.message || 'رمز المرور الخاص بالمالك غير صحيح! يرجى التأكد والمحاولة مجدداً.');
-      return;
-    }
-    const res = activateOwnerLifetime(deviceID);
-    if (res.success && res.details) {
-      try {
-        const existing = await db.settings.where('key').equals('activationDetails').first();
-        if (existing && existing.id) {
-          await db.settings.update(existing.id, { value: res.details });
-        } else {
-          await db.settings.add({ key: 'activationDetails', value: res.details });
-        }
-      } catch (_) {}
-      setActivationDetails(res.details);
-      setIsActivated(true);
-      if (verification.ownerToken) {
-        setOwnerSessionToken(verification.ownerToken);
-      }
-      setIsSuperOwnerLoggedIn(true);
-      setShowOwnerPasscodeModal(false);
-      setOwnerPasscodeInput('');
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem('has_shown_activation_notice', 'true');
-      }
-      showNotification('👑 تم التحقق من المالك وتفعيل هذا الجهاز بنجاح وفتح كافة الصلاحيات.', 'success');
-      setShowOwnerModal(true);
-    } else {
-      setOwnerPasscodeError('تعذر تفعيل الترخيص في الخزينة.');
-    }
   };
 
   const handleResetFreeTrial = () => {
@@ -3076,6 +3181,7 @@ export default function App() {
       showNotification('يجب تفعيل الجهاز بترخيص ساري لإنشاء ومزامنة مساحة العمل الرئيسية.', 'error');
       return;
     }
+    const wasLinked = Boolean(workspaceMeta?.workspaceId);
     setIsSyncingWorkspace(true);
     try {
       const [allocs, vouchersList, stockTrList] = await Promise.all([
@@ -3103,7 +3209,12 @@ export default function App() {
       await syncPendingWorkspaceQueue();
       await pullAndReconcileWorkspaceFromCloud(meta.workspaceId, { isPrimaryOwner: true });
       setWorkspaceMeta(meta);
-      showNotification(`☁️ تمت مزامنة مساحة العمل (${meta.workspaceCode}) وفريق العمل بنجاح!`, 'success');
+      showNotification(
+        wasLinked
+          ? `☁️ تمت مزامنة مساحة العمل (${meta.workspaceCode}) وفريق العمل بنجاح!`
+          : `☁️ تم الربط بمساحة العمل وتوليد الكود (${meta.workspaceCode}) وتفعيل العمل المشترك والمزامنة بنجاح!`,
+        'success'
+      );
     } catch (err: any) {
       showNotification(err?.message || 'حدث خطأ أثناء مزامنة مساحة العمل السحابية', 'error');
     } finally {
@@ -3200,23 +3311,21 @@ export default function App() {
   const handleDisconnectWorkspace = async () => {
     setConfirmAction({
       title: 'إيقاف وفصل التخزين السحابي وإعادة الضبط',
-      message: 'هل تريد إيقاف وفصل الارتباط السحابي بمساحة العمل وإعادة ضبط إعدادات المزامنة؟ سيعود التطبيق للوضع المحلي المستقل مع الاحتفاظ بكافة بياناتك المحلية بأمان.',
+      message: 'هل تريد إيقاف وفصل الارتباط السحابي بمساحة العمل وإعادة ضبط إعدادات المزامنة؟ سيعود التطبيق للوضع المحلي المستقل مع الاحتفاظ بكافة بياناتك المحلية بأمان (دون حذف بيانات السحابة).',
       onConfirm: async () => {
         try {
           await clearWorkspaceEntitlement();
+          await clearLocalWorkspaceSyncState();
           setWorkspaceEntitlement(null);
           setWorkspaceMeta(null);
           setSessionActiveUser(null);
-          if (typeof localStorage !== 'undefined') {
-            localStorage.removeItem('__SYS_PRIMARY_WORKSPACE_META__');
-            localStorage.removeItem('__WS_PENDING_SYNC_QUEUE__');
-            localStorage.removeItem('__WS_APPLIED_LEDGER_IDS__');
-            localStorage.removeItem('__WS_DELETED_ENTITY_IDS__');
-          }
+          setLinkedDevices([]);
+          setJoinRequests([]);
+          setLiveBranchActivities([]);
           const vault = await initializeLicensingVault();
           setIsActivated(vault.isActivated);
           setActivationDaysLeft(vault.activationDaysLeft);
-          showNotification('تم إيقاف وفصل التخزين السحابي وإعادة ضبط النظام بنجاح ☁️', 'success');
+          showNotification('تم إيقاف وفصل التخزين السحابي والعودة للوضع المحلي بنجاح ☁️', 'success');
         } catch (err) {
           console.error("Disconnect workspace error:", err);
           showNotification('حدث خطأ أثناء فصل التخزين السحابي', 'error');
@@ -3226,43 +3335,17 @@ export default function App() {
     });
   };
 
-  const handleDeactivateApp = async () => {
-    setConfirmAction({
-      title: 'إلغاء تفعيل الترخيص',
-      message: '⚠️ تنبيه هام: هل أنت متأكد من إلغاء تفعيل هذا الترخيص ومساحة العمل المرتبطة؟ سيتم إخراجك للنسخة التجريبية.',
-      onConfirm: async () => {
-        try {
-          deactivateLicenseInVault();
-          await clearWorkspaceEntitlement();
-          setWorkspaceEntitlement(null);
-          setWorkspaceMeta(null);
-          const existing = await db.settings.where('key').equals('activationDetails').first();
-          if (existing && existing.id) {
-            await db.settings.delete(existing.id);
-          }
-          setActivationDetails(null);
-          setIsActivated(false);
-          setActivationDaysLeft(null);
-          if (typeof localStorage !== 'undefined') {
-            localStorage.removeItem('__SYS_PRIMARY_WORKSPACE_META__');
-            localStorage.removeItem('__WS_PENDING_SYNC_QUEUE__');
-            localStorage.removeItem('__WS_APPLIED_LEDGER_IDS__');
-            localStorage.removeItem('__WS_DELETED_ENTITY_IDS__');
-          }
-          showNotification('تم إلغاء تفعيل الترخيص ومساحة العمل بنجاح', 'success');
-        } catch (err) {
-          console.error("Failed to deactivate license:", err);
-          showNotification('حدث خطأ أثناء إلغاء التفعيل', 'error');
-        }
-        setConfirmAction(null);
-      }
-    });
-  };
-
   const handleDeleteCloudWorkspace = async () => {
+    if (workspaceEntitlement && !workspaceMeta) {
+      showNotification(
+        'هذا الجهاز مرتبط كموظف/فرع ولا يملك صلاحية حذف مساحة العمل السحابية الخاصة بالمالك. استخدم زر "إيقاف وفصل التخزين السحابي" بدلاً من ذلك.',
+        'error'
+      );
+      return;
+    }
     setConfirmAction({
       title: 'حذف وتصفية التخزين السحابي نهائياً',
-      message: '⚠️ تحذير خطير: هل أنت متأكد من حذف وتصفية التخزين السحابي المرتبط بهذا الحساب نهائياً من الخادم؟ سيؤدي ذلك لمسح مساحة العمل السحابية ومجلد الفروع والبدء من جديد.',
+      message: '⚠️ تحذير خطير: هل أنت متأكد من حذف وتصفية التخزين السحابي المرتبط بهذا الحساب نهائياً من الخادم؟ سيؤدي ذلك لمسح مساحة العمل السحابية ومجلد الفروع والعودة للوضع المحلي مع بقاء بياناتك المحلية محفوظة.',
       onConfirm: async () => {
         try {
           if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -3278,25 +3361,49 @@ export default function App() {
             }
           }
           const currentCloudUser = getCloudAuth()?.currentUser;
-          let wsId = workspaceMeta?.workspaceId || workspaceEntitlement?.workspaceId;
-          let wsCode = workspaceMeta?.workspaceCode || workspaceEntitlement?.workspaceCode;
+          if (
+            workspaceMeta?.ownerUid &&
+            currentCloudUser?.uid &&
+            workspaceMeta.ownerUid !== currentCloudUser.uid &&
+            !isSuperOwnerUser
+          ) {
+            showNotification(
+              `يجب تسجيل الدخول بحساب Google المالك للمساحة (${workspaceMeta.ownerEmail || 'حساب المالك'}) لحذفها من السحابة.`,
+              'error'
+            );
+            setConfirmAction(null);
+            return;
+          }
+          let wsId = workspaceMeta?.workspaceId;
+          let wsCode = workspaceMeta?.workspaceCode;
           if (!wsId && currentCloudUser?.uid) {
             const remoteMeta = await syncWorkspaceByGoogleUser(currentCloudUser.uid);
-            wsId = remoteMeta?.workspaceId || `ws_${deviceID.replace(/[^A-Z0-9]/gi, '_')}`;
+            wsId = remoteMeta?.workspaceId;
             wsCode = wsCode || remoteMeta?.workspaceCode;
           }
+          let deletedFromCloud = false;
           if (wsId) {
             const { deleteCloudWorkspace } = await import('./services/workspaceCloud');
             await deleteCloudWorkspace(wsId, wsCode);
+            deletedFromCloud = true;
           }
           await clearWorkspaceEntitlement();
+          await clearLocalWorkspaceSyncState();
           setWorkspaceEntitlement(null);
           setWorkspaceMeta(null);
           setSessionActiveUser(null);
+          setLinkedDevices([]);
+          setJoinRequests([]);
+          setLiveBranchActivities([]);
           const vault = await initializeLicensingVault();
           setIsActivated(vault.isActivated);
           setActivationDaysLeft(vault.activationDaysLeft);
-          showNotification('تم حذف وتصفية التخزين السحابي وإعادة ضبط المزامنة بنجاح 🗑️✨', 'success');
+          showNotification(
+            deletedFromCloud
+              ? 'تم حذف وتصفية التخزين السحابي نهائياً والعودة للوضع المحلي بنجاح 🗑️✨'
+              : 'لا توجد مساحة عمل سحابية مرتبطة بهذا الحساب — تم تنظيف حالة المزامنة والعودة للوضع المحلي.',
+            'success'
+          );
         } catch (err: any) {
           console.error('Delete cloud workspace error:', err);
           showNotification(err?.message || 'حدث خطأ أثناء حذف التخزين السحابي', 'error');
@@ -3334,8 +3441,8 @@ export default function App() {
     const target = rejectingDevice;
     setProcessingCloudRequestId(target.deviceId);
     try {
-      await rejectRequestInCloud(target.deviceId, rejectReasonText || 'تم إلغاء تفعيل الترخيص من قبل الإدارة لسبب غير محدد');
-      showNotification(`تم تجميد وإلغاء ترخيص ${target.storeName || target.deviceId} بنجاح`, 'success');
+      await rejectRequestInCloud(target.deviceId, rejectReasonText || 'تم إيقاف صلاحية المتجر من قبل إدارة البرنامج.');
+      showNotification(`تم إيقاف صلاحية ${target.storeName || target.deviceId} وجميع الفروع والموظفين المرتبطين به`, 'success');
       setRejectingDevice(null);
       setRejectReasonText('');
       await handleRefreshCloudRequests().catch(() => {});
@@ -4576,17 +4683,21 @@ export default function App() {
             } else if (payload.target_type === 'supplier' && payload.party_id != null) {
               const supp = await db.suppliers.get(payload.party_id);
               if (supp) {
+                const prevSuppBal = Number(supp.balance || 0);
+                const newSuppBal = applyCurrencyRounding(prevSuppBal - amt);
                 const payId = await db.supplierPayments.add({
                   supplier_id: supp.id!,
                   amount: amt,
                   payment_date: nowIso,
                   notes: `[سند #${voucherNumber}] ${payload.notes || payload.party_name}`,
+                  previous_balance: prevSuppBal,
+                  new_balance: newSuppBal,
                   cash_box_id: opBoxId,
                   user_id: activeUser?.id,
                   user_name: activeUser?.name || 'المدير العام',
                 });
                 await db.suppliers.update(supp.id!, {
-                  balance: applyCurrencyRounding(Number(supp.balance || 0) - amt),
+                  balance: newSuppBal,
                 });
                 sourceId = payId as number;
                 affectsDirectly = false;
@@ -4721,17 +4832,21 @@ export default function App() {
           } else if (fresh.target_type === 'supplier' && fresh.party_id != null) {
             const supp = await db.suppliers.get(fresh.party_id);
             if (supp) {
+              const prevSuppBal = Number(supp.balance || 0);
+              const newSuppBal = applyCurrencyRounding(prevSuppBal - fresh.amount);
               sourceId = (await db.supplierPayments.add({
                 supplier_id: supp.id!,
                 amount: fresh.amount,
                 payment_date: nowIso,
                 notes: `[اعتماد سند #${fresh.voucher_number}] ${fresh.notes || fresh.party_name}`,
+                previous_balance: prevSuppBal,
+                new_balance: newSuppBal,
                 cash_box_id: fresh.cash_box_id,
                 user_id: fresh.user_id,
                 user_name: fresh.user_name,
               })) as number;
               await db.suppliers.update(supp.id!, {
-                balance: applyCurrencyRounding(Number(supp.balance || 0) - fresh.amount),
+                balance: newSuppBal,
               });
               affectsDirectly = false;
               sourceTable = 'supplierPayments';
@@ -6409,16 +6524,18 @@ export default function App() {
           }
         }
         const activeCloudUser = getCloudAuth()?.currentUser;
-        let wsId = workspaceMeta?.workspaceId || workspaceEntitlement?.workspaceId;
-        let wsCode = workspaceMeta?.workspaceCode || workspaceEntitlement?.workspaceCode;
-        if (!wsId && activeCloudUser?.uid) {
-          const remoteMeta = await syncWorkspaceByGoogleUser(activeCloudUser.uid);
-          wsId = remoteMeta?.workspaceId || `ws_${deviceID.replace(/[^A-Z0-9]/gi, '_')}`;
-          wsCode = wsCode || remoteMeta?.workspaceCode;
-        }
-        if (wsId) {
-          const { deleteCloudWorkspace } = await import('./services/workspaceCloud');
-          await deleteCloudWorkspace(wsId, wsCode);
+        if (!(workspaceEntitlement && !workspaceMeta)) {
+          let wsId = workspaceMeta?.workspaceId;
+          let wsCode = workspaceMeta?.workspaceCode;
+          if (!wsId && activeCloudUser?.uid) {
+            const remoteMeta = await syncWorkspaceByGoogleUser(activeCloudUser.uid);
+            wsId = remoteMeta?.workspaceId;
+            wsCode = wsCode || remoteMeta?.workspaceCode;
+          }
+          if (wsId) {
+            const { deleteCloudWorkspace } = await import('./services/workspaceCloud');
+            await deleteCloudWorkspace(wsId, wsCode);
+          }
         }
       }
 
@@ -6490,14 +6607,12 @@ export default function App() {
       await clearSQLiteDatabase();
 
       await clearWorkspaceEntitlement();
+      await clearLocalWorkspaceSyncState();
       setWorkspaceEntitlement(null);
       setWorkspaceMeta(null);
-      if (typeof localStorage !== 'undefined') {
-        localStorage.removeItem('__SYS_PRIMARY_WORKSPACE_META__');
-        localStorage.removeItem('__WS_PENDING_SYNC_QUEUE__');
-        localStorage.removeItem('__WS_APPLIED_LEDGER_IDS__');
-        localStorage.removeItem('__WS_DELETED_ENTITY_IDS__');
-      }
+      setLinkedDevices([]);
+      setJoinRequests([]);
+      setLiveBranchActivities([]);
 
       await ensureDefaultMainCashBox();
       setSessionActiveUser(null);
@@ -6861,7 +6976,10 @@ export default function App() {
 
   const fetchSupplierHistory = async (supplier: any) => {
     const freshSupplier = (supplier?.id !== undefined ? await db.suppliers.get(supplier.id) : null) || supplier;
-    const payments = await db.supplierPayments.where('supplier_id').equals(freshSupplier.id).toArray();
+    const paymentsRaw = await db.supplierPayments.where('supplier_id').equals(freshSupplier.id).toArray();
+    const payments = [...paymentsRaw].sort(
+      (a, b) => new Date(b.payment_date || 0).getTime() - new Date(a.payment_date || 0).getTime()
+    );
     const prods = await db.products.where('supplier_id').equals(freshSupplier.id).toArray();
     const [allSalesData, allSaleItemsData, allCustomersData] = await Promise.all([
       db.sales.toArray(),
@@ -6959,15 +7077,30 @@ export default function App() {
   };
 
   const handleAddSupplier = async (newSupplier: any, resetForm: () => void) => {
-    if (!newSupplier.name) {
+    const trimmedName = newSupplier.name?.trim();
+    if (!trimmedName) {
       showNotification('يرجى إدخال اسم المورد', 'error');
+      return;
+    }
+    const existing = suppliers.find(
+      s => s.name && s.name.trim().toLowerCase() === trimmedName.toLowerCase()
+    );
+    if (existing) {
+      showNotification(`تنبيه: المورد "${existing.name}" مسجل مسبقاً في النظام!`, 'error');
+      return;
+    }
+    const initBal = Number(newSupplier.initialBalance || 0);
+    if (newSupplier.initialBalance && (!Number.isFinite(initBal) || initBal < 0)) {
+      showNotification('الرصيد الافتتاحي يجب أن يكون صفراً أو قيمة موجبة صحيحة', 'error');
       return;
     }
     try {
       await db.suppliers.add({
-        name: newSupplier.name,
-        phone: newSupplier.phone,
-        balance: Number(newSupplier.initialBalance) || 0
+        name: trimmedName,
+        phone: newSupplier.phone?.trim() || '',
+        company: newSupplier.company?.trim() || '',
+        notes: newSupplier.notes?.trim() || '',
+        balance: applyCurrencyRounding(initBal)
       });
       setShowAddSupplier(false);
       resetForm();
@@ -6978,24 +7111,191 @@ export default function App() {
     }
   };
 
+  const handleUpdateSupplier = async (
+    id: number,
+    updatedData: { name: string; phone: string; company?: string; notes?: string }
+  ) => {
+    const trimmedName = updatedData.name.trim();
+    if (!trimmedName) {
+      showNotification('يرجى إدخال اسم المورد', 'error');
+      return false;
+    }
+    const duplicate = suppliers.find(
+      s => s.id !== id && s.name && s.name.trim().toLowerCase() === trimmedName.toLowerCase()
+    );
+    if (duplicate) {
+      showNotification(`تنبيه: يوجد مورد آخر مسجل بالاسم "${duplicate.name}" مسبقاً!`, 'error');
+      return false;
+    }
+    try {
+      const cleanUpdate = {
+        name: trimmedName,
+        phone: updatedData.phone.trim(),
+        company: updatedData.company?.trim() || '',
+        notes: updatedData.notes?.trim() || '',
+      };
+      await db.suppliers.update(id, cleanUpdate);
+      if (showSupplierDetails && showSupplierDetails.id === id) {
+        setShowSupplierDetails(prev => (prev ? { ...prev, ...cleanUpdate } : null));
+      }
+      if (selectedSupplierPayment && selectedSupplierPayment.supplier_id === id) {
+        setSelectedSupplierPayment((prev: any) => (prev ? { ...prev, supplier_name: trimmedName } : null));
+      }
+      showNotification('تم تحديث بيانات المورد بنجاح', 'success');
+      return true;
+    } catch (err) {
+      console.error("Failed to update supplier:", err);
+      showNotification('خطأ في تحديث بيانات المورد', 'error');
+      return false;
+    }
+  };
+
+  const handleDeleteSupplier = async (id: number) => {
+    const supp = suppliers.find(s => s.id === id);
+    if (!supp) return;
+
+    const linkedProductsCount = await db.products.where('supplier_id').equals(id).count();
+    if (linkedProductsCount > 0) {
+      showNotification(`لا يمكن حذف المورد "${supp.name}" لوجود ${linkedProductsCount} صنف مرتبط به في المخزون. يرجى تعديل الأصناف أو فك ارتباطها أولاً.`, 'error');
+      return;
+    }
+
+    const linkedPaymentsCount = await db.supplierPayments.where('supplier_id').equals(id).count();
+    if (linkedPaymentsCount > 0) {
+      showNotification(`لا يمكن حذف المورد "${supp.name}" لوجود ${linkedPaymentsCount} عملية تسليم مسجلة في حسابه. يرجى إرجاع/إلغاء عمليات التسليم أولاً.`, 'error');
+      return;
+    }
+
+    const hasBalance = Math.abs(Number(supp.balance || 0)) > 0.001;
+    const warningMsg = hasBalance
+      ? `تنبيه: المورد "${supp.name}" لديه رصيد مسجل (${formatPrice(Number(supp.balance || 0))}). هل أنت متأكد من حذفه نهائياً؟`
+      : `هل أنت متأكد من حذف المورد "${supp.name}" نهائياً؟`;
+
+    verifyAdminPermission('supplier_payment', () => {
+      setConfirmAction({
+        title: 'حذف المورد',
+        message: warningMsg,
+        onConfirm: async () => {
+          try {
+            await db.suppliers.delete(id);
+            if (showSupplierDetails && showSupplierDetails.id === id) {
+              setShowSupplierDetails(null);
+            }
+            if (editingSupplier && editingSupplier.id === id) {
+              setEditingSupplier(null);
+            }
+            showNotification('تم حذف المورد بنجاح');
+          } catch (err) {
+            console.error("Failed to delete supplier:", err);
+            showNotification('خطأ في حذف المورد', 'error');
+          }
+          setConfirmAction(null);
+        }
+      });
+    }, '🗑️ حذف حساب مورد');
+  };
+
+  const handleReverseSupplierPayment = (payment: any) => {
+    if (!payment || payment.id == null) return;
+    const supp = suppliers.find(s => s.id === payment.supplier_id) || showSupplierDetails;
+    const suppName = payment.supplier_name || supp?.name || 'المورد';
+    const amt = Number(payment.amount || 0);
+
+    verifyAdminPermission('supplier_payment', () => {
+      setConfirmAction({
+        title: 'إرجاع وإلغاء عملية تسليم',
+        message: `هل أنت متأكد من إرجاع وإلغاء عملية التسليم بمبلغ (${formatPrice(amt)}) للمورد "${suppName}"؟ سيتم استرداد المبلغ إلى الصندوق وإعادته إلى رصيد مستحقات المورد تلقائياً.`,
+        onConfirm: async () => {
+          try {
+            let reversalResult: Awaited<ReturnType<typeof executeReverseSupplierPayment>> | null = null;
+            await db.transaction('rw', [db.suppliers, db.supplierPayments, db.vouchers], async () => {
+              reversalResult = await executeReverseSupplierPayment(
+                payment.id,
+                {
+                  getPayment: (pid) => db.supplierPayments.get(pid),
+                  deletePayment: (pid) => db.supplierPayments.delete(pid),
+                  getSupplier: (sid) => db.suppliers.get(sid),
+                  updateSupplierBalance: (sid, bal) => db.suppliers.update(sid, { balance: bal }).then(() => undefined),
+                  findLinkedVouchers: (pid) =>
+                    db.vouchers.filter(v => v.source_table === 'supplierPayments' && v.source_id === pid).toArray(),
+                  deleteVoucher: (vid) => db.vouchers.delete(vid),
+                },
+                applyCurrencyRounding
+              );
+            });
+
+            if (!reversalResult || !reversalResult.reversed) {
+              showNotification('تم إرجاع أو حذف هذه العملية مسبقاً', 'error');
+              setConfirmAction(null);
+              return;
+            }
+
+            const targetWsId = workspaceEntitlement?.workspaceId || workspaceMeta?.workspaceId;
+            if (targetWsId && reversalResult.deletedVouchers.length > 0) {
+              const { deleteWorkspaceEntityCloud } = await import('./services/workspaceCloud');
+              for (const lv of reversalResult.deletedVouchers) {
+                deleteWorkspaceEntityCloud({
+                  workspaceId: targetWsId,
+                  collectionName: 'vouchers',
+                  docId: lv.cloud_id || lv.voucher_number,
+                  localId: lv.id,
+                  recordLabel: `سند تسليم مورد #${lv.voucher_number}`,
+                });
+              }
+            }
+
+            if (selectedSupplierPayment && selectedSupplierPayment.id === payment.id) {
+              setSelectedSupplierPayment(null);
+            }
+
+            const targetSupplierId = reversalResult.supplierId ?? payment.supplier_id;
+            if (showSupplierDetails && showSupplierDetails.id === targetSupplierId) {
+              await fetchSupplierHistory({ ...showSupplierDetails, id: targetSupplierId });
+            }
+
+            showNotification(`تم إرجاع عملية التسليم (${formatPrice(reversalResult.amount)}) واستعادة الرصيد بنجاح ✅`, 'success');
+          } catch (err) {
+            console.error('Failed to reverse supplier payment:', err);
+            showNotification('حدث خطأ أثناء إرجاع عملية التسليم', 'error');
+          }
+          setConfirmAction(null);
+        }
+      });
+    }, '↩️ إرجاع / إلغاء عملية تسليم للمورد');
+  };
+
   const handleSupplierPayment = async (data: any, resetForm: () => void) => {
     const { supplierPaymentAmount, supplierPaymentNotes, showVoucher } = data;
-    if (!showSupplierPaymentModal || !supplierPaymentAmount) return;
+    if (!showSupplierPaymentModal || !supplierPaymentAmount) {
+      showNotification('يرجى إدخال مبلغ التسليم', 'error');
+      return;
+    }
     const amount = Number(supplierPaymentAmount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      showNotification('يرجى إدخال مبلغ صحيح أكبر من الصفر', 'error');
+      return;
+    }
+
     const nowIso = new Date().toISOString();
     const voucherNumber = `PAY-${Date.now().toString().slice(-6)}`;
-    const prevBal = showSupplierPaymentModal.balance;
-    const newBal = prevBal - amount;
+    let prevBal = Number(showSupplierPaymentModal.balance || 0);
+    let newBal = applyCurrencyRounding(prevBal - amount);
     const supplierName = showSupplierPaymentModal.name;
     const supplierPhone = showSupplierPaymentModal.phone || '';
 
     try {
       await db.transaction('rw', [db.suppliers, db.supplierPayments, db.vouchers], async () => {
+        const freshSupp = await db.suppliers.get(showSupplierPaymentModal.id!);
+        prevBal = Number(freshSupp?.balance ?? showSupplierPaymentModal.balance ?? 0);
+        newBal = applyCurrencyRounding(prevBal - amount);
+
         const payId = await db.supplierPayments.add({
           supplier_id: showSupplierPaymentModal.id!,
           amount,
           payment_date: nowIso,
-          notes: supplierPaymentNotes,
+          notes: supplierPaymentNotes?.trim() || '',
+          previous_balance: prevBal,
+          new_balance: newBal,
           cash_box_id: effectiveOperationBoxId,
           user_id: activeUser?.id,
           user_name: activeUser?.name || 'المدير العام',
@@ -7051,7 +7351,7 @@ export default function App() {
         });
       }
 
-      showNotification('تم تسجيل الدفعة بنجاح', 'success');
+      showNotification('تم تسجيل عملية التسليم بنجاح', 'success');
 
       setShowSupplierPaymentModal(null);
       if (showSupplierDetails && showSupplierDetails.id === showSupplierPaymentModal.id) {
@@ -7723,6 +8023,13 @@ export default function App() {
               user_id: activeUser?.id,
               user_name: activeUser?.name || 'المدير العام',
             });
+            if (previousBalance > 0) {
+              await releaseSupplierDuesOnCustomerDebtReduction(
+                selectedCustomer,
+                previousBalance,
+                Math.abs(remaining)
+              );
+            }
           }
         }
       });
@@ -7846,7 +8153,7 @@ export default function App() {
   }
 
   // --- Beautiful Activation Lock Screen ---
-  if (!isActivated && !isInTrial && !isSuperOwnerUser && !authenticatedUser) {
+  if (!isSuperOwnerUser && ((!isActivated && !isInTrial) || Boolean(workspaceSuspensionReason) || cloudRequest?.status === 'rejected')) {
     return (
       <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-4 text-slate-100 font-sans relative overflow-hidden" dir="rtl">
         {/* Ambient Decorative Gradients */}
@@ -7863,16 +8170,31 @@ export default function App() {
             <p className="text-xs text-slate-400 font-bold">نظام نقاط البيع وإدارة المخازن المتكامل</p>
           </div>
 
-          {/* Expired Notification */}
-          <div className="bg-rose-950/40 border border-rose-900/50 rounded-2xl p-4 flex gap-3 text-right">
-            <AlertTriangle className="w-5 h-5 text-rose-500 shrink-0 mt-0.5" />
-            <div className="space-y-1">
-              <h4 className="text-sm font-black text-rose-400">انتهت الفترة التجريبية المجانية</h4>
-              <p className="text-xs text-rose-200/80 leading-relaxed font-bold">
-                لقد انتهت فترة الـ 7 أيام التجريبية الممنوحة لجهازك. يرجى تفعيل البرنامج للمتابعة والوصول إلى بياناتك بأمان.
-              </p>
+          {/* Suspension Reason Banner (shown to stopped Store Owners when cloudRequest isn't rendered, and ALL linked branches/employees) */}
+          {workspaceSuspensionReason && cloudRequest?.status !== 'rejected' && (
+            <div className="bg-rose-950/80 border border-rose-500/70 rounded-2xl p-4 flex gap-3 text-right shadow-lg">
+              <AlertTriangle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5 animate-pulse" />
+              <div className="space-y-1">
+                <h4 className="text-sm font-black text-rose-300">تم إيقاف صلاحية مساحة العمل والمتجر 🔒</h4>
+                <p className="text-xs text-rose-100 leading-relaxed font-bold whitespace-pre-line">
+                  {workspaceSuspensionReason}
+                </p>
+              </div>
             </div>
-          </div>
+          )}
+
+          {/* Expired Notification */}
+          {!workspaceSuspensionReason && cloudRequest?.status !== 'rejected' && (
+            <div className="bg-rose-950/40 border border-rose-900/50 rounded-2xl p-4 flex gap-3 text-right">
+              <AlertTriangle className="w-5 h-5 text-rose-500 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <h4 className="text-sm font-black text-rose-400">انتهت الفترة التجريبية المجانية</h4>
+                <p className="text-xs text-rose-200/80 leading-relaxed font-bold">
+                  لقد انتهت فترة الـ 7 أيام التجريبية الممنوحة لجهازك. أرسل طلب تفعيل عبر حساب Google أو أدخل كود مساحة العمل للموظفين والفروع.
+                </p>
+              </div>
+            </div>
+          )}
 
           {visibleOwnerNotices.slice(0, 2).map((notice) => (
             <div
@@ -7987,12 +8309,9 @@ export default function App() {
                   </div>
                   <p className="text-xs text-emerald-200/80 leading-relaxed font-bold">
                     {activationDetails?.licenseKey === cloudRequest.licenseKey
-                      ? 'يمكنك إرسال طلب تجديد وتمديد جديد إلى مالك البرنامج ليصدر لك مفتاحاً جديداً.'
-                      : 'تم إصدار ترخيص معتمد لجهازك سحابياً. يقوم النظام الآن بفتح وتنشيط البرنامج تلقائياً...'}
+                      ? 'يمكنك إرسال طلب تجديد وتمديد جديد إلى مالك البرنامج ليتم تمديد صلاحية متجرك وفروعك تلقائياً.'
+                      : 'تم اعتماد متجرك سحابياً بنجاح. يقوم النظام الآن بتفعيل وفتح البرنامج تلقائياً...'}
                   </p>
-                  <div className="p-2.5 bg-slate-950 rounded-xl font-mono text-center text-[11px] text-emerald-400 border border-emerald-900/40">
-                    {cloudRequest.licenseKey}
-                  </div>
                   <div className="flex gap-2">
                     {cloudRequest.licenseKey && activationDetails?.licenseKey !== cloudRequest.licenseKey && (
                       <button
@@ -8140,23 +8459,7 @@ export default function App() {
             </div>
           )}
 
-          {/* Instructions / Contact Footer */}
-          <div className="pt-2 border-t border-slate-800/60 text-center space-y-3">
-            <p className="text-[11px] text-slate-400 leading-relaxed font-bold">
-              للاستفسار السريع أو الشراء المباشر لنسخة مرخصة، يرجى النقر للاتصال بمالك البرنامج أو مطوره عبر الواتساب:
-            </p>
-            <div className="flex gap-2 justify-center">
-              <a 
-                href={`https://wa.me/?text=${encodeURIComponent(`أهلاً، أود الحصول على ترخيص معتمد لبرنامج المبيعات لجهازي ذو الرقم الفريد: ${deviceID}`)}`}
-                target="_blank" 
-                rel="noopener noreferrer"
-                className="flex items-center gap-1.5 px-4 py-2 bg-emerald-650 hover:bg-emerald-600 rounded-xl text-white text-xs font-bold shadow-md shadow-emerald-600/10 transition-all cursor-pointer"
-              >
-                <Activity className="w-3.5 h-3.5" />
-                <span>طلب التفعيل الفوري (واتساب) 💬</span>
-              </a>
-            </div>
-          </div>
+          {/* Clean Cloud-Only Guidance Footer (WhatsApp manual activation removed) */}
 
           {/* الارتباط السحابي لموظف / موزع بدون ترخيص + حساب Google اختياري */}
           <div className="pt-3 border-t border-slate-800/60 space-y-3">
@@ -8324,68 +8627,8 @@ export default function App() {
                   </div>
                 )}
 
-                {/* Direct Bypass and Local Activation Options */}
+                {/* Trial option only — manual license key & passcode bypass removed completely */}
                 <div className="pt-2 border-t border-slate-800/80 space-y-2">
-                  <p className="text-[11px] font-bold text-slate-400 text-center">أو اختر التفعيل الفوري المباشر لجهازك دون انتظار:</p>
-
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setShowLockKeyInput(!showLockKeyInput)}
-                      className="py-2.5 px-3 bg-slate-800/90 hover:bg-slate-750 border border-slate-700/80 rounded-xl text-xs font-bold text-slate-200 transition-all cursor-pointer flex items-center justify-center gap-1.5"
-                    >
-                      <Key className="w-3.5 h-3.5 text-amber-400" />
-                      <span>إدخال مفتاح ترخيص 🔑</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowOwnerPasscodeModal(true);
-                        setOwnerPasscodeError('');
-                        setOwnerPasscodeInput('');
-                      }}
-                      className="py-2.5 px-3 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 rounded-xl text-xs font-black text-amber-300 transition-all cursor-pointer flex items-center justify-center gap-1.5"
-                    >
-                      <Crown className="w-3.5 h-3.5 text-amber-400" />
-                      <span>دخول المالك المعتمد 👑</span>
-                    </button>
-                  </div>
-
-                  {showLockKeyInput && (
-                    <form onSubmit={handleLockScreenActivateKey} className="bg-slate-950 p-3 rounded-2xl border border-slate-800 space-y-2 text-right">
-                      <label className="text-[11px] font-bold text-slate-300 block">
-                        أدخل مفتاح الترخيص أو كود مساحة العمل (WS-... للموظفين):
-                      </label>
-                      <input
-                        type="text"
-                        value={lockActivationKey}
-                        onChange={(e) => setLockActivationKey(e.target.value.toUpperCase())}
-                        placeholder="ACT-XXXX-... أو WS-XXXXXX"
-                        className="w-full p-2.5 bg-slate-900 text-white font-mono rounded-xl border border-slate-700 focus:border-emerald-500 outline-none text-xs text-center uppercase tracking-wider"
-                      />
-                      <div className="flex gap-2">
-                        <button
-                          type="submit"
-                          disabled={isResolvingWorkspaceCode}
-                          className="flex-1 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded-xl text-xs font-black transition-all cursor-pointer"
-                        >
-                          {isResolvingWorkspaceCode ? 'جاري التحقق...' : 'تفعيل / ربط المساحة ⚡'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setShowLockKeyInput(false);
-                            setLockActivationKey('');
-                          }}
-                          className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-bold cursor-pointer"
-                        >
-                          إلغاء
-                        </button>
-                      </div>
-                    </form>
-                  )}
-
                   <button
                     type="button"
                     onClick={handleResetFreeTrial}
@@ -8414,74 +8657,6 @@ export default function App() {
               <AlertCircle className="shrink-0 w-5 h-5 text-white" />
             )}
             <p className="font-bold text-xs sm:text-sm leading-relaxed">{notification.message}</p>
-          </div>
-        )}
-
-        {showOwnerPasscodeModal && (
-          <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[150] flex items-center justify-center p-4" dir="rtl">
-            <div className="bg-slate-900 border border-amber-500/40 w-full max-w-sm rounded-3xl p-6 space-y-4 shadow-2xl text-right">
-              <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowOwnerPasscodeModal(false);
-                    setOwnerPasscodeInput('');
-                    setOwnerPasscodeError('');
-                  }}
-                  className="text-slate-400 hover:text-white text-sm cursor-pointer"
-                >
-                  ✕
-                </button>
-                <div className="flex items-center gap-2">
-                  <span className="text-amber-400 font-black text-sm">دخول وتفعيل المالك المعتمد (أ. عزام)</span>
-                  <Crown className="w-5 h-5 text-amber-400" />
-                </div>
-              </div>
-
-              <p className="text-xs text-slate-300 leading-relaxed font-bold">
-                أدخل رمز المرور السري للمالك لتفعيل هذا الجهاز تلقائياً بترخيص دائم مدى الحياة (♾️) وفتح كافة صلاحيات النظام ولوحة الإدارة فوراً دون الحاجة لمصادقة خارجية:
-              </p>
-
-              <form onSubmit={handleOwnerPasscodeSubmit} className="space-y-3">
-                <input
-                  type="password"
-                  value={ownerPasscodeInput}
-                  onChange={(e) => {
-                    setOwnerPasscodeInput(e.target.value);
-                    setOwnerPasscodeError('');
-                  }}
-                  placeholder="رمز مرور المالك السري..."
-                  className="w-full p-3 bg-slate-950 text-white rounded-xl border border-slate-800 focus:border-amber-500 outline-none text-sm text-center font-mono tracking-widest"
-                  autoFocus
-                />
-
-                {ownerPasscodeError && (
-                  <p className="text-xs text-rose-400 font-bold bg-rose-950/50 p-2 rounded-lg border border-rose-900/40">
-                    {ownerPasscodeError}
-                  </p>
-                )}
-
-                <div className="flex gap-2 pt-1">
-                  <button
-                    type="submit"
-                    className="flex-1 py-2.5 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black rounded-xl text-xs shadow-lg transition-all cursor-pointer"
-                  >
-                    تفعيل مدى الحياة وفتح النظام 👑
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowOwnerPasscodeModal(false);
-                      setOwnerPasscodeInput('');
-                      setOwnerPasscodeError('');
-                    }}
-                    className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold rounded-xl text-xs cursor-pointer"
-                  >
-                    إلغاء
-                  </button>
-                </div>
-              </form>
-            </div>
           </div>
         )}
 
@@ -8712,6 +8887,13 @@ export default function App() {
         trialDaysLeft={trialDaysLeft}
         activationDaysLeft={activationDaysLeft}
         setActiveTab={setActiveTab}
+        onOpenJoinWorkspacePrompt={() => {
+          setActivationError('');
+          setActivationKeyInput('');
+          setJoinWorkspaceError('');
+          setPendingJoinState(null);
+          setShowJoinWorkspaceCodeModal(true);
+        }}
         isOnline={isOnline}
       />
 
@@ -8986,6 +9168,11 @@ export default function App() {
                 customers={customers}
                 fetchSupplierHistory={fetchSupplierHistory}
                 formatPrice={formatPrice}
+                setShowSupplierPaymentModal={setShowSupplierPaymentModal}
+                setEditingSupplier={setEditingSupplier}
+                handleDeleteSupplier={handleDeleteSupplier}
+                setShowSupplierSummaryModal={setShowSupplierSummaryModal}
+                verifyAdminPermission={verifyAdminPermission}
               />
             </Suspense>
           )}
@@ -8993,8 +9180,9 @@ export default function App() {
           {activeTab === 'smart-import' && (
             <Suspense fallback={<div className="p-12 text-center text-slate-400 font-bold">جاري تحميل الاستيراد الذكي...</div>}>
               <div className="space-y-6">
-                <SmartImport 
+                <SmartImport
                   storeName={storeName}
+                  currency={currency}
                   onGoBack={() => setActiveTab('dashboard')}
                   onImported={() => {
                     setTimeout(() => {
@@ -9003,27 +9191,12 @@ export default function App() {
                   }}
                   exportData={exportData}
                   importData={importData}
-                  handleImportPython={handleImportPython}
                   isBackupOverdue={isBackupOverdue}
                   lastBackupDate={lastBackupDate}
                   backupAlertInterval={backupAlertInterval}
                   updateBackupAlertInterval={updateBackupAlertInterval}
-                  isBackupSyncing={isBackupSyncing}
-                  isAutoBackupEnabled={isAutoBackupEnabled}
-                  setIsAutoBackupEnabled={setIsAutoBackupEnabled}
-                  autoBackupFileStatus={autoBackupFileStatus}
-                  forceLocalDiskBackup={forceLocalDiskBackup}
-                  resetDatabase={resetDatabase}
                   showNotification={showNotification}
-                  onOpenExcelSyncCenter={() => setShowExcelSyncModal(true)}
                   onOpenSecureExport={() => setShowSecureBackupModal(true)}
-                  deviceID={deviceID}
-                  isActivated={isActivated}
-                  trialDaysLeft={trialDaysLeft}
-                  activationDetails={activationDetails}
-                  handleRequestCloudActivation={handleRequestCloudActivation}
-                  isSubmittingRequest={isSubmittingRequest}
-                  setActiveTab={setActiveTab}
                 />
               </div>
             </Suspense>
@@ -9081,12 +9254,13 @@ export default function App() {
                 authenticatedUser={authenticatedUser}
                 authenticatedEmail={authenticatedEmail}
                 isOwnerVerified={isSuperOwnerUser}
+                isOnline={isOnline}
                 isSyncingWorkspace={isSyncingWorkspace}
                 onGoogleSignIn={handleGoogleSignIn}
                 onGoogleSignOut={handleGoogleSignOut}
                 onSyncWorkspaceNow={handleSyncWorkspaceNow}
                 onDisconnectWorkspace={handleDisconnectWorkspace}
-                onDeleteCloudWorkspace={handleDeleteCloudWorkspace}
+                onDeleteCloudWorkspace={!workspaceEntitlement ? handleDeleteCloudWorkspace : undefined}
                 activationKeyInput={activationKeyInput}
                 setActivationKeyInput={setActivationKeyInput}
                 activationError={activationError}
@@ -9097,7 +9271,6 @@ export default function App() {
                 handleDeleteCloudRequest={handleDeleteCloudRequest}
                 isSubmittingRequest={isSubmittingRequest}
                 handleRequestCloudActivation={handleRequestCloudActivation}
-                handleDeactivateApp={handleDeactivateApp}
                 onOpenExcelSyncCenter={() => setShowExcelSyncModal(true)}
                 onOpenSecureExport={() => setShowSecureBackupModal(true)}
                 onCheckForUpdates={handleManualCheckUpdates}
@@ -9114,7 +9287,11 @@ export default function App() {
               <SmartAnalytics 
                 currency={currency} 
                 formatPrice={formatPrice} 
-                onGoBack={() => setActiveTab('dashboard')} 
+                onGoBack={() => setActiveTab('dashboard')}
+                isCloudAuthenticated={isLiveCloudAuth}
+                isOnline={isOnline}
+                storeName={storeName}
+                onGoogleSignIn={handleGoogleSignIn}
               />
             </Suspense>
           )}
@@ -9670,6 +9847,17 @@ export default function App() {
               showAddSupplier={showAddSupplier}
               setShowAddSupplier={setShowAddSupplier}
               handleAddSupplier={handleAddSupplier}
+              suppliers={suppliers}
+            />
+          )}
+
+          {editingSupplier && (
+            <EditSupplierModal
+              key="modal-edit-supplier"
+              supplier={editingSupplier}
+              onClose={() => setEditingSupplier(null)}
+              onUpdateSupplier={handleUpdateSupplier}
+              suppliers={suppliers}
             />
           )}
 
@@ -9687,6 +9875,8 @@ export default function App() {
               setSelectedSupplierPayment={setSelectedSupplierPayment}
               verifyAdminPermission={verifyAdminPermission}
               setShowSupplierPaymentModal={setShowSupplierPaymentModal}
+              onEditSupplier={setEditingSupplier}
+              onReversePayment={handleReverseSupplierPayment}
             />
           )}
 
@@ -9806,18 +9996,29 @@ export default function App() {
               setSelectedSupplierPayment={setSelectedSupplierPayment}
               formatPrice={formatPrice}
               formatDateTimeWithDay={formatDateTimeWithDay}
+              onReversePayment={handleReverseSupplierPayment}
               onPrintVoucher={(payment) => {
+                const matchedSupplier = suppliers.find(s => s.id === payment.supplier_id) || showSupplierDetails;
+                const fallbackNewBal = matchedSupplier ? Number(matchedSupplier.balance || 0) : 0;
+                const newBal = payment.new_balance !== undefined ? Number(payment.new_balance) : fallbackNewBal;
+                const prevBal = payment.previous_balance !== undefined
+                  ? Number(payment.previous_balance)
+                  : applyCurrencyRounding(newBal + Number(payment.amount || 0));
                 setActiveVoucherData({
                   type: 'payment',
                   voucherNumber: `PAY-${String(payment.id || Date.now()).slice(-6)}`,
                   date: payment.payment_date || new Date().toISOString(),
-                  partyName: payment.supplier_name || showSupplierDetails?.name || 'المورد',
-                  partyPhone: showSupplierDetails?.phone || '',
+                  partyName: payment.supplier_name || matchedSupplier?.name || 'المورد',
+                  partyPhone: matchedSupplier?.phone || '',
                   amount: payment.amount,
-                  previousBalance: payment.previous_balance || 0,
-                  newBalance: payment.new_balance !== undefined ? payment.new_balance : 0,
+                  previousBalance: prevBal,
+                  newBalance: newBal,
                   notes: payment.notes || 'سداد دفعة للمورد',
-                  paymentMethod: 'cash'
+                  paymentMethod: 'cash',
+                  categoryLabel: 'دفعة لمورد',
+                  cashBoxName: allCashBoxes.find(b => b.id === payment.cash_box_id)?.name || 'الصندوق الرئيسي',
+                  createdBy: payment.user_name || activeUser?.name || 'المدير العام',
+                  approvalStatus: 'approved',
                 });
                 setVoucherModalOpen(true);
               }}
@@ -10224,6 +10425,104 @@ export default function App() {
           )}
           </Suspense>
 
+          {showJoinWorkspaceCodeModal && (
+            <div key="modal-join-workspace-code" className="fixed inset-0 bg-black/60 backdrop-blur-md z-[130] flex items-center justify-center p-4" dir="rtl">
+              <motion.div
+                initial={{ scale: 0.94, opacity: 0, y: 12 }}
+                animate={{ scale: 1, opacity: 1, y: 0 }}
+                exit={{ scale: 0.94, opacity: 0, y: 12 }}
+                className="bg-white w-full max-w-md rounded-3xl overflow-hidden shadow-2xl border border-slate-200 text-right"
+              >
+                <div className="bg-gradient-to-l from-indigo-600 to-violet-600 p-5 text-white flex items-center justify-between">
+                  <div className="flex items-center gap-2.5">
+                    <div className="p-2 bg-white/15 rounded-2xl">
+                      <Users className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h3 className="text-base font-black">الانضمام إلى مساحة عمل أو فريق</h3>
+                      <p className="text-[11px] text-indigo-100 font-bold">
+                        أدخل رمز أو معرّف مساحة العمل للارتباط بقاعدة بيانات المتجر
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowJoinWorkspaceCodeModal(false);
+                      setActivationError('');
+                    }}
+                    className="p-1.5 bg-white/15 hover:bg-white/25 rounded-xl text-white cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handleActivateApp(activationKeyInput);
+                  }}
+                  className="p-5 space-y-4"
+                >
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-black text-slate-700 block">
+                      رمز أو معرّف مساحة العمل (Workspace ID):
+                    </label>
+                    <input
+                      type="text"
+                      value={activationKeyInput}
+                      onChange={(e) => {
+                        setActivationKeyInput(e.target.value.toUpperCase());
+                        setActivationError('');
+                      }}
+                      placeholder="WS-XXXXXX"
+                      autoFocus
+                      dir="ltr"
+                      className="w-full p-3.5 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-mono font-black text-center tracking-widest uppercase focus:border-indigo-500 focus:bg-white outline-none transition-all"
+                    />
+                  </div>
+
+                  <div className="p-3 bg-indigo-50/80 border border-indigo-100 rounded-2xl text-[11px] text-indigo-900 font-bold leading-relaxed">
+                    💡 اطلب كود مساحة العمل (<span className="font-mono font-black text-indigo-700">WS-...</span>) من مدير المتجر. بعد التحقق من المتجر ستُدخل اسم المستخدم وكلمة المرور الخاصة بك للعمل مباشرة بنفس صلاحية المتجر.
+                  </div>
+
+                  {activationError && (
+                    <p className="text-xs text-rose-600 font-bold bg-rose-50 border border-rose-200 p-2.5 rounded-xl whitespace-pre-line">
+                      {activationError}
+                    </p>
+                  )}
+
+                  <div className="flex gap-2 pt-1">
+                    <button
+                      type="submit"
+                      disabled={isResolvingWorkspaceCode}
+                      className="flex-1 py-3 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white rounded-2xl text-xs font-black cursor-pointer shadow-md flex items-center justify-center gap-1.5 transition-all"
+                    >
+                      {isResolvingWorkspaceCode ? (
+                        <>
+                          <RefreshCw className="w-4 h-4 animate-spin" />
+                          <span>جاري التحقق من مساحة العمل...</span>
+                        </>
+                      ) : (
+                        <span>تحقق ومتابعة الانضمام ✅</span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowJoinWorkspaceCodeModal(false);
+                        setActivationError('');
+                      }}
+                      className="px-4 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-2xl text-xs font-black cursor-pointer"
+                    >
+                      إلغاء
+                    </button>
+                  </div>
+                </form>
+              </motion.div>
+            </div>
+          )}
+
           {showEmployeeWorkspaceLoginModal && (
             <div key="modal-employee-ws-login" className="fixed inset-0 bg-black/60 backdrop-blur-md z-[130] flex items-center justify-center p-4" dir="rtl">
               <motion.div
@@ -10349,18 +10648,20 @@ export default function App() {
           />
         )}
 
-        {/* راية تنبيه التحديثات والإصدارات الجديدة (الواجهة الموحدة الوحيدة للتحديث) */}
-        <UpdateNotificationBanner 
-          key="global-update-notification-banner"
-          show={showUpdateBanner}
-          updateMessage={updateBannerMessage}
-          currentVersion={currentAppVersion}
-          versionName={remoteAppConfig?.latestVersion}
-          isNativeAndroid={isNativeAndroid}
-          onUpdateNow={handleUpdateAppNow}
-          onDismiss={() => setShowUpdateBanner(false)}
-          onDownloadAPK={handleDownloadAPK}
-        />
+        {/* راية التحديث المباشر داخل تطبيق Android (APK) فقط - لا تظهر أبداً في المتصفح/الويب */}
+        {isNativeAndroid && (
+          <UpdateNotificationBanner 
+            key="global-update-notification-banner"
+            show={showUpdateBanner}
+            updateMessage={updateBannerMessage}
+            currentVersion={currentAppVersion}
+            versionName={remoteAppConfig?.latestVersion}
+            isNativeAndroid={isNativeAndroid}
+            progressState={apkUpdateProgress}
+            onUpdateNow={handleUpdateAppNow}
+            onDismiss={() => setShowUpdateBanner(false)}
+          />
+        )}
 
         {/* نافذة تثبيت التطبيق وتحميل ملف APK المستقل */}
         {showInstallModal && (
@@ -10397,6 +10698,7 @@ export default function App() {
               }}
               workspaceMeta={workspaceMeta}
               workspaceEntitlement={workspaceEntitlement}
+              isOnline={isOnline}
               showNotification={showNotification}
             />
           </Suspense>

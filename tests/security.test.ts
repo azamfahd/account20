@@ -156,3 +156,67 @@ test('9. Unauthenticated cloud calls fail closed without network leakage', async
   assert.equal(err.workspaceCode, 'WS-123456');
 });
 
+test('10. issued_licenses Firestore rules lock issuance and listing strictly to Owner', () => {
+  const root = process.cwd();
+  const rules = fs.readFileSync(path.join(root, 'firestore.rules'), 'utf8');
+
+  assert.ok(rules.includes('function isValidIssuedLicense(data, deviceId)'), 'Schema validator for issued_licenses must exist');
+  assert.ok(rules.includes('match /issued_licenses/{deviceId}'), 'issued_licenses collection rule must exist');
+
+  const blockStart = rules.indexOf('match /issued_licenses/{deviceId}');
+  const block = rules.slice(blockStart, blockStart + 420);
+  assert.ok(block.includes('allow list: if isOwner();'), 'Listing issued licenses must be strictly Owner-only');
+  assert.ok(block.includes('allow create, update: if isOwner()'), 'Creating/updating issued licenses must be strictly Owner-only');
+  assert.ok(block.includes('allow delete: if isOwner();'), 'Deleting issued licenses must be strictly Owner-only');
+  assert.ok(block.includes('isValidIssuedLicense(incoming(), deviceId)'), 'Writes must enforce isValidIssuedLicense');
+});
+
+test('11. Manual license key entry, WhatsApp activation requests, Owner key generator, and passcode bypass UI are completely removed', () => {
+  const root = process.cwd();
+  const appSrc = fs.readFileSync(path.join(root, 'src/App.tsx'), 'utf8');
+  const settingsSrc = fs.readFileSync(path.join(root, 'src/features/settings/SettingsView.tsx'), 'utf8');
+  const ownerModalSrc = fs.readFileSync(path.join(root, 'src/components/modals/OwnerDashboardModal.tsx'), 'utf8');
+  const firebaseSrc = fs.readFileSync(path.join(root, 'src/services/firebase.ts'), 'utf8');
+
+  assert.ok(!appSrc.includes('handleLockScreenActivateKey'), 'Lock screen manual key handler must be removed');
+  assert.ok(!appSrc.includes('showLockKeyInput'), 'Lock screen manual key toggle must be removed');
+  assert.ok(!appSrc.includes('طلب التفعيل الفوري (واتساب)'), 'Lock screen WhatsApp activation request button must be removed');
+  assert.ok(!appSrc.includes('activateLicenseInVault(key, false)'), 'Unverified offline manual activation must not exist');
+  assert.ok(!appSrc.includes('دخول المالك المعتمد'), 'Manual passcode bypass button must be removed from Lock Screen');
+  assert.ok(!appSrc.includes('showOwnerPasscodeModal'), 'Dead owner passcode modal must be removed');
+  assert.ok(!appSrc.includes('handleDeactivateApp'), 'Dead manual deactivate handler must be removed');
+  assert.ok(!appSrc.includes('!isSuperOwnerUser && !authenticatedUser)'), 'Lock screen must NOT bypass activation check for any signed-in Google user');
+  assert.ok(!settingsSrc.includes('LIC-XXXX-...'), 'Settings manual license key placeholder must be removed');
+  assert.ok(!settingsSrc.includes('المفتاح الصادر:'), 'Settings raw license key exposure must be removed');
+  assert.ok(!ownerModalSrc.includes("activeTab === 'generator'"), 'Owner Dashboard manual key generator tab must be removed');
+  assert.ok(!ownerModalSrc.includes('توليد مفتاح الترخيص'), 'Owner Dashboard manual key generator button must be removed');
+  assert.ok(!firebaseSrc.includes('verifyManualLicenseWithCloud'), 'Dead manual key verification helper must be removed');
+  assert.ok(!firebaseSrc.includes('registerIssuedLicenseInCloud'), 'Dead manual key registration helper must be removed');
+});
+
+test('12. Store Owner suspension cascades to workspaces and workspace_directory with server anti-bypass rules & live branch reason display', () => {
+  const root = process.cwd();
+  const firebaseSrc = fs.readFileSync(path.join(root, 'src/services/firebase.ts'), 'utf8');
+  const workspaceSrc = fs.readFileSync(path.join(root, 'src/services/workspaceCloud.ts'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(root, 'src/App.tsx'), 'utf8');
+  const rulesSrc = fs.readFileSync(path.join(root, 'firestore.rules'), 'utf8');
+
+  // Cascading approve/reject sync in firebase.ts
+  assert.ok(firebaseSrc.includes('buildWorkspaceIdForDevice'), 'firebase.ts must resolve Store Owner workspaceId from deviceId');
+  assert.ok(firebaseSrc.includes('suspendReason: cleanReason'), 'rejectRequestInCloud must persist suspendReason');
+  assert.ok(firebaseSrc.includes("doc(cloudDb, 'workspace_directory', wsCode)"), 'approve/reject must cascade to workspace_directory');
+
+  // Server-side anti-bypass rules and client pre-publish check
+  assert.ok(rulesSrc.includes('function isDeviceLicenseNotRevoked(deviceId)'), 'firestore.rules must prevent revoked Store Owners from recreating workspaces');
+  assert.ok(rulesSrc.includes('existing().isActive == true'), 'firestore.rules must prevent suspended Store Owners from self-reactivating workspaces');
+  assert.ok(workspaceSrc.includes("issued_licenses"), 'publishPrimaryWorkspaceToCloud must check issued_licenses revocation before publishing');
+
+  // Branch/employee verification & real-time listener surface exact suspendReason
+  assert.ok(workspaceSrc.includes('export function subscribeToWorkspaceDirectoryStatus'), 'workspaceCloud.ts must export real-time directory status listener');
+  assert.ok(workspaceSrc.includes('dirData.suspendReason'), 'workspaceCloud.ts must display suspendReason on join and verify');
+
+  // App.tsx wires real-time listener and renders persistent suspension reason banner on Lock Screen
+  assert.ok(appSrc.includes('subscribeToWorkspaceDirectoryStatus(workspaceEntitlement.workspaceCode'), 'App.tsx must listen to workspace_directory status live');
+  assert.ok(appSrc.includes('workspaceSuspensionReason'), 'App.tsx must render persistent workspaceSuspensionReason on Lock Screen');
+});
+

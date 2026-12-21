@@ -461,13 +461,13 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                           setActiveTab('smart-import');
                           setIsSidebarOpen(false);
                         },
-                        '✨ صلاحية الاستيراد الذكي (AI)'
+                        'الاستيراد الذكي والتقارير'
                       );
                     }}
-                    icon={<Sparkles className="animate-pulse text-violet-500" />}
-                    label="الاستيراد الذكي (AI) ✨"
-                    badge="محاسب ذكي"
-                    badgeColor="violet"
+                    icon={<Sparkles className="text-emerald-600" />}
+                    label="الاستيراد الذكي والتقارير"
+                    badge="تقارير ومحلي"
+                    badgeColor="emerald"
                     isLocked={
                       !isUserActionAllowed({
                         actionType: 'smart_import',
@@ -477,28 +477,30 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                       })
                     }
                   />
-                  <SidebarButton
-                    active={false}
-                    onClick={handleManualCheckUpdates}
-                    icon={
-                      <RefreshCw
-                        className={`w-4 h-4 ${
-                          isCheckingUpdates
-                            ? 'animate-spin text-emerald-600'
-                            : hasPendingUpdate
-                              ? 'text-amber-500'
-                              : 'text-emerald-500'
-                        }`}
-                      />
-                    }
-                    label={isCheckingUpdates ? 'جاري الفحص...' : 'فحص التحديث'}
-                    badge={
-                      hasPendingUpdate && remoteAppConfig?.latestVersion
-                        ? `جديد v${remoteAppConfig.latestVersion}`
-                        : `v${currentAppVersion}`
-                    }
-                    badgeColor={hasPendingUpdate ? 'amber' : 'emerald'}
-                  />
+                  {isNativeAndroid && (
+                    <SidebarButton
+                      active={false}
+                      onClick={handleManualCheckUpdates}
+                      icon={
+                        <RefreshCw
+                          className={`w-4 h-4 ${
+                            isCheckingUpdates
+                              ? 'animate-spin text-emerald-600'
+                              : hasPendingUpdate
+                                ? 'text-amber-500'
+                                : 'text-emerald-500'
+                          }`}
+                        />
+                      }
+                      label={isCheckingUpdates ? 'جاري الفحص...' : 'فحص التحديث'}
+                      badge={
+                        hasPendingUpdate && remoteAppConfig?.latestVersion
+                          ? `جديد v${remoteAppConfig.latestVersion}`
+                          : `v${currentAppVersion}`
+                      }
+                      badgeColor={hasPendingUpdate ? 'amber' : 'emerald'}
+                    />
+                  )}
                 </div>
               </nav>
 

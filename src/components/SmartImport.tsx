@@ -18,15 +18,16 @@ import {
   FileSpreadsheet,
   X,
   PlusCircle,
-  HelpCircle,
   CheckCircle2,
   ArrowRight,
-  Cloud,
-  ShieldCheck
+  ShieldCheck,
+  BarChart3,
+  UploadCloud
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { ExcelHubSection } from '../features/smart-import/ExcelHubSection';
 import { DatabaseHubSection } from '../features/smart-import/DatabaseHubSection';
+import { ReportsHubSection } from '../features/smart-import/ReportsHubSection';
 import { SmartImportGroup, SmartImportHubProps } from '../features/smart-import/types';
 
 type DataType = 'products' | 'customers' | 'suppliers' | 'mixed';
@@ -38,36 +39,20 @@ export default function SmartImport(props: SmartImportHubProps) {
     onGoBack,
     exportData,
     importData,
-    handleImportPython,
     isBackupOverdue,
     lastBackupDate,
     backupAlertInterval,
     updateBackupAlertInterval,
-    isBackupSyncing,
-    isAutoBackupEnabled,
-    setIsAutoBackupEnabled,
-    autoBackupFileStatus,
-    forceLocalDiskBackup,
-    resetDatabase,
     showNotification,
-    onOpenExcelSyncCenter,
     onOpenSecureExport,
-    deviceID,
-    isActivated,
-    trialDaysLeft,
-    activationDetails,
-    handleRequestCloudActivation,
-    isSubmittingRequest,
-    setActiveTab
+    currency = ''
   } = props;
 
-  const [activeGroup, setActiveGroup] = useState<SmartImportGroup>('excel');
+  const [activeGroup, setActiveGroup] = useState<SmartImportGroup>('reports');
 
-  const [dataType, setDataType] = useState<DataType>('mixed'); // default to 'mixed' for an all-in-one awesome experience!
-  const [parseMethod, setParseMethod] = useState<'classic' | 'classic'>('classic');
+  const [dataType, setDataType] = useState<DataType>('mixed');
   const [pastedText, setPastedText] = useState<string>('');
   const [uploadedFile, setUploadedFile] = useState<File | null>(null);
-  const [base64File, setBase64File] = useState<{ data: string; mimeType: string } | null>(null);
   
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [loadingMsgIdx, setLoadingMsgIdx] = useState<number>(0);
@@ -82,6 +67,7 @@ export default function SmartImport(props: SmartImportHubProps) {
 
   const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
   const [dragOver, setDragOver] = useState<boolean>(false);
+  const [dbRefreshTick, setDbRefreshTick] = useState<number>(0);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -191,7 +177,8 @@ export default function SmartImport(props: SmartImportHubProps) {
             }
             if (headerMap['stock_quantity'] !== undefined) {
               const cleaned = (parts[headerMap['stock_quantity']] || '').replace(/[^\d.-]/g, '');
-              stock_quantity = parseFloat(cleaned) || 1;
+              const parsedQty = parseFloat(cleaned);
+              stock_quantity = Number.isFinite(parsedQty) ? parsedQty : 0;
             }
             if (headerMap['phone'] !== undefined) {
               phone = (parts[headerMap['phone']] || '').replace(/[^\d+]/g, '');
@@ -217,10 +204,9 @@ export default function SmartImport(props: SmartImportHubProps) {
 
             for (let i = 1; i < parts.length; i++) {
               const p = parts[i];
-              const cleanedNum = p.replace(/[^\d.-]/g, '');
-              const num = parseFloat(cleanedNum);
-              if (!isNaN(num)) {
-                extractedNumbers.push(num);
+              const cleanedNum = p.replace(/,/g, '').trim();
+              if (/^-?\d+(?:\.\d+)?$/.test(cleanedNum)) {
+                extractedNumbers.push(parseFloat(cleanedNum));
               } else if (p) {
                 extractedStrings.push(p);
               }
@@ -315,8 +301,8 @@ export default function SmartImport(props: SmartImportHubProps) {
 
         // 3. اتجاه التصنيف التلقائي الذكي للمجموعات (Mixed Mode Classification)
         const lowerLine = originalLine.toLowerCase();
-        const isSupplier = lowerLine.includes('مورد') || lowerLine.includes('شركة') || lowerLine.includes('مؤسسة') || lowerLine.includes('مصنع') || lowerLine.includes('مندوب') || lowerLine.includes('فاتورة شراء') || lowerLine.includes('له');
-        const isCustomer = lowerLine.includes('زبون') || lowerLine.includes('عميل') || lowerLine.includes('جوال') || lowerLine.includes('دين') || lowerLine.includes('عليه') || lowerLine.includes('دفتر') || lowerLine.includes('شراء آجل');
+        const isSupplier = lowerLine.includes('مورد') || lowerLine.includes('شركة') || lowerLine.includes('مؤسسة') || lowerLine.includes('مصنع') || lowerLine.includes('مندوب') || lowerLine.includes('فاتورة شراء') || /(?:^|\s)له(?:\s|$)/.test(lowerLine);
+        const isCustomer = lowerLine.includes('زبون') || lowerLine.includes('عميل') || lowerLine.includes('جوال') || lowerLine.includes('دين') || /(?:^|\s)عليه(?:\s|$)/.test(lowerLine) || lowerLine.includes('دفتر') || lowerLine.includes('شراء آجل');
 
         let resolvedType = dataType;
         if (dataType === 'mixed') {
@@ -405,7 +391,7 @@ export default function SmartImport(props: SmartImportHubProps) {
   };
 
   useEffect(() => {
-    let interval: NodeJS.Timeout;
+    let interval: ReturnType<typeof setInterval> | undefined;
     if (isLoading) {
       interval = setInterval(() => {
         setLoadingMsgIdx((prev) => (prev + 1) % loadingMessages.length);
@@ -413,12 +399,15 @@ export default function SmartImport(props: SmartImportHubProps) {
     } else {
       setLoadingMsgIdx(0);
     }
-    return () => clearInterval(interval);
+    return () => {
+      if (interval) clearInterval(interval);
+    };
   }, [isLoading]);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
       processFile(e.target.files[0]);
+      e.target.value = '';
     }
   };
 
@@ -428,19 +417,7 @@ export default function SmartImport(props: SmartImportHubProps) {
     setSuccessInfo('');
 
     if (file.type.startsWith('image/')) {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const resultString = reader.result as string;
-        const base64Data = resultString.split(',')[1];
-        setBase64File({
-          data: base64Data,
-          mimeType: file.type
-        });
-      };
-      reader.onerror = () => {
-        setErrorMessage('فشل في قراءة ملف الصورة.');
-      };
-      reader.readAsDataURL(file);
+      setSuccessInfo(`تم إرفاق صورة [${file.name}]. لتحليل محلي دقيق يمكنك لصق الأسطر أو استيراد ملف Excel/CSV مباشرة.`);
     } else if (
       file.name.endsWith('.xlsx') || 
       file.name.endsWith('.xls') || 
@@ -456,8 +433,7 @@ export default function SmartImport(props: SmartImportHubProps) {
           const worksheet = workbook.Sheets[firstSheetName];
           const csvContent = XLSX.utils.sheet_to_csv(worksheet);
           setPastedText(csvContent);
-          setBase64File(null);
-          setSuccessInfo(`📥 تم قراءة ملف إكسل [${file.name}] بنجاح واستخراج جدول البيانات محلياً! يمكنك الآن مراجعة النص في الأسفل أو البدء في المعالجة والتحليل.`);
+          setSuccessInfo(`تم قراءة ملف إكسل [${file.name}] بنجاح واستخراج جدول البيانات محلياً! يمكنك الآن مراجعة النص أو البدء في التحليل.`);
         } catch (err) {
           console.error(err);
           setErrorMessage('فشل في معالجة وقراءة ملف إكسل. تأكد من أن الملف غير تالف وصيغته صحيحة.');
@@ -472,7 +448,6 @@ export default function SmartImport(props: SmartImportHubProps) {
       const reader = new FileReader();
       reader.onload = () => {
         setPastedText(reader.result as string);
-        setBase64File(null);
       };
       reader.onerror = () => {
         setErrorMessage('فشل في قراءة ملف النص.');
@@ -500,7 +475,6 @@ export default function SmartImport(props: SmartImportHubProps) {
 
   const clearFile = () => {
     setUploadedFile(null);
-    setBase64File(null);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
@@ -532,6 +506,13 @@ export default function SmartImport(props: SmartImportHubProps) {
   };
 
   const executeFinalImport = async () => {
+    if (isLoading) return;
+    if (importMode === 'replace') {
+      const confirmed = window.confirm(
+        'تنبيه هام: خيار «حذف البيانات والبدء كلياً من جديد» سيمسح السجلات الحالية لهذا القسم قبل استيراد البيانات الجديدة. هل أنت متأكد من المتابعة؟'
+      );
+      if (!confirmed) return;
+    }
     setErrorMessage('');
     setSuccessInfo('');
     setIsLoading(true);
@@ -672,7 +653,7 @@ export default function SmartImport(props: SmartImportHubProps) {
               await db.inventoryLogs.add({
                 product_id: existing.id!,
                 change_amount: (Number(item.stock_quantity) || 0) - existing.stock_quantity,
-                reason: "إعادة تعيين رصيد المخزن عبر الاستيراد الذكي بالذكاء الاصطناعي",
+                reason: "إعادة تعيين رصيد المخزن عبر الاستيراد الذكي المحلي",
                 created_at: new Date().toISOString()
               });
             } else {
@@ -731,7 +712,7 @@ export default function SmartImport(props: SmartImportHubProps) {
                   amount: Number(item.balance) || 0,
                   type: 'purchase',
                   created_at: new Date().toISOString(),
-                  notes: "رصيد دين افتتاحى تم قراءته واستيراده بالذكاء الاصطناعي"
+                  notes: "رصيد دين افتتاحي تم استيراده محلياً"
                 });
               }
             }
@@ -761,13 +742,13 @@ export default function SmartImport(props: SmartImportHubProps) {
             }
           }
         }
-        setSuccessInfo(`🎉 تهانينا! تم ترحيل وحفظ ${itemsList.length} سطر بنجاح في قاعدة البيانات المحاصرة لمتجر: ${storeName}`);
+        setSuccessInfo(`🎉 تهانينا! تم ترحيل وحفظ ${itemsList.length} سطر بنجاح في قاعدة البيانات المحلية لمتجر: ${storeName}`);
       }
 
       setItemsList([]); // Empty list on success
       setPastedText('');
       setUploadedFile(null);
-      setBase64File(null);
+      setDbRefreshTick((prev) => prev + 1);
       
       onImported();
 
@@ -804,153 +785,103 @@ export default function SmartImport(props: SmartImportHubProps) {
           <div>
             <div className="flex items-center gap-2 mb-1">
               <span className="bg-emerald-100 text-emerald-800 font-black text-[10px] px-2.5 py-0.5 rounded-full flex items-center gap-1 border border-emerald-200">
-                <ShieldCheck className="w-3 h-3 text-emerald-600" /> مركز البيانات والاستيراد الشامل
+                <ShieldCheck className="w-3 h-3 text-emerald-600" /> الاستيراد الذكي والتقارير
               </span>
               <span className="text-[10px] font-bold text-slate-400 bg-slate-100 px-2 py-0.5 rounded-full">
                 متجر: {storeName}
               </span>
             </div>
-            <h1 className="text-xl sm:text-2xl font-black text-slate-800">مركز البيانات والاستيراد الشامل 📊</h1>
+            <h1 className="text-xl sm:text-2xl font-black text-slate-800">الاستيراد الذكي والتقارير المحاسبية</h1>
             <p className="text-slate-500 text-xs mt-0.5 font-medium">
-              بوابتك المركزية الموحدة لإدارة ملفات Excel، المزامنة الحية، النسخ الاحتياطي، قاعدة البيانات، واستيراد الفواتير.
+              تقارير شاملة قابلة للعرض والتحميل (PDF و Excel) لجميع الأقسام، مع استيراد البيانات والمزامنة المحلية في مكان واحد مرتب.
             </p>
           </div>
 
           <div className="flex items-center gap-2">
             <span className="text-[11px] font-black text-emerald-800 bg-emerald-50 px-3 py-1.5 rounded-xl border border-emerald-200 flex items-center gap-1.5 shadow-2xs">
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-              <span>محلي 100% أوفلاين (بدون إنترنت)</span>
+              <span>محلي 100% أوفلاين</span>
             </span>
           </div>
         </div>
 
-        {/* Compact & Fully Visible Top Segmented Navigation Bar */}
+        {/* Clean 2-Tab Segmented Navigation */}
         <div className="p-1.5 bg-slate-100/90 rounded-2xl border border-slate-200/80 shadow-2xs">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            {/* Tab 1: Excel */}
+          <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
-              onClick={() => setActiveGroup('excel')}
-              className={`flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
-                activeGroup === 'excel'
+              data-testid="smart_hub_tab_reports"
+              onClick={() => setActiveGroup('reports')}
+              className={`flex items-center justify-between gap-2.5 px-4 py-3 rounded-xl text-xs font-black transition-all cursor-pointer ${
+                activeGroup === 'reports'
                   ? 'bg-white text-emerald-800 shadow-xs border border-emerald-300 ring-1 ring-emerald-400/20'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
               }`}
             >
               <div className="flex items-center gap-2 min-w-0">
-                <div className={`p-1.5 rounded-lg shrink-0 ${activeGroup === 'excel' ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200/60 text-slate-500'}`}>
-                  <FileSpreadsheet className="w-4 h-4" />
+                <div className={`p-1.5 rounded-lg shrink-0 ${activeGroup === 'reports' ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200/60 text-slate-500'}`}>
+                  <BarChart3 className="w-4 h-4" />
                 </div>
-                <span className="whitespace-nowrap font-black">إدارة ومزامنة Excel 📊</span>
+                <span className="whitespace-nowrap font-black">التقارير المحاسبية</span>
               </div>
-              <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-md border shrink-0 whitespace-nowrap ${
-                activeGroup === 'excel' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-slate-200/50 text-slate-500 border-slate-300/60'
+              <span className={`hidden sm:inline text-[10px] font-extrabold px-2 py-0.5 rounded-md border shrink-0 whitespace-nowrap ${
+                activeGroup === 'reports' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-slate-200/50 text-slate-500 border-slate-300/60'
               }`}>
-                محلي 100%
+                PDF & Excel
               </span>
             </button>
 
-            {/* Tab 2: Database */}
             <button
               type="button"
-              onClick={() => setActiveGroup('database')}
-              className={`flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
-                activeGroup === 'database'
-                  ? 'bg-white text-violet-800 shadow-xs border border-violet-300 ring-1 ring-violet-400/20'
+              data-testid="smart_hub_tab_import"
+              onClick={() => setActiveGroup('import')}
+              className={`flex items-center justify-between gap-2.5 px-4 py-3 rounded-xl text-xs font-black transition-all cursor-pointer ${
+                activeGroup === 'import'
+                  ? 'bg-white text-indigo-800 shadow-xs border border-indigo-300 ring-1 ring-indigo-400/20'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
               }`}
             >
               <div className="flex items-center gap-2 min-w-0">
-                <div className={`p-1.5 rounded-lg shrink-0 ${activeGroup === 'database' ? 'bg-violet-100 text-violet-700' : 'bg-slate-200/60 text-slate-500'}`}>
-                  <Database className="w-4 h-4" />
+                <div className={`p-1.5 rounded-lg shrink-0 ${activeGroup === 'import' ? 'bg-indigo-100 text-indigo-700' : 'bg-slate-200/60 text-slate-500'}`}>
+                  <UploadCloud className="w-4 h-4" />
                 </div>
-                <span className="whitespace-nowrap font-black">قاعدة البيانات والنسخ 💾</span>
+                <span className="whitespace-nowrap font-black">الاستيراد الذكي</span>
               </div>
-              <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-md border shrink-0 whitespace-nowrap ${
-                activeGroup === 'database' ? 'bg-violet-50 text-violet-700 border-violet-200' : 'bg-slate-200/50 text-slate-500 border-slate-300/60'
+              <span className={`hidden sm:inline text-[10px] font-extrabold px-2 py-0.5 rounded-md border shrink-0 whitespace-nowrap ${
+                activeGroup === 'import' ? 'bg-indigo-50 text-indigo-700 border-indigo-200' : 'bg-slate-200/50 text-slate-500 border-slate-300/60'
               }`}>
-                JSON & Excel
-              </span>
-            </button>
-
-            {/* Tab 3: Local Text & Invoice Parser */}
-            <button
-              type="button"
-              onClick={() => setActiveGroup('ocr_ai')}
-              className={`flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
-                activeGroup === 'ocr_ai'
-                  ? 'bg-white text-amber-800 shadow-xs border border-amber-300 ring-1 ring-amber-400/20'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
-              }`}
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <div className={`p-1.5 rounded-lg shrink-0 ${activeGroup === 'ocr_ai' ? 'bg-amber-100 text-amber-700' : 'bg-slate-200/60 text-slate-500'}`}>
-                  <Sparkles className="w-4 h-4" />
-                </div>
-                <span className="whitespace-nowrap font-black">استيراد الفواتير والمستندات 📷</span>
-              </div>
-              <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-md border shrink-0 whitespace-nowrap ${
-                activeGroup === 'ocr_ai' ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-slate-200/50 text-slate-500 border-slate-300/60'
-              }`}>
-                محلي أوفلاين
+                مزامنة ونسخ
               </span>
             </button>
           </div>
         </div>
       </div>
 
-      {/* Group 1: Excel Hub Section */}
-      {activeGroup === 'excel' && (
-        <ExcelHubSection
+      {/* Tab 1: Full Accounting Reports Center */}
+      {activeGroup === 'reports' && (
+        <ReportsHubSection
+          storeName={storeName}
+          currency={currency}
           showNotification={showNotification}
-          onOpenExcelSyncCenter={onOpenExcelSyncCenter}
-          onImportSuccess={onImported}
-          onOpenSecureExport={onOpenSecureExport}
         />
       )}
 
-      {/* Group 2: Database and Backup Management Section */}
-      {activeGroup === 'database' && (
-        <DatabaseHubSection
-          exportData={exportData}
-          importData={importData}
-          handleImportPython={handleImportPython}
-          isBackupOverdue={isBackupOverdue}
-          lastBackupDate={lastBackupDate}
-          backupAlertInterval={backupAlertInterval}
-          updateBackupAlertInterval={updateBackupAlertInterval}
-          isBackupSyncing={isBackupSyncing}
-          isAutoBackupEnabled={isAutoBackupEnabled}
-          setIsAutoBackupEnabled={setIsAutoBackupEnabled}
-          autoBackupFileStatus={autoBackupFileStatus}
-          forceLocalDiskBackup={forceLocalDiskBackup}
-          resetDatabase={resetDatabase}
-          showNotification={showNotification}
-          onOpenSecureExport={onOpenSecureExport}
-        />
-      )}
-
-      {/* Group 3: Document & Invoice OCR Smart Parser */}
-      {activeGroup === 'ocr_ai' && (
-        <div className="space-y-4">
-          {/* Subheader for OCR */}
-          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white p-5 rounded-3xl border border-slate-100 shadow-2xs">
+      {/* Tab 2: Unified Smart Import, Live Excel Sync & Database Export/Restore */}
+      {activeGroup === 'import' && (
+        <div className="space-y-5">
+          {/* Smart Importer Card Header */}
+          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white p-5 rounded-3xl border border-slate-200/80 shadow-2xs">
             <div>
-              <div className="flex items-center gap-2 mb-1">
-                <span className="bg-amber-100 text-amber-800 font-extrabold text-[10px] px-2.5 py-0.5 rounded-full uppercase tracking-wider flex items-center gap-1 shadow-2xs">
-                  <Sparkles className="w-3 h-3 text-amber-600 animate-pulse" /> استيراد الوثائق الذكي
-                </span>
-              </div>
-              <h2 className="text-lg font-black text-slate-800">استيراد الفواتير الورقية ودفاتر الديون والنصوص 📷</h2>
-              <p className="text-slate-500 text-xs mt-1">
-                التقط صورة لدفتر الديون، أو فاتورة مخزن، أو اكتب نصاً محاسبياً يدوياً؛ وسيقوم النظام بتحليل الأرقام والأسماء وحفظها بدقة وتنسيق رائع.
+              <h2 className="text-base sm:text-lg font-black text-slate-800">استيراد الفواتير والنصوص وملفات Excel</h2>
+              <p className="text-slate-500 text-xs mt-0.5">
+                ارفع ملف Excel/CSV أو الصق بيانات محاسبية نصياً ليتم تحليلها ومراجعتها قبل الحفظ في قاعدة البيانات.
               </p>
             </div>
             
             <div className="flex flex-wrap bg-slate-100 p-1.5 rounded-2xl border border-slate-200/50 gap-1 sm:gap-0">
               <button 
                 onClick={() => { setDataType('mixed'); setItemsList([]); setMixedProducts([]); setMixedCustomers([]); setMixedSuppliers([]); }}
-                className={`flex items-center gap-1.5 px-3 py-2 text-[11px] font-black rounded-xl transition-all ${dataType === 'mixed' ? 'bg-white shadow-sm text-indigo-750 border border-slate-200/60' : 'text-slate-500 hover:text-slate-800'}`}
+                className={`flex items-center gap-1.5 px-3 py-2 text-[11px] font-black rounded-xl transition-all ${dataType === 'mixed' ? 'bg-white shadow-sm text-indigo-700 border border-slate-200/60' : 'text-slate-500 hover:text-slate-800'}`}
               >
                 <Sparkles className="w-4 h-4 text-indigo-600 animate-pulse" />
                 <span>الكل (استيراد شامل متكامل) 👑</span>
@@ -1203,7 +1134,7 @@ export default function SmartImport(props: SmartImportHubProps) {
                   setMixedCustomers([]);
                   setMixedSuppliers([]);
                 }}
-                className="bg-rose-50 hover:bg-rose-100 text-rose-750 text-xs font-black px-4 py-2.5 rounded-2xl flex items-center gap-1.5 transition-colors cursor-pointer"
+                className="bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-black px-4 py-2.5 rounded-2xl flex items-center gap-1.5 transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4" />
                 <span>إلغاء وتفريغ النتائج</span>
@@ -1216,21 +1147,21 @@ export default function SmartImport(props: SmartImportHubProps) {
             <div className="px-6 py-4 bg-slate-50 border-b border-slate-100 flex flex-wrap gap-2 animate-fadeIn">
               <button
                 onClick={() => setActiveMixedTab('products')}
-                className={`px-4 py-2.5 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer ${activeMixedTab === 'products' ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-105' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'}`}
+                className={`px-4 py-2.5 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer ${activeMixedTab === 'products' ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-100' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'}`}
               >
                 <Package className="w-4 h-4" />
                 <span>المنتجات والمخزون المستخرج ({mixedProducts.length})</span>
               </button>
               <button
                 onClick={() => setActiveMixedTab('customers')}
-                className={`px-4 py-2.5 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer ${activeMixedTab === 'customers' ? 'bg-violet-600 text-white shadow-sm shadow-violet-105' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'}`}
+                className={`px-4 py-2.5 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer ${activeMixedTab === 'customers' ? 'bg-violet-600 text-white shadow-sm shadow-violet-100' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'}`}
               >
                 <Users className="w-4 h-4" />
                 <span>الزبائن والديون المستخرجة ({mixedCustomers.length})</span>
               </button>
               <button
                 onClick={() => setActiveMixedTab('suppliers')}
-                className={`px-4 py-2.5 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer ${activeMixedTab === 'suppliers' ? 'bg-amber-600 text-white shadow-sm shadow-amber-105' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'}`}
+                className={`px-4 py-2.5 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer ${activeMixedTab === 'suppliers' ? 'bg-amber-600 text-white shadow-sm shadow-amber-100' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'}`}
               >
                 <Briefcase className="w-4 h-4" />
                 <span>الموردون والأرصدة المستخرجة ({mixedSuppliers.length})</span>
@@ -1262,7 +1193,7 @@ export default function SmartImport(props: SmartImportHubProps) {
                       </th>
                     </>
                   )}
-                  <th className="p-4 text-xs font-black text-slate-500 w-12 text-center">حمل</th>
+                  <th className="p-4 text-xs font-black text-slate-500 w-12 text-center">حذف</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -1644,7 +1575,8 @@ export default function SmartImport(props: SmartImportHubProps) {
 
             <button 
               onClick={executeFinalImport}
-              className="bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs px-6 py-3 rounded-2xl shadow-lg shadow-emerald-100 flex items-center gap-1.5 transition-all w-full sm:w-auto justify-center cursor-pointer"
+              disabled={isLoading}
+              className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 disabled:cursor-not-allowed text-white font-black text-xs px-6 py-3 rounded-2xl shadow-lg shadow-emerald-100 flex items-center gap-1.5 transition-all w-full sm:w-auto justify-center cursor-pointer"
             >
               <Check className="w-4 h-4" />
               <span>
@@ -1657,7 +1589,29 @@ export default function SmartImport(props: SmartImportHubProps) {
           </div>
         </motion.div>
       )}
-      </div>
+
+          {/* Local Excel Live-Sync Card */}
+          <ExcelHubSection
+            showNotification={showNotification}
+            onImportSuccess={() => {
+              setDbRefreshTick((prev) => prev + 1);
+              onImported();
+            }}
+          />
+
+          {/* Unified Database Stats, Export & Restore Card */}
+          <DatabaseHubSection
+            exportData={exportData}
+            importData={importData}
+            isBackupOverdue={isBackupOverdue}
+            lastBackupDate={lastBackupDate}
+            backupAlertInterval={backupAlertInterval}
+            updateBackupAlertInterval={updateBackupAlertInterval}
+            showNotification={showNotification}
+            onOpenSecureExport={onOpenSecureExport}
+            refreshTrigger={dbRefreshTick}
+          />
+        </div>
       )}
 
       {/* Dynamic Notifications */}
@@ -1679,7 +1633,7 @@ export default function SmartImport(props: SmartImportHubProps) {
               </div>
               <div className="space-y-1">
                 <h4 className="font-extrabold text-slate-800 text-base">جاري معالجة البيانات</h4>
-                <p className="text-slate-400 text-[10px] font-bold uppercase tracking-wider">مستشعرات الذكاء الاصطناعي</p>
+                <p className="text-slate-400 text-[10px] font-bold">تحليل محلي سريع بدون إنترنت</p>
               </div>
               <p className="text-slate-600 text-xs font-bold leading-relaxed">{loadingMessages[loadingMsgIdx]}</p>
             </div>

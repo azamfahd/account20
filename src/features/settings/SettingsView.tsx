@@ -89,6 +89,7 @@ export interface SettingsViewProps {
   onSyncWorkspaceNow?: () => void;
   onDisconnectWorkspace?: () => void;
   onDeleteCloudWorkspace?: () => void;
+  isOnline?: boolean;
   activationKeyInput: string;
   setActivationKeyInput: (val: string) => void;
   activationError: string;
@@ -101,7 +102,6 @@ export interface SettingsViewProps {
   setStorePhone: (phone: string) => void;
   isSubmittingRequest: boolean;
   handleRequestCloudActivation: (customDuration?: number, isRenewal?: boolean) => void;
-  handleDeactivateApp: () => void;
   onOpenExcelSyncCenter?: () => void;
   onOpenSecureExport?: () => void;
   onCheckForUpdates?: () => void;
@@ -169,6 +169,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onSyncWorkspaceNow,
   onDisconnectWorkspace,
   onDeleteCloudWorkspace,
+  isOnline = true,
   activationKeyInput,
   setActivationKeyInput,
   activationError,
@@ -181,7 +182,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   setStorePhone,
   isSubmittingRequest,
   handleRequestCloudActivation,
-  handleDeactivateApp,
 }) => {
   const [activeSettingsTab, setActiveSettingsTab] = React.useState<SettingsTabId>('store');
   const [isReindexing, setIsReindexing] = React.useState(false);
@@ -350,7 +350,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             const isActive = activeSettingsTab === tab.id;
             const showDot =
               (tab.id === 'data' && isBackupOverdue) ||
-              (tab.id === 'system' && hasPendingUpdate);
+              (tab.id === 'system' && isNativeApp && hasPendingUpdate);
             return (
               <button
                 key={tab.id}
@@ -658,7 +658,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   إيقاف وفصل التخزين السحابي وإعادة الضبط ✕
                 </Button>
               )}
-              {onDeleteCloudWorkspace && (
+              {onDeleteCloudWorkspace && !workspaceEntitlement && (
                 <Button
                   variant="outline"
                   onClick={onDeleteCloudWorkspace}
@@ -749,17 +749,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 {!isActivated ? (
                   <div className="space-y-2 pt-1 border-t border-slate-200/50">
                     <label className="text-xs font-bold text-slate-600 block text-right">
-                      أدخل مفتاح التفعيل أو كود مساحة العمل (للموظفين والفروع):
+                      انضمام موظف أو فرع بمساحة عمل متجر (كود المساحة فقط):
                     </label>
                     <div className="flex gap-2">
                       <input
                         type="text"
                         value={activationKeyInput}
                         onChange={(e) => {
-                          setActivationKeyInput(e.target.value);
+                          setActivationKeyInput(e.target.value.toUpperCase());
                           setActivationError('');
                         }}
-                        placeholder="LIC-XXXX-... أو كود المساحة WS-XXXXXX"
+                        placeholder="WS-XXXXXX"
                         className="flex-1 px-3 py-2 bg-white border border-slate-200 font-mono text-center text-xs rounded-xl focus:border-indigo-500 outline-none uppercase"
                       />
                       <Button
@@ -767,20 +767,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         disabled={isResolvingWorkspaceKey}
                         className="bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs px-3 py-2 rounded-xl shrink-0"
                       >
-                        {isResolvingWorkspaceKey ? 'جاري التحقق...' : 'تفعيل'}
+                        {isResolvingWorkspaceKey ? 'جاري التحقق...' : 'ربط المساحة'}
                       </Button>
                     </div>
                     <p className="text-[10px] text-slate-500 leading-relaxed">
-                      💡 إذا كنت موظفاً أو فرعاً، الصق كود مساحة العمل (<span className="font-mono font-bold text-indigo-600">WS-...</span>) وسيفتح لك النظام نافذة إدخال بياناتك الممنوحة من المدير تلقائياً.
+                      💡 إذا كنت موظفاً أو فرعاً، أدخل كود مساحة العمل (<span className="font-mono font-bold text-indigo-600">WS-...</span>) الذي أعطاك إياه مدير المتجر. سيتعرف النظام على قاعدة بيانات المتجر ويطلب منك بيانات حسابك للانضمام بنفس صلاحية المتجر تلقائياً.
                     </p>
                     {activationError && (
-                      <p className="text-[11px] text-rose-600 font-bold text-center mt-1">{activationError}</p>
+                      <p className="text-[11px] text-rose-600 font-bold text-center mt-1 whitespace-pre-line">{activationError}</p>
                     )}
                   </div>
                 ) : (
-                  <Button variant="outline" className="w-full text-rose-600 border-rose-200 hover:bg-rose-50 text-xs py-2" onClick={handleDeactivateApp}>
-                    إلغاء تفعيل الترخيص الحالي
-                  </Button>
+                  !workspaceEntitlement && (
+                    <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-xl text-[11px] text-emerald-800 font-bold text-center">
+                      ✅ المتجر مفعّل سحابياً تلقائياً ومرتبط بحسابك.
+                    </div>
+                  )
                 )}
               </div>
 
@@ -790,20 +792,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <h4 className="text-xs font-bold text-slate-700 mb-2 flex items-center justify-between border-b border-slate-200/60 pb-2">
                     <span className="flex items-center gap-1.5">
                       <Activity className="w-3.5 h-3.5 text-indigo-500" />
-                      {isActivated ? 'طلب تجديد وتمديد الاشتراك السحابي' : 'الطلب والتنشيط السحابي السريع'}
+                      {isActivated ? 'طلب تجديد وتمديد الاشتراك السحابي' : 'طلب تفعيل متجر جديد (مالك المتجر)'}
                     </span>
                     <span className="text-[9px] text-indigo-500 font-medium bg-indigo-50 px-1.5 py-0.5 rounded border border-indigo-100">تلقائي</span>
                   </h4>
 
                   {!authenticatedUser && (
                     <div className="mb-2.5 p-2 bg-sky-50 border border-sky-200/80 rounded-xl text-[10px] text-sky-900 font-bold leading-relaxed flex items-center justify-between gap-2">
-                      <span>🔐 يتطلب إرسال ومتابعة الطلبات السحابية ربط حساب Google لحماية بيانات متجرك.</span>
+                      <span>🔐 يتطلب إرسال ومتابعة الطلبات السحابية المتابعة عبر حساب Google لحماية متجرك.</span>
                       <button
                         type="button"
                         onClick={onGoogleSignIn}
                         className="px-2 py-1 bg-sky-600 hover:bg-sky-700 text-white rounded-lg text-[10px] font-black shrink-0 cursor-pointer"
                       >
-                        دخول
+                        المتابعة عبر Google
                       </button>
                     </div>
                   )}
@@ -821,8 +823,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           </div>
                           <p className="text-[10px] text-amber-700 leading-relaxed">
                             {isActivated
-                              ? 'بمجرد موافقة المالك على التجديد، سيتم تمديد صلاحية ترخيصك تلقائياً وبشكل فوري!'
-                              : 'بمجرد موافقة المالك، سيتم تفعيل جهازك تلقائياً وبشكل فوري!'}
+                              ? 'بمجرد موافقة مالك البرنامج على التجديد، سيتم تمديد صلاحية متجرك وفروعك تلقائياً!'
+                              : 'بمجرد موافقة مالك البرنامج، سيتم تفعيل متجرك وفتحه تلقائياً وبشكل مباشر!'}
                           </p>
                           <button
                             type="button"
@@ -835,10 +837,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       )}
 
                       {cloudRequest.status === 'rejected' && (
-                        <div className="bg-rose-50 border border-rose-100 p-2.5 rounded-xl space-y-1.5">
+                        <div className="bg-rose-50 border border-rose-200 p-2.5 rounded-xl space-y-1.5">
                           <div className="flex items-center gap-1 text-rose-800 font-bold">
-                            <span>✕ تم رفض الطلب من قبل المالك</span>
+                            <span>✕ تم إيقاف أو رفض صلاحية المتجر من قِبل الإدارة</span>
                           </div>
+                          {cloudRequest.rejectReason && (
+                            <p className="text-[10px] text-rose-700 font-bold leading-relaxed bg-white/70 p-2 rounded-lg border border-rose-100">
+                              السبب: {cloudRequest.rejectReason}
+                            </p>
+                          )}
                           <button
                             type="button"
                             onClick={() => handleDeleteCloudRequest(deviceID)}
@@ -852,24 +859,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       {cloudRequest.status === 'approved' && (
                         <div className="bg-emerald-50 border border-emerald-100 p-2.5 rounded-xl space-y-2 text-center">
                           <div className="flex items-center justify-center gap-1 text-emerald-800 font-bold mb-1">
-                            <span>{isActivated ? '✓ تمت الموافقة على طلب التفعيل / التجديد!' : '✓ تمت الموافقة على طلب التفعيل!'}</span>
+                            <span>{isActivated ? '✓ متجرك مفعّل تلقائياً عبر السحابة!' : '✓ تمت الموافقة! جاري التفعيل التلقائي...'}</span>
                           </div>
-                          <p className="text-[10px] text-slate-500 font-bold mb-1.5">المفتاح الصادر: <span className="font-mono text-indigo-600">{cloudRequest.licenseKey}</span></p>
-                          {cloudRequest.licenseKey && activationDetails?.licenseKey !== cloudRequest.licenseKey && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (cloudRequest.licenseKey) {
-                                  setActivationKeyInput(cloudRequest.licenseKey);
-                                  setTimeout(() => handleActivateApp(cloudRequest.licenseKey), 100);
-                                }
-                              }}
-                              className="w-full py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg transition-colors cursor-pointer text-xs flex items-center justify-center gap-1"
-                            >
-                              <Check className="w-3.5 h-3.5" />
-                              <span>{isActivated ? 'تطبيق التجديد والتمديد فورياً ⚡' : 'تنشيط فوري للبرنامج ⚡'}</span>
-                            </button>
-                          )}
                           <button
                             type="button"
                             disabled={isSubmittingRequest}
@@ -886,10 +877,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <div className="space-y-2">
                       <p className="text-[10px] text-slate-500 leading-relaxed">
                         {isActivated
-                          ? 'النظام مفعل حالياً ✅. يمكنك طلب تجديد وتمديد الترخيص بضغطة زر واحدة دون الحاجة لإعادة كتابة بياناتك.'
+                          ? 'النظام مفعل حالياً ✅. يمكنك طلب تجديد وتمديد الصلاحية بضغطة زر واحدة.'
                           : (storeName || cloudRequest)
-                            ? 'يمكنك إرسال طلب تجديد أو تفعيل سحابي للمدير مباشرة بالبيانات المسجلة.'
-                            : 'أرسل طلب تفعيل مباشر لمالك البرنامج سحابياً دون الحاجة لنقل الرموز يدوياً.'}
+                            ? 'يمكنك إرسال طلب تفعيل سحابي لمالك البرنامج مباشرة بالبيانات المسجلة.'
+                            : 'أرسل طلب تفعيل مباشر لمالك البرنامج عبر حساب Google وسيتم تفعيل متجرك تلقائياً فور الموافقة.'}
                       </p>
 
                       {(storeName || cloudRequest || isActivated) ? (
@@ -1026,9 +1017,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </span>
                 )}
                 {authenticatedUser ? (
-                  <span className="px-2.5 py-1 bg-emerald-100 text-emerald-800 rounded-full text-[10px] font-black border border-emerald-200">
-                    متصل سحابياً ✅
-                  </span>
+                  isOnline && !authenticatedUser?.isOfflineCached ? (
+                    <span className="px-2.5 py-1 bg-emerald-100 text-emerald-800 rounded-full text-[10px] font-black border border-emerald-200">
+                      متصل سحابياً ✅
+                    </span>
+                  ) : (
+                    <span className="px-2.5 py-1 bg-amber-100 text-amber-800 rounded-full text-[10px] font-black border border-amber-200">
+                      محفوظ محلياً (أوفلاين) 📴
+                    </span>
+                  )
                 ) : (
                   <span className="px-2.5 py-1 bg-slate-100 text-slate-600 rounded-full text-[10px] font-black border border-slate-200">
                     وضع محلي (اختياري)
@@ -1069,7 +1066,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             disabled={isSyncingWorkspace}
                             className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white text-xs py-2"
                           >
-                            {isSyncingWorkspace ? 'جاري المزامنة...' : 'مزامنة مساحة العمل للسحابة ☁️'}
+                            {workspaceMeta?.workspaceCode || workspaceEntitlement?.workspaceCode
+                              ? (isSyncingWorkspace ? 'جاري المزامنة...' : 'مزامنة مساحة العمل للسحابة ☁️')
+                              : (isSyncingWorkspace ? 'جاري الربط والتوليد...' : 'الربط بمساحة العمل وتوليد الكود')}
                           </Button>
                         )}
                         {onGoogleSignOut && (
@@ -1129,7 +1128,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </div>
                   ) : (
                     <p className="text-[11px] text-slate-500 leading-relaxed bg-slate-50 p-2.5 rounded-xl border border-slate-100">
-                      اضغط «مزامنة مساحة العمل للسحابة» أعلاه لتوليد وإصدار كود مساحة العمل الخاص بك وربط أجهزة الموظفين والموزعين تلقائياً.
+                      حساب Google مسجّل الآن فقط. اضغط «الربط بمساحة العمل وتوليد الكود» أعلاه للربط بمساحة العمل وتفعيل العمل المشترك والمزامنة وإصدار الكود الخاص بمتجرك.
                     </p>
                   )}
                   <p className="text-[10px] text-emerald-700 font-bold">
@@ -1141,7 +1140,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <Cloud className="w-8 h-8 text-slate-300" />
                   <p className="text-xs font-bold text-slate-600">كود مساحة العمل للموظفين والفروع</p>
                   <p className="text-[10px] text-slate-400 leading-relaxed max-w-xs">
-                    يرجى المتابعة وتسجيل الدخول عبر حساب Google (أعلاه) لتفعيل وإظهار كود مساحة العمل الخاصة بمتجرك.
+                    سجّل الدخول بحساب Google أولاً، ثم اضغط «الربط بمساحة العمل وتوليد الكود» لتفعيل العمل المشترك والمزامنة لمتجرك.
                   </p>
                 </div>
               )}
@@ -1422,27 +1421,33 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <span>إصدار النظام الحالي:</span>
                     <div className="flex items-center gap-1.5">
                       <span className="font-mono font-extrabold text-slate-800">v{currentAppVersion || '1.0.0'}</span>
-                      {hasPendingUpdate && latestCloudVersion ? (
-                        <button
-                          type="button"
-                          onClick={onCheckForUpdates}
-                          className="text-[10px] font-bold bg-amber-100 hover:bg-amber-200 text-amber-800 px-2 py-0.5 rounded-full cursor-pointer transition-colors flex items-center gap-1 shadow-2xs"
-                          title="عرض تنبيه التحديث المتاح"
-                        >
-                          <Sparkles className="w-2.5 h-2.5 text-amber-600 animate-pulse" />
-                          <span>يتوفر تحديث v{latestCloudVersion}</span>
-                        </button>
-                      ) : onCheckForUpdates ? (
-                        <button
-                          type="button"
-                          disabled={isCheckingUpdates}
-                          onClick={onCheckForUpdates}
-                          className="text-[10px] font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full cursor-pointer transition-colors disabled:opacity-60"
-                          title="فحص التحديث"
-                        >
-                          {isCheckingUpdates ? 'جاري الفحص...' : 'فحص التحديث'}
-                        </button>
-                      ) : null}
+                      {isNativeApp ? (
+                        hasPendingUpdate && latestCloudVersion ? (
+                          <button
+                            type="button"
+                            onClick={onCheckForUpdates}
+                            className="text-[10px] font-bold bg-amber-100 hover:bg-amber-200 text-amber-800 px-2 py-0.5 rounded-full cursor-pointer transition-colors flex items-center gap-1 shadow-2xs"
+                            title="عرض تنبيه التحديث المتاح"
+                          >
+                            <Sparkles className="w-2.5 h-2.5 text-amber-600 animate-pulse" />
+                            <span>يتوفر تحديث v{latestCloudVersion}</span>
+                          </button>
+                        ) : onCheckForUpdates ? (
+                          <button
+                            type="button"
+                            disabled={isCheckingUpdates}
+                            onClick={onCheckForUpdates}
+                            className="text-[10px] font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full cursor-pointer transition-colors disabled:opacity-60"
+                            title="فحص التحديث"
+                          >
+                            {isCheckingUpdates ? 'جاري الفحص...' : 'فحص التحديث'}
+                          </button>
+                        ) : null
+                      ) : (
+                        <span className="text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full">
+                          تحديث تلقائي
+                        </span>
+                      )}
                     </div>
                   </div>
                   <div className="flex justify-between items-center">

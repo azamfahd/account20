@@ -9,6 +9,7 @@ import {
   setDoc, 
   getDoc, 
   getDocs,
+  updateDoc,
   deleteDoc, 
   onSnapshot, 
   collection, 
@@ -17,6 +18,10 @@ import {
 } from 'firebase/firestore';
 import {
   getAuth,
+  initializeAuth,
+  indexedDBLocalPersistence,
+  browserLocalPersistence,
+  browserPopupRedirectResolver,
   signInWithPopup,
   signInWithRedirect,
   signInWithCredential,
@@ -77,21 +82,232 @@ try {
   }
 }
 
+export const firebaseApp = app;
 export const cloudDb = cloudDbInstance;
 export const CLOUD_PROJECT_ID = firebaseConfig.projectId;
 export const CLOUD_DATABASE_ID = firebaseConfig.firestoreDatabaseId || "(default)";
 
-// Safe / Lazy Firebase Auth initialization
+let appCheckInstance: any = null;
+let appCheckInitPromise: Promise<any> | null = null;
+
+/**
+ * Lazily initializes Firebase App Check on web when VITE_RECAPTCHA_SITE_KEY is configured.
+ * Supports reCAPTCHA v3 (default) or reCAPTCHA Enterprise via VITE_RECAPTCHA_PROVIDER.
+ * Never throws or blocks offline startup when no site key is configured.
+ */
+export async function ensureFirebaseAppCheck(): Promise<any> {
+  if (appCheckInstance) return appCheckInstance;
+  if (appCheckInitPromise) return appCheckInitPromise;
+  if (typeof window === 'undefined') return null;
+
+  const siteKey = String((import.meta as any)?.env?.VITE_RECAPTCHA_SITE_KEY || '').trim();
+  if (!siteKey) return null;
+
+  const providerMode = String((import.meta as any)?.env?.VITE_RECAPTCHA_PROVIDER || 'v3')
+    .trim()
+    .toLowerCase();
+
+  appCheckInitPromise = (async () => {
+    try {
+      const {
+        initializeAppCheck,
+        ReCaptchaV3Provider,
+        ReCaptchaEnterpriseProvider
+      } = await import('firebase/app-check');
+
+      const provider =
+        providerMode === 'enterprise'
+          ? new ReCaptchaEnterpriseProvider(siteKey)
+          : new ReCaptchaV3Provider(siteKey);
+
+      appCheckInstance = initializeAppCheck(app, {
+        provider,
+        isTokenAutoRefreshEnabled: true
+      });
+      return appCheckInstance;
+    } catch (err) {
+      console.warn('Firebase App Check initialization skipped:', err);
+      return null;
+    }
+  })();
+
+  return appCheckInitPromise;
+}
+
+if (typeof window !== 'undefined' && String((import.meta as any)?.env?.VITE_RECAPTCHA_SITE_KEY || '').trim()) {
+  void ensureFirebaseAppCheck();
+}
+
+// Safe / Lazy Firebase Auth initialization with explicit persistent storage (IndexedDB -> localStorage)
 let authInstance: any = null;
 export function getCloudAuth(): any {
   if (!authInstance) {
     try {
-      authInstance = getAuth(app);
-    } catch (e) {
-      console.warn("Firebase Auth initialization warning:", e);
+      authInstance = initializeAuth(app, {
+        persistence: [indexedDBLocalPersistence, browserLocalPersistence]
+      });
+    } catch {
+      try {
+        authInstance = getAuth(app);
+      } catch (e) {
+        console.warn("Firebase Auth initialization warning:", e);
+      }
     }
   }
   return authInstance;
+}
+
+const CACHED_AUTH_PROFILE_KEY = '__cached_auth_profile_v2__';
+const EXPLICIT_SIGNED_OUT_KEY = '__explicit_signed_out_v1__';
+const LEGACY_CACHED_EMAIL_KEY = '__cached_auth_email__';
+const LEGACY_CACHED_UID_KEY = '__cached_auth_uid__';
+const LEGACY_CACHED_NAME_KEY = '__cached_auth_name__';
+const ROLE_VERIFY_TTL_MS = 15 * 60 * 1000; // 15 minutes
+const LAST_LOGIN_WRITE_THROTTLE_MS = 60 * 60 * 1000; // 1 hour
+
+export interface CachedAuthProfile {
+  uid: string;
+  email: string;
+  displayName: string;
+  photoURL: string;
+  isOwner: boolean;
+  role: 'owner' | 'user';
+  savedAt: number;
+  lastVerifiedAt: number;
+}
+
+let explicitSignOutInProgress = false;
+
+export function isExplicitlySignedOut(): boolean {
+  try {
+    if (typeof localStorage === 'undefined') return explicitSignOutInProgress;
+    return explicitSignOutInProgress || localStorage.getItem(EXPLICIT_SIGNED_OUT_KEY) === '1';
+  } catch {
+    return explicitSignOutInProgress;
+  }
+}
+
+export function setExplicitSignedOut(flag: boolean): void {
+  explicitSignOutInProgress = flag;
+  try {
+    if (typeof localStorage === 'undefined') return;
+    if (flag) {
+      localStorage.setItem(EXPLICIT_SIGNED_OUT_KEY, '1');
+    } else {
+      localStorage.removeItem(EXPLICIT_SIGNED_OUT_KEY);
+    }
+  } catch {}
+}
+
+export function getCachedAuthProfile(): CachedAuthProfile | null {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    const raw = localStorage.getItem(CACHED_AUTH_PROFILE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<CachedAuthProfile>;
+      if (parsed && typeof parsed.uid === 'string' && parsed.uid.trim() && typeof parsed.email === 'string') {
+        const isOwner = Boolean(parsed.isOwner || isSuperOwner(parsed.email));
+        return {
+          uid: parsed.uid,
+          email: parsed.email,
+          displayName: parsed.displayName || 'مستخدم Google',
+          photoURL: parsed.photoURL || '',
+          isOwner,
+          role: isOwner ? 'owner' : 'user',
+          savedAt: Number(parsed.savedAt) || Date.now(),
+          lastVerifiedAt: Number(parsed.lastVerifiedAt) || 0
+        };
+      }
+    }
+    // Migrate legacy v1 keys transparently so existing users stay signed in offline
+    const legacyEmail = localStorage.getItem(LEGACY_CACHED_EMAIL_KEY);
+    if (legacyEmail && legacyEmail.trim()) {
+      const ownerFlag = isSuperOwner(legacyEmail);
+      const migrated: CachedAuthProfile = {
+        uid: localStorage.getItem(LEGACY_CACHED_UID_KEY) || 'cached_uid',
+        email: legacyEmail.trim(),
+        displayName: localStorage.getItem(LEGACY_CACHED_NAME_KEY) || 'مستخدم Google',
+        photoURL: '',
+        isOwner: ownerFlag,
+        role: ownerFlag ? 'owner' : 'user',
+        savedAt: Date.now(),
+        lastVerifiedAt: 0
+      };
+      localStorage.setItem(CACHED_AUTH_PROFILE_KEY, JSON.stringify(migrated));
+      return migrated;
+    }
+  } catch {}
+  return null;
+}
+
+export function saveCachedAuthProfile(profile: Partial<CachedAuthProfile> & { uid: string; email: string }): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const existing = getCachedAuthProfile();
+    const sameUser = existing && existing.uid === profile.uid;
+    const effectiveEmail = (profile.email || (sameUser ? existing.email : '')).trim();
+    const isOwner = Boolean(isSuperOwner(effectiveEmail) || profile.isOwner);
+    const next: CachedAuthProfile = {
+      uid: profile.uid,
+      email: effectiveEmail,
+      displayName: profile.displayName || (sameUser ? existing.displayName : '') || 'مستخدم Google',
+      photoURL: profile.photoURL ?? (sameUser ? existing.photoURL : '') ?? '',
+      isOwner,
+      role: isOwner ? 'owner' : 'user',
+      savedAt: Date.now(),
+      lastVerifiedAt: profile.lastVerifiedAt !== undefined ? profile.lastVerifiedAt : (sameUser ? existing.lastVerifiedAt : 0)
+    };
+    localStorage.setItem(CACHED_AUTH_PROFILE_KEY, JSON.stringify(next));
+    // Clean legacy keys once v2 is stored
+    localStorage.removeItem(LEGACY_CACHED_EMAIL_KEY);
+    localStorage.removeItem(LEGACY_CACHED_UID_KEY);
+    localStorage.removeItem(LEGACY_CACHED_NAME_KEY);
+  } catch {}
+}
+
+export function clearCachedAuthProfile(): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.removeItem(CACHED_AUTH_PROFILE_KEY);
+    localStorage.removeItem(LEGACY_CACHED_EMAIL_KEY);
+    localStorage.removeItem(LEGACY_CACHED_UID_KEY);
+    localStorage.removeItem(LEGACY_CACHED_NAME_KEY);
+  } catch {}
+}
+
+const GOOGLE_WELCOME_SHOWN_KEY = 'has_shown_google_welcome_uids_v1';
+
+/**
+ * Returns true strictly ONCE per Google account UID (on first-ever Google sign-in),
+ * and records it persistently in localStorage so reopening or reconnecting never repeats the welcome message.
+ */
+export function consumeGoogleWelcomeNotice(uid?: string | null): boolean {
+  const key = (uid || '').trim();
+  if (!key) return false;
+  try {
+    if (typeof localStorage === 'undefined') return false;
+    const raw = localStorage.getItem(GOOGLE_WELCOME_SHOWN_KEY);
+    const parsed: string[] = raw ? JSON.parse(raw) : [];
+    const list = Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string') : [];
+    if (list.includes(key)) {
+      return false;
+    }
+    list.push(key);
+    localStorage.setItem(GOOGLE_WELCOME_SHOWN_KEY, JSON.stringify(list));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function buildCachedUserStub(cached: CachedAuthProfile): any {
+  return {
+    uid: cached.uid,
+    email: cached.email,
+    displayName: cached.displayName,
+    photoURL: cached.photoURL || null,
+    isOfflineCached: true
+  };
 }
 
 export const OWNER_EMAIL = 'azamfahd25@gmail.com';
@@ -161,28 +377,64 @@ export async function verifyUserRoleFromDatabase(
   const resolvedEmail = await resolveUserEmailAsync(user, fallbackEmail);
   const isOwnerByEmail = isSuperOwner(resolvedEmail);
 
+  // Short-circuit immediately when offline so startup never stalls waiting for Firestore timeouts
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    const cached = getCachedAuthProfile();
+    const effectiveEmail = resolvedEmail || (cached && cached.uid === user.uid ? cached.email : '');
+    const offlineOwner = isSuperOwner(effectiveEmail);
+    saveCachedAuthProfile({
+      uid: user.uid,
+      email: effectiveEmail,
+      displayName: user.displayName || (cached && cached.uid === user.uid ? cached.displayName : 'مستخدم النظام'),
+      photoURL: user.photoURL || (cached && cached.uid === user.uid ? cached.photoURL : ''),
+      isOwner: offlineOwner,
+      role: offlineOwner ? 'owner' : 'user'
+    });
+    return {
+      isOwner: offlineOwner,
+      role: offlineOwner ? 'owner' : 'user',
+      profile: null,
+      resolvedEmail: effectiveEmail
+    };
+  }
+
   try {
     const docRef = doc(cloudDb, 'user_profiles', user.uid);
     const docSnap = await getDoc(docRef);
+    const nowIso = new Date().toISOString();
 
     let profile: UserProfile;
+    let shouldWrite = false;
     if (docSnap.exists()) {
       const data = docSnap.data() as UserProfile;
       // SECURITY: Owner privilege MUST come strictly from verified Firebase Auth email claim, never mutable Firestore doc fields
       const isOwner = isOwnerByEmail;
       const effectiveEmail = resolvedEmail || '';
+      const nextEmail = effectiveEmail || (isSuperOwner(data.email) ? '' : (data.email || ''));
+      const nextDisplayName = user.displayName || data.displayName || 'مستخدم النظام';
+      const nextPhotoURL = user.photoURL || data.photoURL || '';
+      const nextRole: 'owner' | 'user' = isOwner ? 'owner' : 'user';
+      const lastLoginMs = data.lastLoginAt ? new Date(data.lastLoginAt).getTime() : 0;
+      const isLoginStale = !Number.isFinite(lastLoginMs) || (Date.now() - lastLoginMs) > LAST_LOGIN_WRITE_THROTTLE_MS;
+      const identityChanged =
+        data.email !== nextEmail ||
+        data.displayName !== nextDisplayName ||
+        (data.photoURL || '') !== nextPhotoURL ||
+        Boolean(data.isOwner) !== isOwner ||
+        data.role !== nextRole;
+
       profile = {
         ...data,
         uid: user.uid,
-        email: effectiveEmail || (isSuperOwner(data.email) ? '' : (data.email || '')),
-        displayName: user.displayName || data.displayName || 'مستخدم النظام',
-        photoURL: user.photoURL || data.photoURL || '',
+        email: nextEmail,
+        displayName: nextDisplayName,
+        photoURL: nextPhotoURL,
         isOwner,
-        role: isOwner ? 'owner' : 'user',
-        lastLoginAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
+        role: nextRole,
+        lastLoginAt: isLoginStale ? nowIso : (data.lastLoginAt || nowIso),
+        updatedAt: (identityChanged || isLoginStale) ? nowIso : (data.updatedAt || nowIso)
       };
-      await setDoc(docRef, profile, { merge: true }).catch(() => {});
+      shouldWrite = identityChanged || isLoginStale;
     } else {
       profile = {
         uid: user.uid,
@@ -191,19 +443,33 @@ export async function verifyUserRoleFromDatabase(
         photoURL: user.photoURL || '',
         isOwner: isOwnerByEmail,
         role: isOwnerByEmail ? 'owner' : 'user',
-        createdAt: new Date().toISOString(),
-        lastLoginAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
+        createdAt: nowIso,
+        lastLoginAt: nowIso,
+        updatedAt: nowIso
       };
+      shouldWrite = true;
+    }
+
+    if (shouldWrite) {
       await setDoc(docRef, profile, { merge: true }).catch(() => {});
     }
 
-    const isConfirmedOwner = isOwnerByEmail;
+    const effectiveResolvedEmail = resolvedEmail || profile.email;
+    saveCachedAuthProfile({
+      uid: user.uid,
+      email: effectiveResolvedEmail,
+      displayName: profile.displayName,
+      photoURL: profile.photoURL || '',
+      isOwner: isOwnerByEmail,
+      role: isOwnerByEmail ? 'owner' : 'user',
+      lastVerifiedAt: Date.now()
+    });
+
     return {
-      isOwner: isConfirmedOwner,
-      role: isConfirmedOwner ? 'owner' : 'user',
+      isOwner: isOwnerByEmail,
+      role: isOwnerByEmail ? 'owner' : 'user',
       profile,
-      resolvedEmail: resolvedEmail || profile.email
+      resolvedEmail: effectiveResolvedEmail
     };
   } catch (err) {
     console.warn("verifyUserRoleFromDatabase error:", err);
@@ -239,8 +505,27 @@ export async function signInWithGoogle(): Promise<{
         throw new Error('لم يتم استلام رمز التحقق من حساب Google.');
       }
       const credential = GoogleAuthProvider.credential(nativeRes.idToken);
-      const result = await signInWithCredential(auth, credential);
+      const prevExplicitSignedOut = isExplicitlySignedOut();
+      setExplicitSignedOut(false);
+      let result;
+      try {
+        result = await signInWithCredential(auth, credential);
+      } catch (credErr) {
+        if (prevExplicitSignedOut && !auth.currentUser) {
+          setExplicitSignedOut(true);
+        }
+        throw credErr;
+      }
       const dbCheck = await verifyUserRoleFromDatabase(result.user, nativeRes.email || undefined);
+      saveCachedAuthProfile({
+        uid: result.user.uid,
+        email: dbCheck.resolvedEmail || nativeRes.email || extractUserEmail(result.user),
+        displayName: result.user.displayName || nativeRes.displayName || 'مستخدم Google',
+        photoURL: result.user.photoURL || nativeRes.photoUrl || '',
+        isOwner: dbCheck.isOwner,
+        role: dbCheck.role,
+        lastVerifiedAt: dbCheck.profile ? Date.now() : 0
+      });
       return {
         user: result.user,
         isOwner: dbCheck.isOwner,
@@ -276,8 +561,10 @@ export async function signInWithGoogle(): Promise<{
     provider.setCustomParameters({ prompt: 'select_account' });
   } catch {}
 
+  const prevExplicitSignedOut = isExplicitlySignedOut();
+  setExplicitSignedOut(false);
   try {
-    const result = await signInWithPopup(auth, provider);
+    const result = await signInWithPopup(auth, provider, browserPopupRedirectResolver);
     const user = result.user;
     let extraEmail: string | undefined;
     try {
@@ -287,6 +574,15 @@ export async function signInWithGoogle(): Promise<{
       }
     } catch {}
     const dbCheck = await verifyUserRoleFromDatabase(user, extraEmail);
+    saveCachedAuthProfile({
+      uid: user.uid,
+      email: dbCheck.resolvedEmail || extraEmail || extractUserEmail(user),
+      displayName: user.displayName || 'مستخدم Google',
+      photoURL: user.photoURL || '',
+      isOwner: dbCheck.isOwner,
+      role: dbCheck.role,
+      lastVerifiedAt: dbCheck.profile ? Date.now() : 0
+    });
     return {
       user,
       isOwner: dbCheck.isOwner,
@@ -321,8 +617,11 @@ export async function signInWithGoogle(): Promise<{
       if (typeof sessionStorage !== 'undefined') {
         sessionStorage.setItem('google_auth_redirect_inflight', 'true');
       }
-      await signInWithRedirect(auth, provider);
+      await signInWithRedirect(auth, provider, browserPopupRedirectResolver);
       throw new Error('تم التحويل إلى صفحة تسجيل الدخول بحساب Google...');
+    }
+    if (prevExplicitSignedOut && !auth.currentUser) {
+      setExplicitSignedOut(true);
     }
     if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
       throw new Error('تم إغلاق نافذة تسجيل الدخول بحساب Google قبل إتمام العملية.');
@@ -369,11 +668,24 @@ export function checkAndProcessRedirectResult(): Promise<{
     if (!auth) {
       return { user: null, isOwner: false, role: 'user', profile: null, resolvedEmail: '' };
     }
+    const redirectInFlight =
+      typeof sessionStorage !== 'undefined' &&
+      sessionStorage.getItem('google_auth_redirect_inflight') === 'true';
+    // Only invoke getRedirectResult when returning from an explicit signInWithRedirect flow.
+    // Calling it passively on startup opens Firebase's hidden __/auth/iframe which throws
+    // auth/network-request-failed in sandboxed iframes, offline mode, and native WebViews.
+    if (!redirectInFlight || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+      return { user: null, isOwner: false, role: 'user', profile: null, resolvedEmail: '' };
+    }
     try {
-      const result = await getRedirectResult(auth);
+      const result = await getRedirectResult(auth, browserPopupRedirectResolver);
+      if (typeof sessionStorage !== 'undefined') {
+        sessionStorage.removeItem('google_auth_redirect_inflight');
+      }
       if (!result?.user) {
         return { user: null, isOwner: false, role: 'user', profile: null, resolvedEmail: '' };
       }
+      setExplicitSignedOut(false);
       const user = result.user;
       let extraEmail: string | undefined;
       try {
@@ -383,6 +695,15 @@ export function checkAndProcessRedirectResult(): Promise<{
         }
       } catch {}
       const dbCheck = await verifyUserRoleFromDatabase(user, extraEmail);
+      saveCachedAuthProfile({
+        uid: user.uid,
+        email: dbCheck.resolvedEmail || extraEmail || extractUserEmail(user),
+        displayName: user.displayName || 'مستخدم Google',
+        photoURL: user.photoURL || '',
+        isOwner: dbCheck.isOwner,
+        role: dbCheck.role,
+        lastVerifiedAt: dbCheck.profile ? Date.now() : 0
+      });
       if (typeof sessionStorage !== 'undefined') {
         sessionStorage.removeItem('last_google_auth_error');
         sessionStorage.removeItem('unauthorized_domain_host');
@@ -397,12 +718,24 @@ export function checkAndProcessRedirectResult(): Promise<{
       };
     } catch (err: any) {
       const code = err?.code || '';
+      const rawMsg = String(err?.message || '');
+      // Do not surface benign passive startup argument-error / no-redirect errors as user-facing alerts
+      if (!redirectInFlight && (code === 'auth/argument-error' || rawMsg.includes('auth/argument-error'))) {
+        if (typeof sessionStorage !== 'undefined') {
+          const prev = sessionStorage.getItem('last_google_auth_error') || '';
+          if (prev.includes('auth/argument-error')) {
+            sessionStorage.removeItem('last_google_auth_error');
+          }
+        }
+        return { user: null, isOwner: false, role: 'user', profile: null, resolvedEmail: '' };
+      }
       const hostname = typeof window !== 'undefined' ? window.location.hostname : '';
       let errorMsg = err?.message || 'تعذر استكمال تسجيل الدخول عبر Google.';
       if (code === 'auth/unauthorized-domain') {
         errorMsg = `النطاق الحالي (${hostname}) غير مضاف ضمن Authorized domains في إعدادات Firebase Authentication. أضف هذا النطاق في لوحة Firebase ثم أعد المحاولة.`;
       }
       if (typeof sessionStorage !== 'undefined') {
+        sessionStorage.removeItem('google_auth_redirect_inflight');
         sessionStorage.setItem('last_google_auth_error', errorMsg);
         if (code === 'auth/unauthorized-domain') {
           sessionStorage.setItem('unauthorized_domain_host', hostname);
@@ -424,9 +757,11 @@ export function checkAndProcessRedirectResult(): Promise<{
 
 
 /**
- * Signs out from Google Firebase Auth
+ * Signs out from Google Firebase Auth and explicitly clears the offline cached auth profile
  */
 export async function signOutGoogle(): Promise<void> {
+  setExplicitSignedOut(true);
+  clearCachedAuthProfile();
   try {
     if (Capacitor.isNativePlatform()) {
       await NativeGoogleAuth.signOut().catch(() => {});
@@ -441,76 +776,121 @@ export async function signOutGoogle(): Promise<void> {
 }
 
 /**
- * Listens for auth state changes & verifies role directly from Firestore Database
+ * Listens for auth state changes & verifies role directly from Firestore Database.
+ * Keeps the cached Google account permanently active across restarts and network drops
+ * until the user explicitly presses Sign Out.
  */
 export function subscribeToAuth(
   callback: (user: User | null, isOwner: boolean, role: 'owner' | 'user', resolvedEmail?: string) => void
 ): () => void {
+  let isActive = true;
   try {
     const auth = getCloudAuth();
     if (!auth) {
-      callback(null, false, 'user', '');
-      return () => {};
+      const cached = !isExplicitlySignedOut() ? getCachedAuthProfile() : null;
+      if (cached) {
+        callback(buildCachedUserStub(cached), cached.isOwner, cached.role, cached.email);
+      } else {
+        callback(null, false, 'user', '');
+      }
+      return () => { isActive = false; };
     }
 
-    // Emit instant cached offline user state if available to prevent any startup delay or sign-out flash
+    // Emit instant cached offline user state if available (0ms startup, includes photoURL)
     let emittedCached = false;
-    try {
-      const cachedEmail = localStorage.getItem('__cached_auth_email__');
-      if (cachedEmail) {
-        const ownerFlag = isSuperOwner(cachedEmail);
-        callback(
-          { email: cachedEmail, uid: localStorage.getItem('__cached_auth_uid__') || 'cached_uid', displayName: localStorage.getItem('__cached_auth_name__') || 'مستخدم Google' } as any,
-          ownerFlag,
-          ownerFlag ? 'owner' : 'user',
-          cachedEmail
-        );
-        emittedCached = true;
-      }
-    } catch {}
+    const initialCached = !isExplicitlySignedOut() ? getCachedAuthProfile() : null;
+    if (initialCached) {
+      callback(
+        buildCachedUserStub(initialCached),
+        initialCached.isOwner,
+        initialCached.role,
+        initialCached.email
+      );
+      emittedCached = true;
+    }
 
-    return onAuthStateChanged(auth, async (user) => {
+    const unsub = onAuthStateChanged(auth, async (user) => {
+      if (!isActive) return;
+
       if (!user) {
+        const cached = getCachedAuthProfile();
+        // NEVER auto sign-out or wipe cached account unless the user explicitly clicked Sign Out
+        if (!isExplicitlySignedOut() && cached) {
+          callback(buildCachedUserStub(cached), cached.isOwner, cached.role, cached.email);
+          return;
+        }
+        clearCachedAuthProfile();
+        callback(null, false, 'user', '');
+        return;
+      }
+
+      // If the user explicitly pressed Sign Out earlier (e.g., while offline), do not resurrect stale token
+      if (isExplicitlySignedOut()) {
+        clearCachedAuthProfile();
         try {
-          localStorage.removeItem('__cached_auth_email__');
-          localStorage.removeItem('__cached_auth_uid__');
-          localStorage.removeItem('__cached_auth_name__');
+          await firebaseSignOut(auth);
         } catch {}
         callback(null, false, 'user', '');
         return;
       }
 
-      const resolvedEmail = extractUserEmail(user);
-      if (resolvedEmail) {
-        try {
-          localStorage.setItem('__cached_auth_email__', resolvedEmail);
-          localStorage.setItem('__cached_auth_uid__', user.uid);
-          if (user.displayName) {
-            localStorage.setItem('__cached_auth_name__', user.displayName);
-          }
-        } catch {}
-      }
-
-      // 1. Instant optimistic callback (zero network wait)
+      const cachedBefore = getCachedAuthProfile();
+      const resolvedEmail = extractUserEmail(user, cachedBefore && cachedBefore.uid === user.uid ? cachedBefore.email : null);
       const instantOwner = isSuperOwner(user) || isSuperOwner(resolvedEmail);
+
+      // Persist full account profile immediately (including photoURL)
+      saveCachedAuthProfile({
+        uid: user.uid,
+        email: resolvedEmail,
+        displayName: user.displayName || (cachedBefore && cachedBefore.uid === user.uid ? cachedBefore.displayName : 'مستخدم Google'),
+        photoURL: user.photoURL || (cachedBefore && cachedBefore.uid === user.uid ? cachedBefore.photoURL : ''),
+        isOwner: instantOwner,
+        role: instantOwner ? 'owner' : 'user'
+      });
+
+      // 1. Instant optimistic callback with the real Firebase User object (zero network wait)
       callback(user, instantOwner, instantOwner ? 'owner' : 'user', resolvedEmail);
 
-      // 2. Background verification from database
+      // 2. Skip network verification while offline or if verified recently within TTL
+      const isOnlineNow = typeof navigator === 'undefined' || navigator.onLine;
+      const recentlyVerified =
+        cachedBefore &&
+        cachedBefore.uid === user.uid &&
+        cachedBefore.lastVerifiedAt > 0 &&
+        (Date.now() - cachedBefore.lastVerifiedAt) < ROLE_VERIFY_TTL_MS;
+      if (!isOnlineNow || recentlyVerified) {
+        return;
+      }
+
       try {
-        const dbCheck = await verifyUserRoleFromDatabase(user);
+        const dbCheck = await verifyUserRoleFromDatabase(user, resolvedEmail);
+        if (!isActive) return;
         callback(user, dbCheck.isOwner, dbCheck.role, dbCheck.resolvedEmail);
       } catch {
         // Fallback already emitted instantly
       }
     }, (err) => {
       console.warn("Auth state change error:", err);
-      if (!emittedCached) {
+      const cached = !isExplicitlySignedOut() ? getCachedAuthProfile() : null;
+      if (isActive && cached) {
+        callback(buildCachedUserStub(cached), cached.isOwner, cached.role, cached.email);
+      } else if (isActive && !emittedCached) {
         callback(null, false, 'user', '');
       }
     });
+
+    return () => {
+      isActive = false;
+      unsub();
+    };
   } catch {
-    callback(null, false, 'user', '');
-    return () => {};
+    const cached = !isExplicitlySignedOut() ? getCachedAuthProfile() : null;
+    if (cached) {
+      callback(buildCachedUserStub(cached), cached.isOwner, cached.role, cached.email);
+    } else {
+      callback(null, false, 'user', '');
+    }
+    return () => { isActive = false; };
   }
 }
 
@@ -722,21 +1102,124 @@ export function subscribeToAllActivationRequests(
   }
 }
 
+export interface IssuedLicenseRecord {
+  deviceId: string;
+  licenseKey: string;
+  durationDays: number;
+  status: 'active' | 'revoked';
+  issuedAt: string;
+  expiresAt: string;
+  issuedBy?: string;
+  revokedAt?: string;
+  notes?: string;
+}
+
+function computeLicenseExpiresAt(durationDays: number, baseDate: Date = new Date()): string {
+  if (!Number.isFinite(durationDays) || durationDays >= 9999) {
+    return 'lifetime';
+  }
+  const safeDays = Math.max(1, Math.min(36500, Math.round(durationDays)));
+  return new Date(baseDate.getTime() + safeDays * 24 * 60 * 60 * 1000).toISOString();
+}
+
+
 /**
- * Approves a user's activation request and signs a license key
+ * Checks if a device's registered license has been explicitly revoked in the cloud.
+ * Returns 'unknown' when offline or on transient errors so local offline operation is never interrupted.
+ */
+export async function checkIssuedLicenseStatusInCloud(
+  deviceId: string
+): Promise<'active' | 'revoked' | 'missing' | 'unknown'> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return 'unknown';
+  if (!getCloudAuth()?.currentUser) return 'unknown';
+  const cleanDeviceId = String(deviceId || '').trim();
+  if (!cleanDeviceId) return 'unknown';
+
+  try {
+    const snap = await getDoc(doc(cloudDb, 'issued_licenses', cleanDeviceId));
+    if (!snap.exists()) return 'missing';
+    const data = snap.data() as Partial<IssuedLicenseRecord>;
+    if (data.status === 'revoked') return 'revoked';
+    if (data.status === 'active') return 'active';
+    return 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
+
+function buildWorkspaceIdForDevice(deviceId: string): string {
+  return `ws_${String(deviceId || '').replace(/[^A-Z0-9]/gi, '_')}`;
+}
+
+function buildFallbackWorkspaceCode(deviceId: string): string {
+  const clean = String(deviceId || 'STORE').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+  const suffix = clean.slice(-6).padStart(6, '0');
+  return `WS-${suffix}`;
+}
+
+/**
+ * Approves a user's activation request, registers in issued_licenses, and restores any linked workspace/branches.
  */
 export async function approveRequestInCloud(deviceId: string, durationDays: number, licenseKey: string): Promise<void> {
   try {
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const cleanKey = String(licenseKey || '').trim().toUpperCase();
+    const safeDuration = Number.isFinite(durationDays)
+      ? Math.max(1, Math.min(36500, Math.round(durationDays)))
+      : 365;
+    const expiresAt = computeLicenseExpiresAt(safeDuration, now);
+    const issuerEmail = extractUserEmail(getCloudAuth()?.currentUser);
+
     const docRef = doc(cloudDb, 'activation_requests', deviceId);
     await setDoc(docRef, {
       id: deviceId,
       deviceId,
       status: 'approved',
-      licenseKey,
-      durationDays,
-      approvedAt: new Date().toISOString(),
+      licenseKey: cleanKey,
+      durationDays: safeDuration,
+      approvedAt: nowIso,
       rejectReason: ''
     }, { merge: true });
+
+    const issuedRef = doc(cloudDb, 'issued_licenses', deviceId);
+    const issuedRecord: IssuedLicenseRecord = {
+      deviceId,
+      licenseKey: cleanKey,
+      durationDays: safeDuration,
+      status: 'active',
+      issuedAt: nowIso,
+      expiresAt,
+      ...(issuerEmail ? { issuedBy: issuerEmail } : {})
+    };
+    await setDoc(issuedRef, issuedRecord);
+
+    // Cascade reactivation to the Store Owner's cloud workspace and all linked branches/employees
+    try {
+      const workspaceId = buildWorkspaceIdForDevice(deviceId);
+      const wsRef = doc(cloudDb, 'workspaces', workspaceId);
+      const wsSnap = await getDoc(wsRef);
+      if (wsSnap.exists()) {
+        const wsData = wsSnap.data() as { workspaceCode?: string };
+        const wsCode = String(wsData?.workspaceCode || buildFallbackWorkspaceCode(deviceId)).trim().toUpperCase();
+        await setDoc(wsRef, {
+          isActive: true,
+          subscriptionExpiresAt: expiresAt,
+          suspendReason: '',
+          suspendedAt: '',
+          updatedAt: nowIso
+        }, { merge: true });
+        await setDoc(doc(cloudDb, 'workspace_directory', wsCode), {
+          isActive: true,
+          subscriptionExpiresAt: expiresAt,
+          suspendReason: '',
+          suspendedAt: '',
+          updatedAt: nowIso
+        }, { merge: true });
+      }
+    } catch (wsErr) {
+      console.warn("Firestore workspace cascade approve warning:", wsErr);
+    }
   } catch (err) {
     console.warn("Firestore approveRequestInCloud warning:", err);
     throw err;
@@ -744,10 +1227,14 @@ export async function approveRequestInCloud(deviceId: string, durationDays: numb
 }
 
 /**
- * Rejects a user's activation request
+ * Rejects/suspends a Store Owner's license, revokes issued_licenses, and cascades suspension
+ * (with reason message) to their cloud workspace and ALL linked branches/employees.
  */
 export async function rejectRequestInCloud(deviceId: string, rejectReason?: string): Promise<void> {
   try {
+    const nowIso = new Date().toISOString();
+    const cleanReason = String(rejectReason || '').trim() || 'تم إيقاف صلاحية هذا المتجر من قِبل إدارة البرنامج.';
+
     const docRef = doc(cloudDb, 'activation_requests', deviceId);
     await setDoc(docRef, {
       id: deviceId,
@@ -755,8 +1242,47 @@ export async function rejectRequestInCloud(deviceId: string, rejectReason?: stri
       status: 'rejected',
       approvedAt: null,
       licenseKey: null,
-      rejectReason: rejectReason || ''
+      rejectReason: cleanReason
     }, { merge: true });
+
+    // Revoke authoritative issued_licenses record
+    try {
+      const issuedRef = doc(cloudDb, 'issued_licenses', deviceId);
+      const issuedSnap = await getDoc(issuedRef);
+      if (issuedSnap.exists()) {
+        await updateDoc(issuedRef, {
+          status: 'revoked',
+          revokedAt: nowIso
+        });
+      }
+    } catch (revokeErr) {
+      console.warn("Firestore issued_licenses revoke warning:", revokeErr);
+    }
+
+    // Cascade suspension with reason to the Store Owner's workspace and ALL linked branches/employees
+    try {
+      const workspaceId = buildWorkspaceIdForDevice(deviceId);
+      const wsRef = doc(cloudDb, 'workspaces', workspaceId);
+      const wsSnap = await getDoc(wsRef);
+      if (wsSnap.exists()) {
+        const wsData = wsSnap.data() as { workspaceCode?: string };
+        const wsCode = String(wsData?.workspaceCode || buildFallbackWorkspaceCode(deviceId)).trim().toUpperCase();
+        await setDoc(wsRef, {
+          isActive: false,
+          suspendReason: cleanReason,
+          suspendedAt: nowIso,
+          updatedAt: nowIso
+        }, { merge: true });
+        await setDoc(doc(cloudDb, 'workspace_directory', wsCode), {
+          isActive: false,
+          suspendReason: cleanReason,
+          suspendedAt: nowIso,
+          updatedAt: nowIso
+        }, { merge: true });
+      }
+    } catch (wsErr) {
+      console.warn("Firestore workspace cascade suspend warning:", wsErr);
+    }
   } catch (err) {
     console.warn("Firestore rejectRequestInCloud warning:", err);
     throw err;
@@ -925,26 +1451,6 @@ export async function ensureDefaultAppVersionConfig(): Promise<void> {
         updateMessage: "يتوفر تحديث جديد يحتوي على تحسينات واسعة وإصلاحات ممتازة للتطبيق.",
         mandatory: false,
         updatedAt: new Date().toISOString()
-      }, { merge: true });
-    }
-
-    const ownerDocRef = doc(cloudDb, 'activation_requests', 'GR-8BJB-3SQQ-ZVMU');
-    const ownerSnap = await getDoc(ownerDocRef);
-    if (!ownerSnap.exists()) {
-      await setDoc(ownerDocRef, {
-        id: "GR-8BJB-3SQQ-ZVMU",
-        deviceId: "GR-8BJB-3SQQ-ZVMU",
-        requesterUid: auth.currentUser.uid,
-        requesterEmail: extractUserEmail(auth.currentUser) || OWNER_EMAIL,
-        storeName: "انا المالك ",
-        phone: "",
-        requestType: "renewal",
-        requestedDuration: 9999,
-        durationDays: 9999,
-        status: "approved",
-        licenseKey: "LIC-270F-GR8B-679A8BD1-ZVMU",
-        requestedAt: "2026-08-16T20:39:48.884Z",
-        approvedAt: "2026-08-16T20:42:06.386Z"
       }, { merge: true });
     }
   } catch (err) {

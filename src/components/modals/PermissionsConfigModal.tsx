@@ -191,7 +191,7 @@ export const ACCOUNTING_PROFILES = [
   {
     id: 'custom',
     title: '⚙️ تخصيص يدوي مخصص (حسب رغبتك)',
-    desc: 'ضبط كل صلاحية وسقف واعتماد والحركة بشكل يدوي ودقيق حسب حاجة الموظف.',
+    desc: 'ضبط كل صلاحية وسقف واعتماد وحركة بشكل يدوي ودقيق حسب حاجة الموظف.',
     role: 'cashier' as const,
     canSwitchBox: false,
     canTransferBoxes: true,
@@ -674,7 +674,9 @@ export const PermissionsConfigModal: React.FC<PermissionsConfigModalProps> = ({
                       {workspaceCode ? `رمز مساحة العمل للموظفين: ${workspaceCode}` : 'مساحة العمل السحابية والحصص'}
                     </span>
                     <span className="text-[10px] text-slate-500 font-bold">
-                      بعد إضافة الموظف وتخصيص صندوقه وحصته اضغط مزامنة لربط جهازه فوراً
+                      {workspaceCode
+                        ? 'بعد إضافة الموظف وتخصيص صندوقه وحصته اضغط مزامنة لربط جهازه فوراً'
+                        : 'اضغط على زر «الربط بمساحة العمل وتوليد الكود» لتفعيل العمل المشترك والمزامنة'}
                     </span>
                   </div>
                   <div className="flex items-center gap-1.5">
@@ -695,7 +697,7 @@ export const PermissionsConfigModal: React.FC<PermissionsConfigModalProps> = ({
                         className="px-2.5 py-1.5 bg-sky-600 hover:bg-sky-700 text-white rounded-xl text-[10px] font-black flex items-center gap-1 cursor-pointer"
                       >
                         <Cloud className="w-3.5 h-3.5" />
-                        <span>مزامنة للسحابة</span>
+                        <span>{workspaceCode ? 'مزامنة للسحابة' : 'الربط بمساحة العمل وتوليد الكود'}</span>
                       </button>
                     )}
                   </div>

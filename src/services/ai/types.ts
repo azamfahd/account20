@@ -35,7 +35,7 @@ export interface NLUResult {
   suggestedClarifications?: string[];
 }
 
-export type DataSource = 'INDEXED_DB' | 'RAG' | 'ML' | 'GENERAL_KNOWLEDGE' | 'UNKNOWN';
+export type DataSource = 'INDEXED_DB' | 'RAG' | 'ML' | 'GENERAL_KNOWLEDGE' | 'CLOUD_GEMINI' | 'UNKNOWN';
 
 export interface Evidence {
   source: DataSource;
@@ -64,7 +64,11 @@ export interface AgentResponse {
     executionTimeMs: number;
     intentName: string;
     confidence: number;
+    mode?: 'local' | 'cloud';
+    cloudModel?: string;
+    cloudRemainingQuota?: number;
     fallbackUsed?: boolean;
+    fallbackReason?: string;
     error?: string;
   };
 }

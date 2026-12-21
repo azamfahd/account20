@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { 
   X, Crown, ShieldCheck, RefreshCw, Smartphone, 
   Users, CheckCircle2, Clock, Trash2, Copy, AlertTriangle, 
-  ExternalLink, Key, Sparkles, LogOut, Activity,
+  ExternalLink, Sparkles, LogOut, Activity,
   UserCheck, BarChart3, Radio, Check, Megaphone, Send, Bell
 } from 'lucide-react';
 import { 
@@ -19,7 +19,6 @@ import {
   type OwnerNotice,
   type UserProfile
 } from '../../services/firebase';
-import { generateLicenseKey } from '../../utils/licensing';
 import type { User } from 'firebase/auth';
 
 interface OwnerDashboardModalProps {
@@ -51,7 +50,7 @@ export const OwnerDashboardModal: React.FC<OwnerDashboardModalProps> = ({
   onSignOut,
   showNotification
 }) => {
-  const [activeTab, setActiveTab] = useState<'overview' | 'requests' | 'generator' | 'notices' | 'system'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'requests' | 'notices' | 'system'>('overview');
   const [requestFilter, setRequestFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
   const [isRefreshingRequests, setIsRefreshingRequests] = useState(false);
   
@@ -66,11 +65,6 @@ export const OwnerDashboardModal: React.FC<OwnerDashboardModalProps> = ({
   const [noticeTargetDeviceId, setNoticeTargetDeviceId] = useState<string>('all');
   const [isSendingNotice, setIsSendingNotice] = useState(false);
   const [deletingNoticeId, setDeletingNoticeId] = useState<string | null>(null);
-
-  // Generator State
-  const [genDeviceId, setGenDeviceId] = useState('');
-  const [genDuration, setGenDuration] = useState(365);
-  const [generatedKey, setGeneratedKey] = useState('');
 
   // Diagnostic State
   const [diagResult, setDiagResult] = useState<any>(null);
@@ -142,16 +136,6 @@ export const OwnerDashboardModal: React.FC<OwnerDashboardModalProps> = ({
     } finally {
       setDeletingNoticeId(null);
     }
-  };
-
-  const handleGenerate = () => {
-    if (!genDeviceId.trim()) {
-      showNotification('يرجى إدخال معرّف الجهاز', 'error');
-      return;
-    }
-    const key = generateLicenseKey(genDeviceId.trim(), genDuration);
-    setGeneratedKey(key);
-    showNotification('تم توليد مفتاح الترخيص بنجاح!', 'success');
   };
 
   const runDiagnostics = async () => {
@@ -258,7 +242,6 @@ export const OwnerDashboardModal: React.FC<OwnerDashboardModalProps> = ({
             {[
               { id: 'overview', label: '📊 نظرة عامة ومستخدمين' },
               { id: 'requests', label: '📡 طلبات التفعيل', count: pendingRequests.length },
-              { id: 'generator', label: '🛠️ توليد ترخيص' },
               { id: 'notices', label: '📢 إرسال ملاحظات', count: sentNotices.length },
               { id: 'system', label: '⚡ حالة السحابة' }
             ].map(tab => (
@@ -505,17 +488,20 @@ export const OwnerDashboardModal: React.FC<OwnerDashboardModalProps> = ({
                           </p>
                         )}
 
-                        {req.status === 'approved' && req.licenseKey && (
-                          <div className="p-2 bg-white rounded-xl border border-emerald-200 flex items-center justify-between gap-2 text-[11px]">
+                        {req.status === 'approved' && (
+                          <div className="p-2.5 bg-white rounded-xl border border-emerald-200 flex items-center justify-between gap-2 text-[11px]">
                             <button
                               type="button"
                               disabled={isBusy}
                               onClick={() => onRejectRequest(req.deviceId, req.storeName)}
-                              className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold rounded-lg border border-rose-200 cursor-pointer shrink-0"
+                              className="px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold rounded-lg border border-rose-200 cursor-pointer shrink-0"
                             >
-                              تجميد / إلغاء
+                              إيقاف الصلاحية والفروع ✕
                             </button>
-                            <span className="font-mono font-bold text-emerald-700 truncate dir-ltr">{req.licenseKey}</span>
+                            <span className="font-bold text-emerald-700 flex items-center gap-1">
+                              <ShieldCheck className="w-3.5 h-3.5" />
+                              <span>مفعّل تلقائياً عبر السحابة</span>
+                            </span>
                           </div>
                         )}
 
@@ -573,67 +559,6 @@ export const OwnerDashboardModal: React.FC<OwnerDashboardModalProps> = ({
                       </div>
                     );
                   })
-                )}
-              </div>
-            )}
-
-            {/* Tab 2: Generator */}
-            {activeTab === 'generator' && (
-              <div className="space-y-3.5 text-right">
-                <div className="p-3 bg-amber-50 rounded-2xl border border-amber-200 text-xs text-amber-900 font-bold">
-                  توليد كود ترخيص رقمي مستقل ومباشر لأي هاتف أو جهاز عميل دون الحاجة لطلب مسبق.
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-700">معرف الجهاز (Device ID):</label>
-                  <input
-                    type="text"
-                    value={genDeviceId}
-                    onChange={(e) => setGenDeviceId(e.target.value.toUpperCase())}
-                    placeholder="GR-XXXX-XXXX-XXXX"
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-mono text-center text-xs font-black text-indigo-700 outline-none"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-700">مدة الترخيص:</label>
-                  <select
-                    value={genDuration}
-                    onChange={(e) => setGenDuration(Number(e.target.value))}
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-none"
-                  >
-                    <option value={30}>30 يوم (تجريبي / شهر)</option>
-                    <option value={90}>90 يوم (3 أشهر)</option>
-                    <option value={180}>180 يوم (6 أشهر)</option>
-                    <option value={365}>365 يوم (سنة كاملة)</option>
-                    <option value={9999}>ترخيص دائم (مدى الحياة ♾️)</option>
-                  </select>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleGenerate}
-                  className="w-full py-2.5 bg-amber-600 hover:bg-amber-700 text-white font-black text-xs rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1.5 shadow-md"
-                >
-                  <Key className="w-4 h-4" />
-                  <span>توليد مفتاح الترخيص الآن 🔑</span>
-                </button>
-
-                {generatedKey && (
-                  <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-center space-y-2">
-                    <span className="text-[10px] font-bold text-emerald-800 block">المفتاح الصادر:</span>
-                    <span className="font-mono font-black text-xs text-emerald-700 select-all block">{generatedKey}</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        navigator.clipboard.writeText(generatedKey);
-                        showNotification('تم نسخ المفتاح إلى الحافظة!');
-                      }}
-                      className="text-xs font-bold text-emerald-800 hover:text-emerald-950 underline cursor-pointer"
-                    >
-                      نسخ المفتاح 📋
-                    </button>
-                  </div>
                 )}
               </div>
             )}

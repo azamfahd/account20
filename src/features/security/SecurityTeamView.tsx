@@ -21,6 +21,7 @@ import {
   Package,
   Copy,
   ChevronRight,
+  ChevronDown,
   Sliders,
   Check,
   RotateCcw,
@@ -154,6 +155,9 @@ export const SecurityTeamView: React.FC<SecurityTeamViewProps> = ({
   const [isSyncingCloud, setIsSyncingCloud] = useState(false);
   const [selectedJoinUserMap, setSelectedJoinUserMap] = useState<Record<string, number>>({});
   const [processingJoinUid, setProcessingJoinUid] = useState<string | null>(null);
+  const [isTemplateDropdownOpen, setIsTemplateDropdownOpen] = useState(false);
+  const [isPermissionsSectionOpen, setIsPermissionsSectionOpen] = useState(false);
+  const [openPermissionGroups, setOpenPermissionGroups] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     if (!assignedBoxId && cashBoxes.length > 0) {
@@ -214,6 +218,14 @@ export const SecurityTeamView: React.FC<SecurityTeamViewProps> = ({
       setActionPermissions({ ...tpl.permissions });
       setOfflineStockOnly(tpl.offlineStockOnly);
     }
+    setIsTemplateDropdownOpen(false);
+  };
+
+  const togglePermissionGroup = (category: string) => {
+    setOpenPermissionGroups((prev) => ({
+      ...prev,
+      [category]: !prev[category],
+    }));
   };
 
   const handleTogglePermissionKey = (key: ActionPermissionKey, checked: boolean) => {
@@ -913,7 +925,7 @@ export const SecurityTeamView: React.FC<SecurityTeamViewProps> = ({
             </label>
           </Card>
 
-          {/* Accounting Role Templates Selector */}
+          {/* Accounting Role Templates Dropdown Selector */}
           <Card className="p-4 sm:p-5 rounded-3xl border border-slate-200 bg-white space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -929,151 +941,267 @@ export const SecurityTeamView: React.FC<SecurityTeamViewProps> = ({
               </span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-              {ACCOUNTING_ROLE_TEMPLATES.map((tpl) => {
-                const isSelected = roleTemplate === tpl.id;
-                return (
+            {(() => {
+              const activeTpl = getRoleTemplateById(roleTemplate);
+              return (
+                <div className="space-y-2">
                   <button
-                    key={`tpl-card-${tpl.id}`}
                     type="button"
-                    onClick={() => handleSelectRoleTemplate(tpl.id)}
-                    className={`p-3 rounded-2xl border text-right transition-all cursor-pointer flex flex-col justify-between gap-1.5 ${
-                      isSelected
-                        ? 'bg-indigo-50/90 border-indigo-400 ring-2 ring-indigo-500/20 shadow-xs'
-                        : 'bg-slate-50/70 border-slate-200 hover:bg-white hover:border-indigo-200'
+                    data-testid="role_template_dropdown_button"
+                    onClick={() => setIsTemplateDropdownOpen((prev) => !prev)}
+                    aria-expanded={isTemplateDropdownOpen}
+                    className={`w-full p-3.5 rounded-2xl border text-right transition-all cursor-pointer flex items-center justify-between gap-3 ${
+                      isTemplateDropdownOpen
+                        ? 'bg-indigo-50/90 border-indigo-400 ring-2 ring-indigo-500/20'
+                        : 'bg-slate-50/80 border-slate-200 hover:bg-white hover:border-indigo-300'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span
-                        className={`text-xs font-black ${
-                          isSelected ? 'text-indigo-950' : 'text-slate-800'
-                        }`}
-                      >
-                        {tpl.title}
-                      </span>
-                      {isSelected && (
-                        <span className="p-1 rounded-full bg-indigo-600 text-white shrink-0">
-                          <Check className="w-3 h-3" />
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-black text-indigo-950">
+                          {activeTpl.title}
                         </span>
-                      )}
+                        <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700">
+                          {activeTpl.baseRole === 'admin' ? 'صلاحية إدارية' : 'دور تشغيلي'}
+                        </span>
+                      </div>
+                      <p className="text-[10px] text-slate-500 font-bold leading-snug line-clamp-2">
+                        {activeTpl.desc}
+                      </p>
                     </div>
-                    <p className="text-[10px] text-slate-500 font-bold leading-snug">
-                      {tpl.desc}
-                    </p>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="hidden sm:inline text-[10px] font-black text-indigo-700">
+                        {isTemplateDropdownOpen ? 'إغلاق القائمة' : 'تغيير القالب'}
+                      </span>
+                      <ChevronDown
+                        className={`w-4 h-4 text-indigo-600 transition-transform duration-200 ${
+                          isTemplateDropdownOpen ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </div>
                   </button>
-                );
-              })}
-            </div>
+
+                  {isTemplateDropdownOpen && (
+                    <div className="rounded-2xl border border-indigo-200/90 bg-slate-50/70 p-2 space-y-1.5 shadow-sm">
+                      {ACCOUNTING_ROLE_TEMPLATES.map((tpl) => {
+                        const isSelected = roleTemplate === tpl.id;
+                        return (
+                          <button
+                            key={`tpl-card-${tpl.id}`}
+                            type="button"
+                            onClick={() => handleSelectRoleTemplate(tpl.id)}
+                            className={`w-full p-3 rounded-xl border text-right transition-all cursor-pointer flex items-start justify-between gap-2.5 ${
+                              isSelected
+                                ? 'bg-indigo-50 border-indigo-400 shadow-2xs'
+                                : 'bg-white border-slate-200/80 hover:border-indigo-200 hover:bg-indigo-50/30'
+                            }`}
+                          >
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <span
+                                className={`text-xs font-black block ${
+                                  isSelected ? 'text-indigo-950' : 'text-slate-800'
+                                }`}
+                              >
+                                {tpl.title}
+                              </span>
+                              <p className="text-[10px] text-slate-500 font-bold leading-snug">
+                                {tpl.desc}
+                              </p>
+                            </div>
+                            {isSelected && (
+                              <span className="p-1 rounded-full bg-indigo-600 text-white shrink-0 mt-0.5">
+                                <Check className="w-3 h-3" />
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </Card>
 
-          {/* Unified 20-Permission Matrix */}
-          <Card className="p-4 sm:p-5 rounded-3xl border border-slate-200 bg-white space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-              <div>
-                <h3 className="text-sm font-black text-slate-900">
-                  2. تخصيص الصلاحيات التفصيلية ({roleTemplate === 'custom' ? 'وضع مخصص ✍️' : `حسب قالب: ${getRoleTemplateById(roleTemplate).shortTitle}`})
-                </h3>
+          {/* Unified 20-Permission Collapsible Dropdown Matrix */}
+          <Card className="p-4 sm:p-5 rounded-3xl border border-slate-200 bg-white space-y-3">
+            <button
+              type="button"
+              data-testid="detailed_permissions_dropdown_button"
+              onClick={() => setIsPermissionsSectionOpen((prev) => !prev)}
+              aria-expanded={isPermissionsSectionOpen}
+              className={`w-full p-3.5 rounded-2xl border text-right transition-all cursor-pointer flex items-center justify-between gap-3 ${
+                isPermissionsSectionOpen
+                  ? 'bg-indigo-50/70 border-indigo-300'
+                  : 'bg-slate-50/80 border-slate-200 hover:bg-white hover:border-indigo-200'
+              }`}
+            >
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-sm font-black text-slate-900">
+                    2. تخصيص الصلاحيات التفصيلية ({roleTemplate === 'custom' ? 'وضع مخصص ✍️' : `حسب قالب: ${getRoleTemplateById(roleTemplate).shortTitle}`})
+                  </h3>
+                  <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                    {allowedCount} / {totalPermissionsCount} مسموح
+                  </span>
+                </div>
                 <p className="text-[11px] text-slate-500 font-bold">
                   أي صلاحية غير محددة تظهر للموظف مقفلة 🔒 مع إمكانية فتحها مؤقتاً برمز المدير العام
                 </p>
               </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => handleSetAllPermissions(true)}
-                  className="text-[10px] font-black text-emerald-700 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-1.5 rounded-xl border border-emerald-200 flex items-center gap-1 cursor-pointer"
-                >
-                  <CheckSquare className="w-3.5 h-3.5" />
-                  <span>السماح بالكل</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSetAllPermissions(false)}
-                  className="text-[10px] font-black text-slate-600 bg-slate-100 hover:bg-slate-200 px-2.5 py-1.5 rounded-xl border border-slate-200 flex items-center gap-1 cursor-pointer"
-                >
-                  <Square className="w-3.5 h-3.5" />
-                  <span>تقييد الكل</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSelectRoleTemplate('standard_cashier')}
-                  className="text-[10px] font-black text-indigo-700 bg-indigo-50 hover:bg-indigo-100 px-2.5 py-1.5 rounded-xl border border-indigo-200 flex items-center gap-1 cursor-pointer"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>افتراضي الكاشير</span>
-                </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <span className="hidden sm:inline text-[11px] font-black text-indigo-700">
+                  {isPermissionsSectionOpen ? 'إخفاء القائمة' : 'عرض الصلاحيات'}
+                </span>
+                <ChevronDown
+                  className={`w-4 h-4 text-indigo-600 transition-transform duration-200 ${
+                    isPermissionsSectionOpen ? 'rotate-180' : ''
+                  }`}
+                />
               </div>
-            </div>
+            </button>
 
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              {UNIFIED_PERMISSION_GROUPS.map((group) => (
-                <div
-                  key={`perm-grp-${group.category}`}
-                  className="bg-slate-50/70 rounded-2xl border border-slate-200/80 p-3.5 space-y-2.5"
-                >
-                  <h4 className="text-xs font-black text-slate-800 border-b border-slate-200/70 pb-2">
-                    {group.categoryTitle}
-                  </h4>
-                  <div className="space-y-2">
-                    {group.items.map((item) => {
-                      const isAllowed = Boolean(actionPermissions[item.key]);
-                      return (
-                        <label
-                          key={`u-perm-${item.key}`}
-                          className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer transition-all ${
-                            isAllowed
-                              ? 'bg-white border-emerald-200 shadow-2xs'
-                              : 'bg-slate-100/60 border-slate-200/80 hover:bg-white'
-                          }`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={isAllowed}
-                            onChange={(e) =>
-                              handleTogglePermissionKey(item.key, e.target.checked)
-                            }
-                            className="mt-0.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 w-4 h-4 cursor-pointer shrink-0"
-                          />
-                          <div className="flex-1 text-right min-w-0">
-                            <div className="flex items-center justify-between gap-2">
-                              <span
-                                className={`text-xs font-black ${
-                                  isAllowed ? 'text-slate-900' : 'text-slate-600'
-                                }`}
-                              >
-                                {item.label}
-                              </span>
-                              <span
-                                className={`text-[9px] font-black px-1.5 py-0.5 rounded-md border shrink-0 flex items-center gap-0.5 ${
-                                  isAllowed
-                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                    : 'bg-amber-50 text-amber-800 border-amber-200'
-                                }`}
-                              >
-                                {isAllowed ? (
-                                  <>
-                                    <Check className="w-2.5 h-2.5" />
-                                    <span>مسموح</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <Lock className="w-2.5 h-2.5" />
-                                    <span>برمز المدير</span>
-                                  </>
-                                )}
-                              </span>
-                            </div>
-                            <p className="text-[10px] text-slate-500 font-bold mt-0.5 leading-snug">
-                              {item.desc}
-                            </p>
-                          </div>
-                        </label>
-                      );
-                    })}
+            {isPermissionsSectionOpen && (
+              <div className="space-y-3 pt-1">
+                <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50/70 p-2.5 rounded-2xl border border-slate-200/80">
+                  <span className="text-[11px] font-black text-slate-600 px-1">
+                    إجراءات سريعة على الصلاحيات:
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleSetAllPermissions(true)}
+                      className="text-[10px] font-black text-emerald-700 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-1.5 rounded-xl border border-emerald-200 flex items-center gap-1 cursor-pointer"
+                    >
+                      <CheckSquare className="w-3.5 h-3.5" />
+                      <span>السماح بالكل</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSetAllPermissions(false)}
+                      className="text-[10px] font-black text-slate-600 bg-slate-100 hover:bg-slate-200 px-2.5 py-1.5 rounded-xl border border-slate-200 flex items-center gap-1 cursor-pointer"
+                    >
+                      <Square className="w-3.5 h-3.5" />
+                      <span>تقييد الكل</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectRoleTemplate('standard_cashier')}
+                      className="text-[10px] font-black text-indigo-700 bg-indigo-50 hover:bg-indigo-100 px-2.5 py-1.5 rounded-xl border border-indigo-200 flex items-center gap-1 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>افتراضي الكاشير</span>
+                    </button>
                   </div>
                 </div>
-              ))}
-            </div>
+
+                <div className="space-y-2">
+                  {UNIFIED_PERMISSION_GROUPS.map((group) => {
+                    const isGroupOpen = Boolean(openPermissionGroups[group.category]);
+                    const groupAllowedCount = group.items.filter((i) =>
+                      Boolean(actionPermissions[i.key])
+                    ).length;
+                    return (
+                      <div
+                        key={`perm-grp-${group.category}`}
+                        className="rounded-2xl border border-slate-200/90 bg-slate-50/70 overflow-hidden"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => togglePermissionGroup(group.category)}
+                          aria-expanded={isGroupOpen}
+                          className={`w-full px-3.5 py-3 flex items-center justify-between gap-2 text-right cursor-pointer transition-colors ${
+                            isGroupOpen ? 'bg-white border-b border-slate-200/80' : 'hover:bg-white/80'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="text-xs font-black text-slate-800 truncate">
+                              {group.categoryTitle}
+                            </span>
+                            <span
+                              className={`text-[10px] font-black px-2 py-0.5 rounded-full border shrink-0 ${
+                                groupAllowedCount === group.items.length
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  : groupAllowedCount === 0
+                                  ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                  : 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                              }`}
+                            >
+                              {groupAllowedCount} / {group.items.length}
+                            </span>
+                          </div>
+                          <ChevronDown
+                            className={`w-4 h-4 text-slate-500 shrink-0 transition-transform duration-200 ${
+                              isGroupOpen ? 'rotate-180 text-indigo-600' : ''
+                            }`}
+                          />
+                        </button>
+
+                        {isGroupOpen && (
+                          <div className="p-3 space-y-2">
+                            {group.items.map((item) => {
+                              const isAllowed = Boolean(actionPermissions[item.key]);
+                              return (
+                                <label
+                                  key={`u-perm-${item.key}`}
+                                  className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer transition-all ${
+                                    isAllowed
+                                      ? 'bg-white border-emerald-200 shadow-2xs'
+                                      : 'bg-slate-100/60 border-slate-200/80 hover:bg-white'
+                                  }`}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={isAllowed}
+                                    onChange={(e) =>
+                                      handleTogglePermissionKey(item.key, e.target.checked)
+                                    }
+                                    className="mt-0.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 w-4 h-4 cursor-pointer shrink-0"
+                                  />
+                                  <div className="flex-1 text-right min-w-0">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span
+                                        className={`text-xs font-black ${
+                                          isAllowed ? 'text-slate-900' : 'text-slate-600'
+                                        }`}
+                                      >
+                                        {item.label}
+                                      </span>
+                                      <span
+                                        className={`text-[9px] font-black px-1.5 py-0.5 rounded-md border shrink-0 flex items-center gap-0.5 ${
+                                          isAllowed
+                                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                            : 'bg-amber-50 text-amber-800 border-amber-200'
+                                        }`}
+                                      >
+                                        {isAllowed ? (
+                                          <>
+                                            <Check className="w-2.5 h-2.5" />
+                                            <span>مسموح</span>
+                                          </>
+                                        ) : (
+                                          <>
+                                            <Lock className="w-2.5 h-2.5" />
+                                            <span>برمز المدير</span>
+                                          </>
+                                        )}
+                                      </span>
+                                    </div>
+                                    <p className="text-[10px] text-slate-500 font-bold mt-0.5 leading-snug">
+                                      {item.desc}
+                                    </p>
+                                  </div>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {userFormError && (
               <div className="flex items-center gap-2 text-rose-700 bg-rose-50 p-3 rounded-xl border border-rose-200 text-xs font-bold">
@@ -1302,7 +1430,7 @@ export const SecurityTeamView: React.FC<SecurityTeamViewProps> = ({
               <p className="text-[11px] text-slate-600 font-bold">
                 {workspaceCode
                   ? 'بعد إضافة الموظف وتحديد صلاحياته وصندوقه اضغط مزامنة لرفع الصلاحيات المحدثة إلى أجهزة الفروع فوراً.'
-                  : 'قم بتسجيل الدخول بحساب Google من صفحة الإعدادات لإنشاء كود مساحة العمل وربط أجهزة الموظفين سحابياً.'}
+                  : 'اضغط على زر «الربط بمساحة العمل وتوليد الكود» لتفعيل العمل المشترك والمزامنة السحابية وربط أجهزة الموظفين.'}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1331,7 +1459,11 @@ export const SecurityTeamView: React.FC<SecurityTeamViewProps> = ({
                   className="px-3.5 py-2 bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white rounded-xl text-xs font-black flex items-center gap-1.5 cursor-pointer shadow-xs"
                 >
                   <Cloud className="w-4 h-4" />
-                  <span>{isSyncingCloud ? 'جاري المزامنة...' : 'مزامنة الصلاحيات للسحابة'}</span>
+                  <span>
+                    {workspaceCode
+                      ? (isSyncingCloud ? 'جاري المزامنة...' : 'مزامنة الصلاحيات للسحابة')
+                      : (isSyncingCloud ? 'جاري الربط والتوليد...' : 'الربط بمساحة العمل وتوليد الكود')}
+                  </span>
                 </button>
               )}
             </div>
